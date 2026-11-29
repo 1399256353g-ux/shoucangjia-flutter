@@ -147,6 +147,7 @@ import 'playback_menu.dart';
 import 'player_controls.dart';
 import 'player_layers.dart';
 import 'pause_trace.dart';
+import 'first_frame_stat.dart';
 import 'prefs_json.dart';
 import 'preload_policy.dart';
 import 'preload_plan.dart';
@@ -8313,6 +8314,8 @@ class _HomePageState extends State<HomePage> {
                 id: 'search',
                 tooltip: '搜索',
                 icon: Icons.search,
+                // 搜索打开后本页一直在它下面（返回即是原页），故标记在用。
+                active: true,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const SearchPage())),
               ),
@@ -8320,12 +8323,14 @@ class _HomePageState extends State<HomePage> {
                 id: 'folders',
                 tooltip: '文件结构 / 节点文件夹',
                 icon: Icons.account_tree_outlined,
+                active: false,
                 onPressed: _openFolders,
               ),
               TopBarAction(
                 id: 'recommend',
                 tooltip: '推荐',
                 icon: Icons.auto_awesome,
+                active: false,
                 onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const RecommendPage())),
               ),
@@ -8333,6 +8338,7 @@ class _HomePageState extends State<HomePage> {
                 id: 'authors',
                 tooltip: '作者',
                 icon: Icons.people_alt_outlined,
+                active: false,
                 onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const AuthorGridPage())),
               ),
@@ -8340,6 +8346,7 @@ class _HomePageState extends State<HomePage> {
                 id: 'rank',
                 tooltip: '排行榜',
                 icon: Icons.leaderboard_outlined,
+                active: false,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const RankPage())),
               ),
@@ -8347,6 +8354,7 @@ class _HomePageState extends State<HomePage> {
                 id: 'settings',
                 tooltip: '设置',
                 icon: Icons.settings,
+                active: false,
                 onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SettingsHubPage())),
               ),
@@ -10343,6 +10351,30 @@ class _PlayerPageState extends State<PlayerPage>
   /// 本次 open() 下发时刻：首帧到达时用它算起播耗时（写入 pause.log）。
   DateTime? _openStartedAt;
 
+  /// 起播耗时样本按作品的稳定键去重后再落盘（P3 预载判据，owner 2026-11-29）。
+  ///
+  /// 同一条作品来回滑动会反复触发 firstframe —— 那是同一次起播的重放条目，
+  /// 每次都写一条会让「冷起中位数」变成「最爱那几条作品的耗时」。此处按
+  /// 作品键只保留**第一次**；只存散列值，日志里不出现文件名。
+  final Set<int> _firstFrameSeenKeys = <int>{};
+
+  /// 本次 open() 所属作品键。为 0 表示无从归属，此时不去重（宁可多计，
+  /// 也不把两条不同作品合并成一条）。
+  int _firstFrameKey = 0;
+
+  /// 起播耗时：open() 下发 → 位置确认前进 0.5s。命中池与全新 open 都走这一条；
+  /// 格式化与字段名统一在 `FirstFrameStat`，日志解析不再另写一份。
+  void _markFirstFrame() {
+    final t0 = _openStartedAt;
+    if (t0 == null) return;
+    _openStartedAt = null;
+    final key = _firstFrameKey;
+    if (key != 0 && !_firstFrameSeenKeys.add(key)) return;
+    PauseTrace.mark(FirstFrameStat.reasonOf(
+        DateTime.now().difference(t0).inMilliseconds,
+        poolHit: _poolHit));
+  }
+
   /// 最近一次播放器错误的原始文本（仅用于写脱敏诊断摘要，不展示给用户）。
   String? _lastPlayerError;
 
@@ -11069,14 +11101,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (!_firstFrameSeen && position.inMilliseconds >= 500) {
         _firstFrameSeen = true;
         _feed(PlaybackEvent.progress);
-        final t0 = _openStartedAt;
-        if (t0 != null) {
-          _openStartedAt = null;
-          // 起播耗时：open() 下发 → 位置确认前进 0.5s。命中池与全新 open
-          // 都走这一条，`pool=1` 即池命中，下一轮直接用这个数验收。
-          PauseTrace.mark('firstframe:ms=${DateTime.now().difference(t0).inMilliseconds}'
-              ' pool=${_poolHit ? 1 : 0}');
-        }
+        _markFirstFrame();
         if (mounted) setState(() {});
       }
       pos = position;
@@ -12141,6 +12166,9 @@ class _PlayerPageState extends State<PlayerPage>
     _mpvTail = const <String>[];
     _openMediaUrl = '';
     _poolHit = canUsePreload;
+    // 起播耗时按作品去重：同一条来回滑动只留第一次（见 _markFirstFrame）。
+    // 键只取稳定 id 的散列，不写任何文件信息到磁盘。
+    _firstFrameKey = _watchIdFor(_workAt(i)).hashCode & 0x7fffffff;
     if (canUsePreload) _openMediaUrl = cachedSlot.mediaUrl;
     // 预载命中：媒体早已在解码器里解出首帧，open 只是换槽位，不存在
     // 「等待起播」阶段。若仍按 open 推进，相位停在 opening，与

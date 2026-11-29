@@ -23,15 +23,46 @@ class TopBarAction {
   final String id;
   final String tooltip;
   final IconData icon;
+
+  /// 是否「在用」（owner 2026-11-29：「底部任务栏重排」）。
+  ///
+  /// 这是**状态**而不是外观：本文件只决定「开着的画实心、关着的画空心，
+  /// 并且排到前面」。尺寸、颜色、圆角一律不在这里定。
+  final bool active;
+
   final VoidCallback? onPressed;
 
   const TopBarAction({
     required this.id,
     required this.tooltip,
     required this.icon,
+    this.active = false,
     required this.onPressed,
   });
+
+  /// 实际绘制的图标：开着的用实心，关着的用空心。
+  ///
+  /// 映射只在 [kSolidIcons] 一处；表里没有的图标原样返回（绝不臆造一个
+  /// Material 里不存在的实心常量——那会变成编译期断言）。
+  IconData get displayIcon => active ? (kSolidIcons[icon] ?? icon) : icon;
 }
+
+/// 「空心 → 实心」的唯一映射表。
+///
+/// 不能用 const Map<IconData, IconData>：IconData 重写了 ==/hashCode，
+/// Dart 不允许它作常量映射的键（编译期 const_map_key_not_primitive_equality）。
+/// 运行时字面量即可——查表只在 build 里发生，代价可以忽略。
+final Map<IconData, IconData> kSolidIcons = <IconData, IconData>{
+  Icons.settings_outlined: Icons.settings,
+  Icons.search_outlined: Icons.search,
+  Icons.folder_outlined: Icons.folder,
+  Icons.people_outline: Icons.people,
+  Icons.people_alt_outlined: Icons.people_alt,
+  Icons.library_books_outlined: Icons.library_books,
+  Icons.recommend_outlined: Icons.recommend,
+  Icons.leaderboard_outlined: Icons.leaderboard,
+  Icons.account_tree_outlined: Icons.account_tree,
+};
 
 /// 触达区边长（≥40dp 要求，取 44 留余量）。
 const double kTopBarTouchSize = 44;
@@ -60,6 +91,25 @@ class TopBarLayout {
   const TopBarLayout(this.visible, this.overflow);
 
   bool get hasOverflow => overflow.isNotEmpty;
+}
+
+/// 「在用」优先排序（owner 2026-11-29：「底部任务栏重排」）。
+///
+/// 排布只认一个规则：**开着的排前面、关着的排后面**，两组内部保持调用方
+/// 给的顺序（调用方顺序就是产品定好的功能优先级，不在这里重新发明）。
+/// `settings` 是常驻尾位，不参与排序——若在这里先把它挪到队尾、再被
+/// [topBarLayout] 取出，其余项的相对顺序会跟着变一次，难以解释。
+///
+/// 稳定排序：同一状态集合下结果唯一，不会每次 rebuild 换位置。
+List<TopBarAction> orderByActive(List<TopBarAction> actions) {
+  final settings = <TopBarAction>[];
+  final others = <TopBarAction>[];
+  for (final a in actions) {
+    (a.id == 'settings' ? settings : others).add(a);
+  }
+  final on = others.where((a) => a.active).toList();
+  final off = others.where((a) => !a.active).toList();
+  return <TopBarAction>[...on, ...off, ...settings];
 }
 
 /// 计算排布。
@@ -148,7 +198,9 @@ class HomeTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final width = availableWidth ?? (MediaQuery.sizeOf(context).width - 150);
-    final layout = topBarLayout(width: width, actions: actions);
+    // owner 2026-11-29：开着的排前面（稳定排序，见 orderByActive）。
+    final ordered = orderByActive(actions);
+    final layout = topBarLayout(width: width, actions: ordered);
     // owner 2026-11-24：设置固定最右，「⋯」放它左边，不把设置再挤进菜单。
     final pinned = layout.visible.where((a) => a.id == 'settings').toList();
     final normal = layout.visible.where((a) => a.id != 'settings').toList();
@@ -168,7 +220,7 @@ class HomeTopBar extends StatelessWidget {
                 width: 18,
                 height: 18,
                 child: InlineSpinner())
-            : Icon(a.icon),
+            : Icon(a.displayIcon),
       );
     }
 
@@ -190,14 +242,23 @@ class HomeTopBar extends StatelessWidget {
         // 触达区保证，菜单恢复自适应文字宽度。
         icon: const Icon(Icons.more_horiz, size: 24),
         onSelected: (a) => a.onPressed?.call(),
+        // 菜单里的图标同样走 displayIcon：不许出现「顶部栏实心、菜单空心」。
+        // （菜单只放文字，此项保证将来加图标时一致。）
         itemBuilder: (_) => <PopupMenuEntry<TopBarAction>>[
           for (final a in layout.overflow)
             PopupMenuItem<TopBarAction>(
               key: ValueKey('topbar-menu-${a.id}'),
               value: a,
-              // 只放文字：菜单项自带 InkWells 与内边距，图标容易把
-              // 菜单撑到屏幕外（窄屏实测溢出），文字够用。
-              child: Text(a.tooltip, overflow: TextOverflow.ellipsis),
+              // owner 2026-11-29：菜单项补上图标，且与顶部栏同源
+              // （displayIcon）——同一动作两个样子最容易被察觉成「不对」。
+              // 用 20dp 小图标 + 有界文字，菜单宽度仍按最长标题自适应。
+              child: Row(children: [
+                Icon(a.displayIcon, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(a.tooltip, overflow: TextOverflow.ellipsis),
+                ),
+              ]),
             ),
         ],
       ));
