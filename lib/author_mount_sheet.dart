@@ -30,6 +30,7 @@ import 'http_json.dart';
 import 'json_num.dart';
 import 'label_fallback.dart';
 import 'loading_view.dart';
+import 'main.dart' show cfg;
 import 'rel_path.dart' show lastRelName, normalizeRelPath;
 import 'text_styles.dart';
 import 'toast.dart';
@@ -152,6 +153,11 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
 
   /// `<库>/.avatars/` 下可注册的图片文件名（服务端白名单内）。
   List<String> _avatarFiles = const <String>[];
+
+  /// 候选文件名 → 它所在的库。`.avatars` 目录按库扫描，同一个文件名可能在
+  /// 多个库里都有；选头像前要按**选中的那个库**拼预览地址与鉴权头，否则跨库
+  /// 预览会 401（与 `author_avatar_view` 的路由规则同一条）。
+  Map<String, String> _avatarFileLib = const <String, String>{};
 
   /// 基础库 → 该作者在 `authors.json` 里登记的裸名。
   ///
@@ -338,6 +344,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     String? firstErr;
     var file = '';
     final files = <String>[];
+    final fileLib = <String, String>{};
     final authors = <String, String>{};
     for (final lib in libs) {
       try {
@@ -439,6 +446,9 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
             final name = '${d is Map ? (d['name'] ?? d['n'] ?? '') : d}'.trim();
             if (name.isEmpty || !isServerAvatarFileName(name)) continue;
             if (!files.contains(name)) files.add(name);
+            // 首个登记到这个名字的库胜出：候选按 `_libs` 顺序扫，与「同名文件
+            // 多库都有」时用户看到的第一处一致。
+            fileLib.putIfAbsent(name, () => lib);
           }
         }
         if (files.isNotEmpty) break;
@@ -455,6 +465,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       _serverAvatarFile = file;
       _serverAvatarOtherExt = otherExt;
       _avatarFiles = files;
+      _avatarFileLib = fileLib;
       _avatarAuthorByLib
         ..clear()
         ..addAll(authors);
@@ -752,6 +763,27 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
           Row(children: [
             Icon(Icons.account_circle_outlined, size: 15, color: cs.primary),
             const SizedBox(width: 6),
+            // 当前头像的**同一张图**：卡上只说「已手动 / 自动」时，用户没法判断
+            // 目标库里那张到底是什么样子。预览与选图列表共用 `_avatarPreviewUrl`，
+            // 库按登记路由——多库同名文件不会在这里显示成别人的图。
+            if (_serverAvatarFile.isNotEmpty) ...[
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: ClipOval(
+                  child: Image.network(
+                    _avatarPreviewUrl(_serverAvatarFile),
+                    headers: widget.headers,
+                    width: 22,
+                    height: 22,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.person_outline, size: 14),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             Expanded(
               child: Text('头像（服务端，跨设备）',
                   maxLines: 1,
@@ -819,11 +851,30 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     );
   }
 
+  /// 候选头像的预览地址：`<选中库>/.avatars/<文件名>`。
+  ///
+  /// 库取自文件登记表而不是「当前库」：同一个文件名在多个库里都存在时，
+  /// 用错的库会让预览 401，而用户会把「看不到图」当成「这张图坏了」。
+  /// 拼地址走与播放页封面同一条链（`cfg.mediaUrl` → `media` →
+  /// `libMediaPrefix` → `baseFor` → `encodeMediaPath`），不在这里另写一份
+  /// `/api/media?...`：两份拼法只差转义与按库路由时，带 `#` / 空格的文件名
+  /// 就会一条能显示、一条 404。
+  String _avatarPreviewUrl(String name) {
+    // 登记表缺项（理论上不会）时退回首个库：宁可预览可能 401，也不让
+    // 列表整块变成占位图。
+    final lib = _avatarFileLib[name] ?? _libs.firstOrNull ?? '';
+    return cfg.mediaUrl('.avatars/$name', lib: lib);
+  }
+
   /// 从 `<库>/.avatars/` 的文件里选一个注册；选中即刻写服务端。
   Future<void> _pickAvatarFile() async {
     final nav = Navigator.of(context, rootNavigator: true);
     final file = await nav.push<String>(MaterialPageRoute<String>(
-      builder: (_) => _AvatarFilePickPage(files: _avatarFiles),
+      builder: (_) => _AvatarFilePickPage(
+        files: _avatarFiles,
+        urlOf: _avatarPreviewUrl,
+        headersOf: widget.headers,
+      ),
     ));
     if (file == null || !mounted) return;
     await _setAvatar(file);
@@ -985,9 +1036,15 @@ class _AvatarLibPickPage extends StatelessWidget {
 ///
 /// 与 [_AvatarLibPickPage] 同一个理由：页面而不是叠一张 modal。
 class _AvatarFilePickPage extends StatelessWidget {
-  const _AvatarFilePickPage({required this.files});
+  const _AvatarFilePickPage({
+    required this.files,
+    required this.urlOf,
+    required this.headersOf,
+  });
 
   final List<String> files;
+  final String Function(String name) urlOf;
+  final Map<String, String> headersOf;
 
   @override
   Widget build(BuildContext context) {
@@ -1000,7 +1057,24 @@ class _AvatarFilePickPage extends StatelessWidget {
                 for (final f in files)
                   ListTile(
                     key: ValueKey('ams-avatar-file-$f'),
-                    leading: const Icon(Icons.image_outlined),
+                    // owner 2026-11-29：「选头像只有文件名，不知道长什么样」——
+                    // 这里只做**清单预览**（缩略图 + 文件名），判定仍由服务端
+                    // 白名单与 /api/avatar/set 决定，客户端不另做图片检查。
+                    leading: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: ClipOval(
+                        child: Image.network(
+                          urlOf(f),
+                          headers: headersOf,
+                          width: 40,
+                          height: 40,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) =>
+                              const Icon(Icons.image_outlined, size: 18),
+                        ),
+                      ),
+                    ),
                     title: Text(f, maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () => Navigator.of(context).pop(f),
                   ),
