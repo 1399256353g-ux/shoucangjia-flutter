@@ -295,15 +295,18 @@ class LibraryBadge {
   ///  - [autoAssign]：自动配色——按注册顺序在调色板里依次分配，同屏易区分
   ///  - [fixedCustom]：自定义色（存在 [custom] 里，等价于以前「设过色」）
   /// 颜色来源偏好：unitId -> 来源。没记录的按 [BadgeColorSource.inheritTop]。
-  /// colorSource 的落盘写法。缺省值 [BadgeColorSource.inheritTop] 返回 null
+  /// 颜色来源的落盘写法。缺省值 [BadgeColorSource.inheritTop] 返回 null
   /// （不写表），这样「从没设过」和「设成继承」在表里同形。
-  static String? wireOfSource(BadgeColorSource src) => switch (src) {
-        BadgeColorSource.autoAssign => 'auto',
-        BadgeColorSource.fixedCustom => 'custom',
-        BadgeColorSource.inheritTop => null,
-      };
+  ///
+  /// 0.9.396：表里改存**枚举名**，与图案表（[applyPatternJson] /
+  /// [encodePatterns] 用 `kind.name`）同一套编码。此前这张表存 'auto'/'custom'
+  /// 这套线上写法，两套编码并存、各配一个 `*FromWire`，读端改档时必须同时
+  /// 记得改另一处。旧盘数据里的 'auto'/'custom' 在 [_sourceFromWire] 里仍然
+  /// 认，下一次落盘即自动换成枚举名——不需要迁移脚本，也不会丢设置。
+  static String? wireOfSource(BadgeColorSource src) =>
+      src == BadgeColorSource.inheritTop ? null : src.name;
 
-  /// 颜色来源表：unitId -> 落盘名。**私有**。
+  /// 颜色来源表：unitId -> [BadgeColorSource.name]。**私有**。
   ///
   /// 0.9.393：以前是公开的可变 Map，测试与设置页都可以直接塞原始字符串
   /// （`colorSource['A'] = 'auto'`）——值与写入口不是同一个，表里存的名字
@@ -318,7 +321,14 @@ class LibraryBadge {
   static const String basicSourcePrefsKey = 'lib_badge_basic_source_v1';
 
   static BadgeColorSource _sourceFromWire(String? raw) {
+    // 0.9.396 起新写法是枚举名；旧盘上的 'auto'/'custom' 继续认（只读兼容）。
     switch (raw) {
+      // 新写法（枚举名，与图案表同一套编码）。
+      case 'autoAssign':
+        return BadgeColorSource.autoAssign;
+      case 'fixedCustom':
+        return BadgeColorSource.fixedCustom;
+      // 旧盘数据（只读兼容；不会再被写回）。
       case 'auto':
         return BadgeColorSource.autoAssign;
       case 'custom':
@@ -778,6 +788,15 @@ class LibraryBadge {
     // 它有 topCustom 覆盖时用覆盖色，否则恒为 gray。
     if (unitId == 'secret') return topColorFor('secret') ?? gray;
     // owner 2026-11-25：按「颜色来源」决定走哪条链，不再写死「先继承顶级」。
+    // owner 2026-11-29：判定顺序与来源表一致——**先看本层设没设色**，再看
+    // 来源表怎么说。此前先按 [sourceFor] 分支：中间层选过「自定义」、表里还
+    // 留着旧值、后来又把来源切回「继承上级」时，表说继承、值池里却有它的色，
+    // 于是这一层自己显示继承色、下级分发链（[basicColorFor] 的 [_upstreamOf]）
+    // 却把它当分发源——同一条链两个说法。现在本层有值就以本层为准。
+    if (allowCustom && sourceFor(unitId) != BadgeColorSource.autoAssign) {
+      final own = colorValueAt(unitId);
+      if (own != null) return own;
+    }
     final src = sourceFor(unitId);
     if (src == BadgeColorSource.autoAssign) {
       return autoColorOf(unitId, order: order);

@@ -38,7 +38,8 @@ void main() {
 
   test('继承顶级不写表：表里只有显式设过的条目', () async {
     await LibraryBadge.setSource('u1', BadgeColorSource.autoAssign);
-    expect(LibraryBadge.sourceSnapshot(), {'u1': 'auto'});
+    // 0.9.396：表里存枚举名（与图案表同一套编码）；旧盘 'auto' 仍可读。
+    expect(LibraryBadge.sourceSnapshot(), {'u1': 'autoAssign'});
     await LibraryBadge.setSource('u1', BadgeColorSource.inheritTop);
     expect(LibraryBadge.sourceSnapshot(), isEmpty);
     expect(LibraryBadge.sourceFor('u1'), BadgeColorSource.inheritTop);
@@ -54,8 +55,24 @@ void main() {
 
   test('读盘丢弃未知名字，编码不会写回', () {
     LibraryBadge.applySourceJson({'a': 'auto', 'b': 'who-knows', 'c': 'custom'});
-    expect(LibraryBadge.sourceSnapshot(), {'a': 'auto', 'c': 'custom'});
-    expect(jsonDecode(LibraryBadge.encodeSources()), {'a': 'auto', 'c': 'custom'});
+    expect(LibraryBadge.sourceSnapshot(), {'a': 'autoAssign', 'c': 'fixedCustom'});
+    expect(jsonDecode(LibraryBadge.encodeSources()),
+        {'a': 'autoAssign', 'c': 'fixedCustom'});
+  });
+
+  // 0.9.396：两套编码收成一套（枚举名）。旧盘上的 'auto'/'custom' 只读兼容，
+  // 下一次落盘自动换成新写法——不丢设置、不需要迁移脚本。
+  test('旧盘 auto/custom 读得懂，落盘后自动换成新写法', () {
+    LibraryBadge.applySourceJson({'a': 'auto', 'c': 'custom'});
+    expect(LibraryBadge.sourceFor('a'), BadgeColorSource.autoAssign);
+    expect(LibraryBadge.sourceFor('c'), BadgeColorSource.fixedCustom);
+    expect(jsonDecode(LibraryBadge.encodeSources()),
+        {'a': 'autoAssign', 'c': 'fixedCustom'});
+  });
+
+  test('新写法往返稳定，不会混进旧名字', () {
+    LibraryBadge.applySourceJson({'a': 'autoAssign'});
+    expect(LibraryBadge.encodeSources(), '{"a":"autoAssign"}');
   });
 
   test('落盘 → 读盘往返只剩一条编码', () async {
