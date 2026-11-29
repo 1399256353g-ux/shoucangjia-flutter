@@ -109,7 +109,6 @@ import 'library_tree.dart';
 import 'unit_crawler.dart';
 import 'crawler_sections.dart';
 import 'unit_crawler_page.dart';
-import 'unit_author_mount_page.dart';
 import 'unit_author_groups.dart'
     show
         authorDirForName,
@@ -231,6 +230,8 @@ Future<void> main() async {
   perf.step('watch_progress');
   // G17：载入「继续观看」，主页首帧直接显示
   await ContinueWatchingStore.ensureLoaded();
+  // owner 2026-11-29：上次的筛选设置跨重启保留。
+  await authorFilter.load();
   perf.step('continue_watching');
   // L5-C：载入本机播放量，基础库自动封面首帧即可用
   await WorkPlaysStore.ensureLoaded();
@@ -586,7 +587,7 @@ class LibMeta {
   /// 全局 `TopNodeName` 只服务「手里没有 meta」的旧页面（文件结构页）。
   final String topName;
 
-  const LibMeta({
+  LibMeta({
     required this.basics,
     required this.stats,
     this.allBasics = const [],
@@ -623,6 +624,23 @@ class LibMeta {
   /// 「媒体库 B」能看到 A 的作者，点 A 反而看不到。`mediaIdFor` 已在 0.9.324
   /// 改成只读本树并写了注释，而这条链路（筛选/删除监测/作者页顶部筛选）
   /// 还停在全局表上——同一个问题只修了半边。
+  /// 单元库 id → 媒体库 id 的整张表（筛选面板按媒体库分组用）。
+  ///
+  /// 只通过 [topIdFor] 逐个求解，不另写一套归属判定。求不出来的不进表（面板归「未归属媒体库」）。
+
+  Map<String, String> get unitToTopOf {
+    final out = <String, String>{};
+    final ids = <String>{
+      ...units.map((u) => u.id),
+      ...basics.map((b) => b.bigId).where((x) => x.isNotEmpty),
+    };
+    for (final id in ids) {
+      final t = topIdFor(id);
+      if (t.isNotEmpty) out[id] = t;
+    }
+    return out;
+  }
+
   String topIdFor(String unitId) {
     if (unitId.isEmpty) return '';
     final tree = unitTree;
@@ -1114,6 +1132,16 @@ AuthorFilterOptions authorFilterOptionsOfMetas(List<LibMeta> ms) =>
 /// `_metaForAuthorPage`。结果是「榜单词条按一份 meta 算、作者卡按另一份算」
 /// 的又一处入口：多连接时排行榜的作者卡词条可能来自另一台服务器的库。
 /// 现在偏好顺序由调用方给，回落只在这里。
+/// 多份元数据的“单元库 → 媒体库”合并表（搜索页用）。
+/// 同一个 id 先到先得；每份各自用 [LibMeta.unitToTopOf]，不重写归属判定。
+Map<String, String> unitToTopOfOf(Iterable<LibMeta> ms) {
+  final out = <String, String>{};
+  for (final m in ms) {
+    m.unitToTopOf.forEach((k, v) => out.putIfAbsent(k, () => v));
+  }
+  return out;
+}
+
 LibMeta? metaFirstOf(Map<String, LibMeta> metas, Iterable<String> preferred) {
   for (final id in preferred) {
     if (id.trim().isEmpty) continue;
@@ -6928,7 +6956,6 @@ class _LibraryPageState extends State<LibraryPage> {
             coverOf: _coverUrlFor,
             unitCoverOf: _unitCoverUrl,
             onConfigureUnit: _openUnitCrawler,
-            onMountAuthors: _openUnitAuthorMount,
             coverUploader: uploadCoverFromPicker,
             coverMenuOf: _coverMenuFor,
             refreshOf: _quickRefresh,
@@ -6939,7 +6966,6 @@ class _LibraryPageState extends State<LibraryPage> {
         coverOf: _coverUrlFor,
         unitCoverOf: _unitCoverUrl,
         onConfigureUnit: _openUnitCrawler,
-        onMountAuthors: _openUnitAuthorMount,
         coverUploader: uploadCoverFromPicker,
         coverMenuOf: _coverMenuFor,
         refreshOf: _quickRefresh,
@@ -6947,28 +6973,9 @@ class _LibraryPageState extends State<LibraryPage> {
     ));
   }
 
-  /// A1：打开作者文件夹挂载面板（合并/拆分/编辑组成员）。
-  ///
-  /// 面板里**不再有**「新建作者目录」：建作者属于作者页（owner 2026-11-27），
-  /// 挂载解决的是「已有文件夹怎么归类」。
-  ///
-  /// 地址与鉴权都取该单元库**所属连接**（[_unitConn]），与爬虫配置、删除监测
-  /// 同一份判定——避免在一个页面里出现「用的不是同一个连接」。
-  void _openUnitAuthorMount(UnitLibrary u) {
-    if (u.rel.trim().isEmpty) return;
-    final c = _unitConn(u);
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => UnitAuthorMountPage(
-        unit: u,
-        base: c.base,
-        headers: c.headers,
-      ),
-    ));
-  }
-
   /// 单元库 → 「发请求用的连接」：地址 / 鉴权头 / 库 id（**唯一出口**）。
   ///
-  /// 此前 `_openUnitAuthorMount` 与 `_openUnitCrawler` 各写一遍同一段：
+  /// 此前作者挂载与 `_openUnitCrawler` 各写一遍同一段（挂载入口已删）：
   /// 先取 `basics.first.id` 的 base/headers，再遍历 `servers` 按**地址字符串**
   /// 匹配连接。两处都有两个问题：
   ///  1. 地址字符串比对不归一——连接表里的 base 已被 `normalizeBase`（补协议、
@@ -17287,6 +17294,9 @@ class _RecommendPageState extends State<RecommendPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
+      // 0.9.408：推荐页手里只有一个 meta，没有整棵单元库树；
+      // 归属表留空——面板会把细分归到「未归属媒体库」，而不是丢项。
+      unitTopOf: const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
       count: (f) => works.where((w) => _matches(w, f)).length,
@@ -17641,6 +17651,7 @@ class _SearchPageState extends State<SearchPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
+      unitTopOf: unitToTopOfOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );

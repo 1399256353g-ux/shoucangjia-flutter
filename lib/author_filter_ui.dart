@@ -19,6 +19,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   required List<AuthorBigNode> bigs,
   List<AuthorLibNode> units = const [],
   List<AuthorLibNode> tops = const [],
+  Map<String, String> unitTopOf = const {},
   required List<String> grades,
   required int Function(AuthorFilterState) count,
 }) {
@@ -32,6 +33,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
       bigs: bigs,
       units: units,
       tops: tops,
+      unitTopOf: unitTopOf,
       grades: grades,
       count: count,
     ),
@@ -46,6 +48,11 @@ class _AuthorFilterSheet extends StatefulWidget {
 
   /// P3：顶级节点（＝媒体库根）选项；作为一级筛选维度。
   final List<AuthorLibNode> tops;
+
+  /// 单元库 id → 媒体库 id（顶级节点 id）。
+  /// 面板按媒体库分组时靠它把单元库/基础库归到对应媒体库下；
+  /// 查不到的归「未归属媒体库」，不丢项。
+  final Map<String, String> unitTopOf;
   final List<String> grades;
   final int Function(AuthorFilterState) count;
 
@@ -55,6 +62,7 @@ class _AuthorFilterSheet extends StatefulWidget {
     required this.bigs,
     required this.units,
     this.tops = const [],
+    this.unitTopOf = const {},
     required this.grades,
     required this.count,
   });
@@ -97,9 +105,17 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
   @override
   void didUpdateWidget(covariant _AuthorFilterSheet old) {
     super.didUpdateWidget(old);
+    // 这里不能再跑 [_migrateLegacyBigs]。
+    //
+    // owner 2026-11-29：「筛选功能坏掉了」。原因就是这一行：情形在
+    // 用户每点一个词条。[_toggle] 调 setState → 本类重建 → 框架调 didUpdateWidget，
+    // 而参数 widget.initial 始终是打开面板时那份。于是用户刚选的项被
+    // “从初始状态重新迁移”覆盖——跟没点一样。
+    //
+    // 迁移只需要在“接收到一份新初始状态”时做一次：初始状态只在构造时定，
+    // 所以只在 initState 做。蠀取派生集合（哪些 big_id 已被单元库接管）可以每次重算，
+    // 因为它只影响渲染，不动用户的选择。
     _takenOver = _unitIds();
-    // 这一帧紧接着会 rebuild，不需要 setState。
-    f = _migrateLegacyBigs(f);
   }
 
   /// 把旧的分组（`big_id`）选择并进「单元库」维度（0.9.313）。
@@ -129,6 +145,14 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
 
   void _toggle(void Function() fn) => setState(fn);
 
+  /// 当前展开的媒体库（顶级节点 id）。
+  ///
+  /// owner 2026-11-29：「媒体库下的细分筛选默认收纳到对应媒体库下面去，要用时展开」。
+  /// 已选中的媒体库默认展开——否则选了却看不见。
+  /// 显式的展开集合：默认空 = 全部收起。
+  /// 只有用户点开、或该媒体库已有选中项时才在这里。
+  final Set<String> _expanded = <String>{};
+
   Widget _section(String title, List<Widget> chips) {
     if (chips.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -148,6 +172,122 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     );
   }
 
+  /// 「媒体库 → 展开」式分节：标题行可点展开/收起，标题右侧显示已选计数。
+  ///
+  /// owner 2026-11-29：「媒体库下的细分筛选默认收纳到对应媒体库下面去，要用时展开」。
+  /// 标题行**只负责展开/收起**；选中这个媒体库本身由展开区里第一枚词条完成——
+  /// 标题行同时承担「选中」与「展开」两种改状态操作，一次点击就分不清用户想
+  /// 要哪一个（同一行两个跳转目标）。
+  Widget _groupSection({
+    required String title,
+    required String groupId,
+    required List<Widget> chips,
+    required int selected,
+    required Widget topChip,
+  }) {
+    // 已选中的媒体库默认展开：否则在下拉里勾了它，它下面的细分仍是收起的，
+    // 用户会以为「勾了没生效」。展开状态只增不减（用户手动收起过就尊重收起）。
+    if (selected > 0) _expanded.add(groupId);
+    final open = _expanded.contains(groupId);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            key: ValueKey('filter-group-$groupId'),
+            onTap: () => _toggle(() {
+              if (!_expanded.remove(groupId)) _expanded.add(groupId);
+            }),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+              child: Row(children: [
+                Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
+                if (selected > 0)
+                  Text('已选 $selected',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.primary)),
+              ]),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 4, 0),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              topChip,
+              if (open) ...chips,
+            ]),
+          ),
+        ],
+      ),
+    );
+  }
+  /// 库维度分节：每个媒体库一块，其下排它的单元库与基础库。
+  ///
+  /// 挂载不跨库：基础库只归一个单元库、单元库只归一个媒体库。
+  /// 归不上去的单独收一档，不丢项、不猜。
+  List<Widget> _libSections() {
+    final topIds = {for (final t in widget.tops) t.id};
+    // 展开区里只放它下面的单元库/基础库；媒体库自身的词条在 _groupSection 里画
+    // （否则标题行与词条同名，两个块都不知道哪个是哪个）。
+    final byTop = <String, List<Widget>>{
+      for (final t in widget.tops) t.id: <Widget>[],
+    };
+    final selectedOf = <String, int>{};
+    final orphan = <Widget>[];
+
+    void put(String? owner, Widget chip, bool sel) {
+      if (owner == null || !topIds.contains(owner)) {
+        orphan.add(chip);
+        return;
+      }
+      byTop[owner]!.add(chip);
+      if (sel) selectedOf[owner] = (selectedOf[owner] ?? 0) + 1;
+    }
+
+    for (final u in widget.units) {
+      if (topIds.contains(u.id)) continue; // 媒体库自身已在展开区第一行
+      final sel = f.units.contains(u.id);
+      put(widget.unitTopOf[u.id],
+          _chip(u.name, sel, () => f.toggleUnit(u.id)), sel);
+    }
+    for (final b in widget.basics) {
+      final owner = b.bigId.isEmpty ? null : widget.unitTopOf[b.bigId];
+      final sel = f.basics.contains(b.id);
+      put(owner, _chip(b.name, sel, () => f.toggleBasic(b.id)), sel);
+    }
+
+    final out = <Widget>[];
+    for (final t in widget.tops) {
+      final sel = (f.tops.contains(t.id) ? 1 : 0) + (selectedOf[t.id] ?? 0);
+      final chips = byTop[t.id]!;
+      out.add(_groupSection(
+        title: t.name,
+        groupId: t.id,
+        chips: chips,
+        selected: sel,
+        topChip: _chip(t.name, f.tops.contains(t.id), () => f.toggleTop(t.id)),
+      ));
+    }
+    if (orphan.isNotEmpty) {
+      out.add(_groupSection(
+        title: '未归属媒体库',
+        groupId: '__orphan__',
+        chips: orphan,
+        selected: 0,
+        topChip: const SizedBox.shrink(),
+      ));
+    }
+    return out;
+  }
+
   Widget _chip(String label, bool selected, VoidCallback onTap) {
     return FilterChip(
       label: Text(label),
@@ -164,14 +304,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     final matched = widget.count(f);
 
     // P3：顶级节点作为一级筛选（在单元库之前），点它即收敛整棵子树。
-    final topChips = [
-      for (final t in widget.tops)
-        _chip(t.name, f.tops.contains(t.id), () => f.toggleTop(t.id)),
-    ];
-    final unitChips = [
-      for (final u in widget.units)
-        _chip(u.name, f.units.contains(u.id), () => f.toggleUnit(u.id)),
-    ];
     final bigChips = [
       for (final b in widget.bigs)
         // 已被单元库维度接管的旧分组不再画一次（同一个节点两个词条）。
@@ -221,8 +353,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 说的是同一棵树上的两个不同层级，用户无从分辨：
                   //   一级 = 每个连接的库根 → 「媒体库」
                   //   二级往下 = 节点文件夹   → 「单元库」
-                  _section(levelName(LibEntryKind.top), topChips),
-                  _section(levelName(LibEntryKind.unit), unitChips),
+                  ..._libSections(),
                   // 旧 `big_id` 分组已并入单元库维度；只有搬不动的历史选择
                   // （节点已不在树里）还会出现在这里，标题写明它是什么。
                   _section(kLegacyFilterLabel, bigChips),

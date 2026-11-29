@@ -25,7 +25,6 @@ import 'scroll_viewport.dart';
 import 'star_store.dart';
 import 'text_clip.dart';
 import 'unit_cover_store.dart';
-import 'ui_copy.dart';
 import 'unit_library.dart';
 import 'work_plays.dart';
 import 'toast.dart';
@@ -1200,13 +1199,9 @@ class UnitLibraryPage extends StatefulWidget {
   /// L5-D：非顶级单元库可配置独立爬虫（SECRET 顶级不显示入口）。
   final void Function(UnitLibrary unit)? onConfigureUnit;
 
-  /// A1：作者文件夹挂载（合并同名作者 / 拆分 / 编辑组成员）。
-  /// 顶级单元库（rel 为空）不显示入口——它没有可挂载的作者目录。
-  ///
-  /// 这里**没有**「新建作者目录」：建目录属于作者页（owner 2026-11-27
-  /// 「新建作者塞到挂载设置里面，你咋想的」），挂载解决的是「已有文件夹
-  /// 怎么归类」，两件事不该共用一个面板。
-  final void Function(UnitLibrary unit)? onMountAuthors;
+  // owner 2026-11-29（三次纠正）：「是只能出现在作者主页，不在其他地方」。
+  // 单元库页不再有挂载入口：挂载是作者维度的事（打开某人才看得到他分布
+  // 在哪些库/文件夹），入口只有作者主页一个。
 
   /// C2：本地选图上传封面；为空时不显示卡片上的封面按钮。
   final CoverUploader? coverUploader;
@@ -1231,7 +1226,6 @@ class UnitLibraryPage extends StatefulWidget {
     this.coverUploader,
     this.coverMenuOf,
     this.refreshOf,
-    this.onMountAuthors,
   });
 
   @override
@@ -1347,7 +1341,6 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
     final onToggleUnitStar = widget.onToggleUnitStar;
     final onTapBasic = widget.onTapBasic;
     final onConfigureUnit = widget.onConfigureUnit;
-    final onMountAuthors = widget.onMountAuthors;
     final liveStars = StarStore.instance.ready ? StarStore.instance.ids : stars;
     // 只列直属基础库；下级基础库跟随各自的单元库，避免 SECRET 直通全部。
     final sorted = unit.basics;
@@ -1375,13 +1368,6 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
               libEntryTitle(unit.id, unit.name), unit.id)),
           actions: [
             const HomeAction(),
-            if (onMountAuthors != null && unit.rel.trim().isNotEmpty)
-              IconButton(
-                key: ValueKey('unit-author-mount-${unit.id}'),
-                tooltip: kAuthorMountTitle,
-                icon: const Icon(Icons.folder_shared_outlined),
-                onPressed: () => onMountAuthors(unit),
-              ),
             if (onConfigureUnit != null && UnitLibraryCard.canConfigure(unit))
               IconButton(
                 key: ValueKey('unit-crawler-${unit.id}'),

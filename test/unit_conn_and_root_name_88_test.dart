@@ -95,9 +95,9 @@ void main() {
       expect(RegExp(r'if \(s\.base == base\)').hasMatch(main), isFalse,
           reason: '地址字符串比对不归一，必须走 serverOfOrigin');
       expect(RegExp(r's\.base == base').allMatches(main).length, 0);
-      // 两个入口都必须走同一份（不再各写一遍 base/headers/匹配循环）。
-      expect('_unitConn(u)'.allMatches(main).length, 2,
-          reason: '作者挂载 + 爬虫配置各调用一次，且都只有一次');
+      // owner 2026-11-29：挂载入口只在作者主页，单元库页只剩爬虫配置这一处调用。
+      expect('_unitConn(u)'.allMatches(main).length, 1,
+          reason: '单元库页只剩爬虫配置一处；作者挂载不在单元库页');
     });
 
     test('契约：单元库没有基础库时不拿默认库 id 猜（空串交给服务端）', () {

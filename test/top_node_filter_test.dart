@@ -96,6 +96,8 @@ void main() {
                     AuthorLibNode(id: 'T1', name: 'T1'),
                     AuthorLibNode(id: 'T2', name: 'T2'),
                   ],
+                  // 单元库 → 媒体库归属：面板按它把 MID 归到 T1 展开区。
+                  unitTopOf: const {'T1/MID': 'T1'},
                   grades: const ['S', 'A'],
                   count: (_) => 0,
                 );
@@ -108,15 +110,22 @@ void main() {
     ));
     await t.tap(find.text('open'));
     await t.pumpAndSettle();
-
-    expect(find.text('媒体库'), findsOneWidget);
-    // 顶级节点分区排在单元库分区之前
-    final topY = t.getTopLeft(find.text('媒体库')).dy;
-    final unitY = t.getTopLeft(find.text('单元库')).dy;
-    expect(topY, lessThan(unitY));
-
+    // owner 2026-11-29：媒体库名就是分组标题，不再有「媒体库 / 单元库」两级节名。
+    expect(find.text('媒体库'), findsNothing);
+    expect(find.text('单元库'), findsNothing);
+    // 每个媒体库一个词条（标题行），不再是一句普通文字。
+    expect(find.widgetWithText(FilterChip, 'T1'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'T2'), findsOneWidget);
+    // T1 排在 T2 之上（媒体库自己就是分组标题）。
+    final t1Y = t.getTopLeft(find.widgetWithText(FilterChip, 'T1')).dy;
+    final t2Y = t.getTopLeft(find.widgetWithText(FilterChip, 'T2')).dy;
+    expect(t1Y, lessThan(t2Y));
+    // 未选中时它下面的单元库收起（两个媒体库时不自动展开）。
+    expect(find.widgetWithText(FilterChip, 'MID'), findsNothing);
     await t.tap(find.widgetWithText(FilterChip, 'T1'));
     await t.pumpAndSettle();
+    // 选中后自动展开：否则选了也看不见它下面的细分。
+    expect(find.widgetWithText(FilterChip, 'MID'), findsOneWidget);
     await t.tap(find.text('应用'));
     await t.pumpAndSettle();
     expect(out, isNotNull);

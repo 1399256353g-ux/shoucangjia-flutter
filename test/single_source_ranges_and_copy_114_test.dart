@@ -193,7 +193,8 @@ void main() {
       for (final p in <String>[
         'lib/author_mount_sheet.dart',
         'lib/unit_author_mount_page.dart',
-        'lib/unit_library_view.dart',
+        // owner 2026-11-29：单元库页的挂载入口已删，它不再显示这块面板，
+        // 不应再被要求引用面板标题常量（要求它 = 变相要求入口复活）。
       ]) {
         final lines = codeLines(p);
         expect(lines.any((l) => l.contains("'作者文件夹挂载'")), isFalse,

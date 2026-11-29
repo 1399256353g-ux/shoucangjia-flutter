@@ -91,12 +91,12 @@ void main() {
   });
 
   group('排行榜行步进只有一处（0.9.289）', () {
-    test('行高与分隔线合成行步进 68.6', () {
-      // 0.9.343：行高是测出来的 67.6，不是整数 67（词条块 14.6dp 后
-      // `ListTile` 算出的真实高度带小数）。
-      expect(kAuthorRankTileHeight, closeTo(67.6, 1e-9));
+    test('行高与分隔线合成行步进 67.0', () {
+      // 0.9.408：展开键边框移到前景层后词条块 14.6 → 14，实测 66.0
+      // （`rank_row_extent_98_test` 直接比对真实排版高度）。
+      expect(kAuthorRankTileHeight, closeTo(66.0, 1e-9));
       expect(kAuthorRankDividerHeight, 1);
-      expect(kAuthorRankRowExtent, closeTo(68.6, 1e-9));
+      expect(kAuthorRankRowExtent, closeTo(67.0, 1e-9));
     });
 
     test('firstScreenRowCount 不再有默认行高（调用方必须给几何）', () {

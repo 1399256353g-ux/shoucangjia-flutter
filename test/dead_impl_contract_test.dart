@@ -1000,19 +1000,24 @@ void main() {
           reason: '页面自己判 @ 前缀；用 authorDirError');
     });
 
-    test('挂载入口从单元库页接到主页（否则等于没做）', () {
+    // owner 2026-11-29（三次纠正）：「是只能出现在作者主页，不在其他地方」。
+    // 旧断言方向整条反了：它要求单元库页带 onMountAuthors、main 里两处接线。
+    // 挂载是作者维度操作，入口只有一个：作者主页 AppBar 上那枚按钮。
+    test('挂载入口只在作者主页，单元库页不得再有', () {
       final view = codeOf('lib/unit_library_view.dart');
-      expect(view.contains('onMountAuthors'), isTrue, reason: '单元库页没有挂载入口参数');
+      expect(view.contains('onMountAuthors'), isFalse,
+          reason: '单元库页不得再有挂载入口参数');
       final main = codeOf('lib/main.dart');
-      expect(main.contains('_openUnitAuthorMount'), isTrue,
-          reason: '主页没有把挂载面板接上');
-      expect(
-          RegExp(r'onMountAuthors:\s*_openUnitAuthorMount')
-              .allMatches(main)
-              .length,
-          2,
-          reason: '一级/下级单元库页的挂载入口数量不对');
-      expect(main.contains('UnitAuthorMountPage'), isTrue);
+      expect(main.contains('_openUnitAuthorMount'), isFalse,
+          reason: '单元库页那套挂载入口应已删除');
+      expect(RegExp(r'Future<void>\s+_openAuthorMount\(').allMatches(main).length, 1,
+          reason: '作者主页的挂载入口应恰好一处');
+      expect(main.contains("ValueKey('author-mount-btn')"), isTrue,
+          reason: '作者主页 AppBar 没有挂载按钮');
+      expect(RegExp(r'onPressed:\s*_openAuthorMount').allMatches(main).length, 1,
+          reason: '挂载按钮的点击回调只能接在作者主页那一处');
+      expect(main.contains('showAuthorMountSheet('), isTrue,
+          reason: '作者主页没有打开挂载面板');
     });
   });
   // 第二十批（0.9.2xx）：词条注册表只有一份数据。

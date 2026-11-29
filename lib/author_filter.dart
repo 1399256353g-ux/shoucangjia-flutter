@@ -8,8 +8,11 @@
 /// 另提供 `/api/lib/<id>/index.json` 的 `kinds` 解析与结果计数。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'author_grade.dart';
+import 'prefs_json.dart';
 import 'level_names.dart';
 import 'library_badge.dart' show LibEntryKind;
 import 'http_json.dart';
@@ -282,6 +285,44 @@ Map<String, Set<String>> mergeAuthorTypes(
   return out;
 }
 
+
+/// 作者筛选状态的落盘键（唯一）。
+///
+/// owner 2026-11-29：「app 可记住筛选的设置，下次点开时还是上一次的设置」。
+/// 原先 [AuthorFilterShared] 只活在本进程内存里：杀掉 App 再进来一律回到空。
+/// 现在点「应用」就写，「一键清空」也写（写空筛选＝记住「没用筛选」）。
+const String kAuthorFilterPrefKey = 'author_filter_v1';
+
+/// 读盘时只收非空字符串 id，其它一律丢弃（坏数据不炸整页）。
+Set<String> _idsOf(Object? raw) => {
+      if (raw is List)
+        for (final e in raw)
+          if (e is String && e.isNotEmpty) e,
+    };
+
+/// 落盘格式：每个维度一个字符串数组，缺省即空集。
+Map<String, dynamic> authorFilterToJson(AuthorFilterState s) => {
+      'basics': s.basics.toList(),
+      'bigs': s.bigs.toList(),
+      'units': s.units.toList(),
+      'tops': s.tops.toList(),
+      'grades': s.grades.toList(),
+      'types': s.types.toList(),
+    };
+
+/// 从落盘 JSON 还原；结构不对返回空筛选（不猜、不造条件）。
+AuthorFilterState authorFilterFromJson(Object? raw) {
+  if (raw is! Map) return AuthorFilterState();
+  return AuthorFilterState(
+    basics: _idsOf(raw['basics']),
+    bigs: _idsOf(raw['bigs']),
+    units: _idsOf(raw['units']),
+    tops: _idsOf(raw['tops']),
+    grades: _idsOf(raw['grades']),
+    types: _idsOf(raw['types']),
+  );
+}
+
 /// J11：全 App 共享的作者筛选状态。
 ///
 /// 作者总览、排行榜、搜索、推荐共用同一份筛选；在任一页面调整后，
@@ -289,14 +330,28 @@ Map<String, Set<String>> mergeAuthorTypes(
 class AuthorFilterShared extends ValueNotifier<AuthorFilterState> {
   AuthorFilterShared() : super(AuthorFilterState());
 
+  /// 落盘：点「应用」/「一键清空」都写，写完下次启动读回。
+  void _persist(AuthorFilterState s) {
+    savePrefString(kAuthorFilterPrefKey, jsonEncode(authorFilterToJson(s)));
+  }
+
+  /// 启动时读回上次的筛选；读不到或坏数据保持空筛选。
+  Future<void> load() async {
+    final raw = await readPrefJson(kAuthorFilterPrefKey);
+    final s = authorFilterFromJson(raw);
+    if (s.isActive) value = s;
+  }
+
   /// 应用一次筛选结果（由筛选面板返回）。
   void apply(AuthorFilterState next) {
     value = next;
+    _persist(next);
   }
 
   /// 清空所有维度。
   void clearAll() {
     value = AuthorFilterState();
+    _persist(value);
   }
 }
 

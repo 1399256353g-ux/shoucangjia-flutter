@@ -94,18 +94,21 @@ void main() {
       await t.pumpWidget(row(meta));
       await t.pump();
       final h = t.getSize(find.byType(AuthorRankTile)).height;
+      // 0.9.408：展开键与词条同一套几何——边框改到 foregroundDecoration
+      // （不参与测量），词条块 14.6 → 14，实测整行 66.0。常量只允许等于实测值。
       expect(h, closeTo(kAuthorRankTileHeight, 0.05),
-          reason: '常量必须是测出来的真实行高：写整数会每行少算 0.6dp，'
-              '首屏预热就会多算进屏幕外的一行');
+          reason: '常量必须等于实测行高，否则首屏预热会多算进屏幕外一行');
+      expect(h, closeTo(66.0, 0.05));
       // 两级词条真的贴上了（否则这条测试会在「空行」上通过，失去意义）。
       expect(find.byType(Text), findsWidgets);
     });
 
-    test('行步进 = 行高 + 分隔线，且不是整数', () {
+    test('行步进 = 行高 + 分隔线', () {
       expect(kAuthorRankDividerHeight, 1);
       expect(kAuthorRankRowExtent, kAuthorRankTileHeight + kAuthorRankDividerHeight);
-      expect(kAuthorRankTileHeight, isNot(kAuthorRankTileHeight.roundToDouble()),
-          reason: '真有小数才算「测出来的」；写回 67 会绕过这条');
+      // 取整后没有小数了，「必须有小数」这个形式条件不再成立；真正的防线
+      // 是上一条把常量与真实排版高度直接比。
+      expect(kAuthorRankTileHeight, 66.0);
     });
   });
 

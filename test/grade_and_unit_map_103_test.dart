@@ -121,8 +121,12 @@ void main() {
       final ui = code('lib/author_filter_ui.dart');
       final start = ui.indexOf('void didUpdateWidget(');
       expect(start, greaterThan(0));
-      final body = ui.substring(start, start + 400);
-      expect(body.contains('_migrateLegacyBigs(f)'), isTrue);
+      final body = ui.substring(start, start + 700);
+      // owner 2026-11-29：「筛选功能坏掉了」——didUpdateWidget 里重跑迁移会把用户
+      // 每点一次就改回去，那一行已删；现在由 _takenOver 重算承担「新单元库到达」。
+      expect(body.contains('_migrateLegacyBigs(f)'), isFalse,
+          reason: 'didUpdateWidget 不得重跑迁移（会把用户勾选改回去）');
+      expect(body.contains('_takenOver = _unitIds();'), isTrue);
     });
   });
 

@@ -318,7 +318,7 @@ void main() {
 
     test('拿不到名字时回落 id，不回落进程级全局名', () {
       TopNodeName.set('别人家的库根');
-      const meta = LibMeta(basics: <BasicLib>[], stats: <String, dynamic>{});
+      final meta = LibMeta(basics: const <BasicLib>[], stats: const <String, dynamic>{});
       expect(meta.topNameOf('media:zz'), 'media:zz');
     });
   });

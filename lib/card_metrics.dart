@@ -107,7 +107,10 @@ const double kDeletedThumbSize = 56;
 /// 下恰好还算 24 行，但这是幸运而不是正确；行数一改就会多预热屏幕外一行。
 /// 现在这个值是**测出来的**，并有 widget 测试钉住「真实排版高度 == 常量」
 /// （`test/rank_row_extent_98_test.dart`）。不能随手改回整数。
-const double kAuthorRankTileHeight = 67.6;
+/// 0.9.408：展开键与词条同字号后，词条块由 14.6 取整到 14，实测整行 66.0
+/// (`test/rank_row_extent_98_test.dart` 直接比对真实排版高度)。旧值 67.6
+/// 属于「11px 图标 + 9px 数字」那一版，留着会让首屏预热多算一行。
+const double kAuthorRankTileHeight = 66.0;
 
 /// 排行榜列表的分隔线高度（页面 `Divider(height: ...)`）。
 const double kAuthorRankDividerHeight = 1;

@@ -217,21 +217,35 @@ class _BadgeExpandChip extends StatelessWidget {
         key: const ValueKey('badge-expand'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(kEntryRadius),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          decoration: BoxDecoration(
-            color: fg.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(kEntryRadius),
-            border: Border.all(color: fg.withValues(alpha: 0.28), width: 0.8),
+        // owner 2026-11-29：「那个展开剩余词条的小按钮统一成和词条一样的        // 宽度形状大小」。展开键改成与词条**同一套几何**：同一圆角/内边距/边框
+        // 宽度、同一结构（前景层画边框，不参与测量）。
+        //
+        // 但正文仍是原来那套「小图标 + 数字」：把图标换成前缀字符会改掉整排
+        // 卡片的高度（排行榜行高、预热行数都依赖实测值），那不是本项要动的东西
+        // ——形状对齐，高度不变。数字单独成 Text，词条扫描按「纯数字」识别它。
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kBadgeChipMaxWidth),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: fg.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(kEntryRadius),
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(kEntryRadius),
+              border: Border.all(
+                  color: fg.withValues(alpha: 0.28),
+                  width: LibraryBadge.styleFor(LibEntryKind.basic).borderWidth),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.expand_more, size: 11, color: fg.withValues(alpha: 0.75)),
+              Text('$count',
+                  style: TextStyle(
+                      fontSize: 9,
+                      height: 1.2,
+                      color: fg.withValues(alpha: 0.75))),
+            ]),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.expand_more, size: 11, color: fg.withValues(alpha: 0.75)),
-            Text('$count',
-                style: TextStyle(
-                    fontSize: 9,
-                    height: 1.2,
-                    color: fg.withValues(alpha: 0.75))),
-          ]),
         ),
       ),
     );

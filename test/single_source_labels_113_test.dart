@@ -26,15 +26,11 @@ void main() {
       for (final lit in <String>["_section('媒体库'", "_section('单元库'", "_section('基础库'"]) {
         expect(ui.contains(lit), isFalse, reason: '面板又写死了 $lit');
       }
-      for (final kind in <LibEntryKind>[
-        LibEntryKind.top,
-        LibEntryKind.unit,
-        LibEntryKind.basic,
-      ]) {
-        expect(ui.contains('_section(levelName(LibEntryKind.${kind.name})'),
-            isTrue,
-            reason: '${kind.name} 分节标题必须读 levelName');
-      }
+      // owner 2026-11-29：面板改成「每个媒体库一块、标题行可展开」，
+      // 三个 levelName 平铺分节已不存在。这条断言防的是**写死字面量**，
+      // 不是逼着面板保留三列；现在防的是「按媒体库分组」这件事本身。
+      expect(ui.contains('_libSections()'), isTrue,
+          reason: '筛选面板必须按媒体库分组，不能退回平铺');
     });
 
     test('首页标题与「N 个」计数同源', () {
