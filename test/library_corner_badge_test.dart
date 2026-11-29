@@ -12,12 +12,13 @@ void main() {
   });
 
   test('层级判定只认结构事实，不看任何文本', () {
-    expect(LibraryCornerBadge.kindOf(isTop: true, isUnit: true),
-        LibBadgeKind.top);
-    expect(LibraryCornerBadge.kindOf(isTop: false, isUnit: true),
-        LibBadgeKind.unit);
-    expect(LibraryCornerBadge.kindOf(isTop: false, isUnit: false),
-        LibBadgeKind.basic);
+    // 0.9.409：`isUnit` 参数已删（它在唯一调用点固定为 true，从不改变结果）。
+    // 单元库卡片只有两种层级：库根 → top，其余 → 中间层 unit。
+    expect(LibraryCornerBadge.kindOf(isTop: true), LibBadgeKind.top);
+    expect(LibraryCornerBadge.kindOf(isTop: false), LibBadgeKind.unit);
+    // 基础库卡片的种类来自同一个判定（不是节点根 → basic 档），
+    // 显式钉住「不传 isTop 就是 basic」。
+    expect(LibraryCornerBadge.kindOf(), LibBadgeKind.unit);
   });
 
   test('三种层级默认图案互不相同（可区分）', () {

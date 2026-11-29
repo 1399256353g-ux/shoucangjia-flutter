@@ -33,7 +33,12 @@ enum LibBadgeKind {
 const Map<LibBadgeKind, int> kDefaultCornerPattern = <LibBadgeKind, int>{
   LibBadgeKind.top: 0, // 六边形
   LibBadgeKind.unit: 1, // 层叠方块
-  LibBadgeKind.basic: 2, // 书页
+  // 0.9.409：基础库（末梢）默认图案从「书页」改「菱形」。书页图案的
+  // 主体是左右两条半透明竖线，在 18dp 上缩到约 1.8dp 宽，缩略图里先糊成
+  // 一团、再被看成「和上面两档一样」，也就是 owner 说的「三种词条看不出
+  // 区别」。菱形只剩一个实心轮廓，三档（多边形 / 层叠方块 / 菱形）在小
+  // 尺寸下的剪影区别最大。用户自选过的图案不受影响（落盘值优先）。
+  LibBadgeKind.basic: 3, // 菱形
 };
 
 /// 可选图案清单（顺序即 id）：图案用内置形状绘制，不依赖图标字体，
@@ -90,10 +95,15 @@ class LibraryCornerBadge {
   /// - 其余（末梢基础库 / 未知）→ basic。
   ///
   /// 判定只接受调用方已经算好的结构事实，不看任何目录名文本。
-  static LibBadgeKind kindOf({bool isTop = false, bool isUnit = false}) {
+  ///
+  /// 0.9.409：`isUnit` 参数已删。单元库卡片此前固定传 `isUnit: true`，
+  /// 于是分支顺序（先 top 后 unit）成为**唯一**决定因素——参数看着像个
+  /// 开关，实际没有任何调用方能让它产生第三种结果（PROJECT_RULES
+  /// 「声明了却不再被读的机制一律删」）。层级只由 `isTop` 一个事实决定：
+  /// 是库根 → top，否则就是中间层单元库。
+  static LibBadgeKind kindOf({bool isTop = false}) {
     if (isTop) return LibBadgeKind.top;
-    if (isUnit) return LibBadgeKind.unit;
-    return LibBadgeKind.basic;
+    return LibBadgeKind.unit;
   }
 
   static int patternFor(LibBadgeKind kind) =>

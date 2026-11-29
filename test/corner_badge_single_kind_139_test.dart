@@ -64,7 +64,7 @@ void main() {
       LibraryBadge.topOfUnit.clear();
       expect(LibraryBadge.isTopSelf('A'), isFalse);
       expect(
-          LibraryCornerBadge.kindOf(isTop: LibraryBadge.isTopSelf('A'), isUnit: true),
+          LibraryCornerBadge.kindOf(isTop: LibraryBadge.isTopSelf('A')),
           LibBadgeKind.unit);
 
       // 0.9.400：媒体库根的判定不再来自 topOfUnit 表里的自己→自己
@@ -76,14 +76,14 @@ void main() {
       expect(LibraryBadge.isTopSelf('media:s1'), isTrue);
       expect(
           LibraryCornerBadge.kindOf(
-              isTop: LibraryBadge.isTopSelf('media:s1'), isUnit: true),
+              isTop: LibraryBadge.isTopSelf('media:s1')),
           LibBadgeKind.top);
       // A 与 A/B 都是单元库（表里怎么写都不再让它们冒充媒体库）。
       expect(LibraryBadge.isTopSelf('A'), isFalse);
       expect(LibraryBadge.isTopSelf('A/B'), isFalse);
       expect(
           LibraryCornerBadge.kindOf(
-              isTop: LibraryBadge.isTopSelf('A/B'), isUnit: true),
+              isTop: LibraryBadge.isTopSelf('A/B')),
           LibBadgeKind.unit);
     });
   });

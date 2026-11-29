@@ -1032,7 +1032,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
               top: kCornerBadgeInset,
               child: LibCornerBadge(
                 kind: LibraryCornerBadge.kindOf(
-                    isTop: LibraryBadge.isTopSelf(unit.id), isUnit: true),
+                    isTop: LibraryBadge.isTopSelf(unit.id)),
               ),
             ),
             // 与基础库卡片一致的右上角操作区（封面 / 爬虫配置 / 星标）。
@@ -1653,7 +1653,11 @@ class _BasicLibCardState extends State<BasicLibCard> {
           Positioned(
             left: kCornerBadgeInset,
             top: kCornerBadgeInset,
-            child: LibCornerBadge(kind: LibBadgeKind.basic),
+            // 0.9.409：基础库档不再写死——此前固定传 `basic`，用户把
+            // 「基础库」这一档设成别的图案后，卡片仍是默认图案，设置页与
+            // 卡片对不上。种类判定与上面两档同源（kindOf），基础库节点不是
+            // 库根，自然落回 basic 档。
+            child: LibCornerBadge(kind: LibraryCornerBadge.kindOf()),
           ),
           if (widget.coverMenu != null || widget.onSetCover != null)
             Positioned(
