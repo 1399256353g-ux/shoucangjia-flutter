@@ -240,14 +240,37 @@ void main() {
   });
 
   group('占位不变：图案在底纹里，边框仍在前景层', () {
-    test('chip 走按库的两层装饰', () {
+    test('chip 走按库的两层装饰（并传预览候选值）', () {
       final text = _src();
-      expect(
-          text.contains('fillDecorationForLib(kind, unitId, color)'), isTrue);
-      expect(text.contains('borderDecorationForLib(kind, unitId)'), isTrue);
-      expect(text.contains('_patternImage(patternForId(kind, libId), argb)'),
+      // chip 底层调用仍按库、且新增 override 两个可选参（预览用）。
+      expect(text.contains('fillDecorationForLib(kind, unitId, color,'),
           isTrue);
+      expect(text.contains('overrideStyle: styleOverride'), isTrue);
+      expect(text.contains('overridePattern: patternOverride'), isTrue);
+      expect(text.contains('borderDecorationForLib(kind, unitId,'), isTrue);
+      expect(text.contains('_patternImage(pat, argb)'), isTrue);
       expect(text.contains('foregroundDecoration:'), isTrue);
+    });
+
+    test('override 参透传到两层装饰：候选值优先于落盘表', () {
+      const cand = EntryStyle(
+          borderWidth: 2.5, borderAlpha: 0.4, fillAlpha: 0.1, borderColor: 0xFFFF0000);
+      final fill = LibraryBadge.fillDecorationForLib(
+          LibEntryKind.unit, 'rel-x', 0xFF00FF00,
+          overrideStyle: cand, overridePattern: EntryPattern.dots);
+      expect((fill.color as dynamic).a, closeTo(0.1, 1e-6));
+      expect(fill.image, isNotNull); // dots = 非 none，必有图案
+      final border = LibraryBadge.borderDecorationForLib(
+          LibEntryKind.unit, 'rel-x', overrideStyle: cand);
+      final b = (border.border as dynamic).top as dynamic;
+      expect(b.width, closeTo(2.5, 1e-6));
+    });
+
+    test('不传 override 时仍读落盘表（真实上屏路径不变）', () {
+      final plain = LibraryBadge.fillDecorationForLib(
+          LibEntryKind.unit, 'rel-y', 0xFF223344);
+      final st = LibraryBadge.styleForId(LibEntryKind.unit, 'rel-y');
+      expect((plain.color as dynamic).a, closeTo(st.fillAlpha, 1e-6));
     });
 
     test('图案颜色只由底色决定，且可见', () {

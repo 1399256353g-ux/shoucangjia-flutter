@@ -913,19 +913,25 @@ class LibraryBadge {
   /// 覆盖值——颜色链与外观链**不共用**一张表，否则「恢复本库颜色」会连
   /// 外观一起清掉。
   static BoxDecoration fillDecorationForLib(
-      LibEntryKind kind, String libId, int argb) {
-    final st = styleForId(kind, libId);
+      LibEntryKind kind, String libId, int argb,
+      {EntryStyle? overrideStyle, EntryPattern? overridePattern}) {
+    // override 仅供「本库外观」对话框的实时预览用：把正在拖动的候选值直接
+    // 画出来，不走落盘表。真正上屏的词条永远不传 override（读 styleForId /
+    // patternForId），所以两条路径不会出现「预览是 A、卡片是 B」。
+    final st = overrideStyle ?? styleForId(kind, libId);
+    final pat = overridePattern ?? patternForId(kind, libId);
     return BoxDecoration(
       color: Color(argb).withValues(alpha: st.fillAlpha),
       borderRadius: BorderRadius.circular(kEntryRadius),
-      image: _patternImage(patternForId(kind, libId), argb),
+      image: _patternImage(pat, argb),
     );
   }
 
   /// 按具体库取边框（前景层，不参与测量）。
   static BoxDecoration borderDecorationForLib(
-      LibEntryKind kind, String libId) {
-    final st = styleForId(kind, libId);
+      LibEntryKind kind, String libId,
+      {EntryStyle? overrideStyle}) {
+    final st = overrideStyle ?? styleForId(kind, libId);
     final base = Color(st.borderColor ??
         (kind == LibEntryKind.top ? 0xFFFFFFFF : 0xFF000000));
     return BoxDecoration(
@@ -1467,6 +1473,11 @@ class LibBadgeChip extends StatelessWidget {
   /// 已算好的 emoji 后缀；null 表示按 [unitId] 走 [LibraryBadge.emojiFor]。
   final String? emoji;
 
+  /// 预览用候选外观（「本库外观」对话框实时预览）。null = 读落盘表。
+  /// 真正上屏的词条不传这两个值，保持「一个来源」。
+  final EntryStyle? styleOverride;
+  final EntryPattern? patternOverride;
+
   /// 单条词条最大宽度。信息区（播放页/作者头）用 [kBadgeChipMaxWidth]；
   /// 固定尺寸的小卡片（150dp 作者卡）必须传更小的值，否则媒体库+单元库
   /// 两级词条会换行、压到头像上——不是字太长的问题，是**卡片放不下两行**。
@@ -1479,6 +1490,8 @@ class LibBadgeChip extends StatelessWidget {
       this.unitId = '',
       this.kind = LibEntryKind.unit,
       this.emoji,
+      this.styleOverride,
+      this.patternOverride,
       this.maxWidth = kBadgeChipMaxWidth});
 
   @override
@@ -1510,10 +1523,10 @@ class LibBadgeChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         // P1 底纹图案：与底色同一个 decoration（`DecorationImage`），占位、
         // 圆角、尺寸都不变；边框仍在 foregroundDecoration。
-        decoration:
-            LibraryBadge.fillDecorationForLib(kind, unitId, color),
-        foregroundDecoration:
-            LibraryBadge.borderDecorationForLib(kind, unitId),
+        decoration: LibraryBadge.fillDecorationForLib(kind, unitId, color,
+            overrideStyle: styleOverride, overridePattern: patternOverride),
+        foregroundDecoration: LibraryBadge.borderDecorationForLib(kind, unitId,
+            overrideStyle: styleOverride),
         child: Text(
           text,
           maxLines: 1,

@@ -2868,8 +2868,19 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
               ]),
               const SizedBox(height: 8),
               Center(
+                // 实时预览：把正在拖动的候选值直接画出来（不走落盘表），
+                // 拖粗细/深浅/浓度、切图案时预览立即跟着变。落盘仍只在「确定」。
                 child: LibBadgeChip(
-                    label: label, color: 0xFF8B5CF6, unitId: libId, kind: kind),
+                    label: label,
+                    color: 0xFF8B5CF6,
+                    unitId: libId,
+                    kind: kind,
+                    styleOverride: EntryStyle(
+                        borderWidth: w,
+                        borderAlpha: ba,
+                        fillAlpha: fa,
+                        borderColor: bc),
+                    patternOverride: p),
               ),
             ]),
           ),

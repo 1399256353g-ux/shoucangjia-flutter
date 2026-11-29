@@ -42,6 +42,62 @@ void main() {
           const Offset(20, 0));
     });
 
+    // 批 A 拉伸复验（owner 判据：屏幕比例 vs 源图 <2%）——不靠截图，靠几何契约。
+    // 覆盖的源图短边贴合视窗后按 zoom 放大；display 的宽高比必须与源图一致到
+    // 0.1% 以内（远严于 2%），任何 zoom / 任意源图形状都成立。若哪天改成
+    // 分别缩放两轴（BoxFit.fill 式），这里立刻红。
+    test('拉伸复验：display 宽高比 == 源图宽高比（任意形状/zoom，<0.1%）', () {
+      const sources = <Size>[
+        Size(1000, 500),
+        Size(500, 1000),
+        Size(1080, 1080),
+        Size(1920, 1080),
+        Size(1080, 1920),
+        Size(800, 600),
+        Size(640, 1136),
+        Size(1136, 640),
+        Size(3024, 4032),
+        Size(4032, 3024),
+      ];
+      for (final src in sources) {
+        final srcRatio = src.width / src.height;
+        for (final viewSide in const [1.0, 137.0, 300.0, 720.0]) {
+          for (final zoom in const [1.0, 1.25, 2.0, 4.0]) {
+            final d = avatarCropDisplaySize(src, viewSide, zoom);
+            expect(d.width.sign, greaterThan(0));
+            expect(d.height.sign, greaterThan(0));
+            final dispRatio = d.width / d.height;
+            final err = (dispRatio - srcRatio).abs() / srcRatio;
+            expect(err, lessThan(0.001),
+                reason: 'src=$src view=$viewSide zoom=$zoom -> $d');
+          }
+        }
+      }
+    });
+
+    // 保存的裁切框是正方形（RepaintBoundary 边长 = viewSide），因此在裁切框内
+    // 显示区始终按比例覆盖——方形截图里的内容天然不拉伸。验证：任意形状下
+    // display 至少盖满正方形一维（cover 语义），不会把内容留黑边后再被拉满。
+    test('拉伸复验：cover 后显示区至少盖满裁切框一维（不产生变形填充）', () {
+      const sources = <Size>[
+        Size(1000, 500),
+        Size(500, 1000),
+        Size(1080, 1080),
+        Size(1920, 1080),
+      ];
+      for (final src in sources) {
+        for (final viewSide in const [137.0, 300.0, 720.0]) {
+          final d = avatarCropDisplaySize(src, viewSide, 1.0);
+          // cover：短边方向恰好等于裁切框边长，长边方向 ≥ 边长。
+          final minSide = d.width < d.height ? d.width : d.height;
+          final maxSide = d.width < d.height ? d.height : d.width;
+          expect((minSide - viewSide).abs(), lessThan(1e-6),
+              reason: 'short side must equal crop side, src=$src view=$viewSide d=$d');
+          expect(maxSide, greaterThanOrEqualTo(viewSide - 1e-6));
+        }
+      }
+    });
+
     test('渲染像素比保证短边 ≥512，且不无限放大', () {
       expect(avatarCropPixelRatio(320), closeTo(1.6, 1e-9));
       expect(avatarCropPixelRatio(100), closeTo(5.12, 1e-9));
