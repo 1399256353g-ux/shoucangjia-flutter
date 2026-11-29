@@ -112,10 +112,17 @@ void main() {
       await LibraryBadge.setColor('unit-b', 0xFF0A0B0C);
       final v = LibraryBadge.revision.value;
       await LibraryBadge.setColor('unit-b', 0xFF0A0B0C);
+      // 0.9.398：后缀与外观各多一次「显式选过」标记，第一次写同一值会落标记
+      // 并通知一次（「选了它」与「从未设过」要能区分）；等标记落定后，再写
+      // 同一值才是真空操作。
       await LibraryBadge.setEmoji('unit-b', '');
       await LibraryBadge.setStyle(
           LibEntryKind.top, LibraryBadge.styleFor(LibEntryKind.top));
-      expect(LibraryBadge.revision.value, v);
+      final v2 = LibraryBadge.revision.value;
+      await LibraryBadge.setEmoji('unit-b', '');
+      await LibraryBadge.setStyle(
+          LibEntryKind.top, LibraryBadge.styleFor(LibEntryKind.top));
+      expect(LibraryBadge.revision.value, v2);
     });
   });
 }

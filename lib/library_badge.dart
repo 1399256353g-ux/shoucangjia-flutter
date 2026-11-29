@@ -284,6 +284,15 @@ class LibraryBadge {
   /// 词条名称后，作者卡/排行榜/基础库卡一眼区分。
   static const String emojiPrefsKey = 'lib_badge_emoji_v1';
 
+  /// 与值表同键的「显式选过」标记（数组，存 `rel` 形式）。见 [setEmoji]。
+  static const String _emojiExKey = 'ex';
+  static final Set<String> _emojiExplicit = <String>{};
+
+  /// 与外观值同键的「显式选过」标记：用户在设置页选了某档（哪怕选的正是
+  /// 默认值）也记一笔，否则「选了默认值」与「从未设过」在界面上同形。
+  static const String _styleExKey = 'se';
+  static final Set<String> _styleExplicit = <String>{};
+
   /// owner 2026-11-25：「还有默认为什么是继承顶级锁死，好歹给几个选项吧，
   /// 比如自动分配颜色」。
   ///
@@ -468,15 +477,39 @@ class LibraryBadge {
   }
 
   /// 设置某层级外观；传 null 恢复该层默认。
+  ///
+  /// 0.9.398：值没变也分两种情形——此前没显式选过，这一按算「选了它」；
+  /// 已显式且值没变才是空操作。见 [_styleExplicit]。
   static Future<void> setStyle(LibEntryKind kind, EntryStyle? style) async {
     final next = style ?? kDefaultEntryStyle[kind]!;
-    if (entryStyle[kind] == next) return;
+    final wasExplicit = _styleExplicit.contains(kind.name);
+    if (entryStyle[kind] == next) {
+      if (wasExplicit) return;
+      _styleExplicit.add(kind.name);
+      _bump();
+      await saveStyle();
+      return;
+    }
     entryStyle[kind] = next;
+    _styleExplicit.add(kind.name);
     _bump();
     await saveStyle();
   }
 
-  static Future<void> resetStyle(LibEntryKind kind) => setStyle(kind, null);
+  /// 恢复某层级外观为默认，同时撤掉显式标记（否则行内仍写「已选过」）。
+  /// 独立方法：`setStyle(kind, null)` 会把「恢复」记成一次显式选择。
+  static Future<void> resetStyle(LibEntryKind kind) async {
+    final hadEx = _styleExplicit.remove(kind.name);
+    entryStyle[kind] = kDefaultEntryStyle[kind]!;
+    if (hadEx) {
+      _bump();
+      await saveStyle();
+    }
+  }
+
+  /// 该层级外观是否被显式选过（含「选了默认值」）。
+  static bool isStyleExplicit(LibEntryKind kind) =>
+      _styleExplicit.contains(kind.name);
 
   /// 层级 → 底纹图案（私有，原因同 [entryStyle]：取值与落盘必须是同一个
   /// 写入口）。没设过的层级走 [kDefaultEntryPattern]。
@@ -659,6 +692,13 @@ class LibraryBadge {
         'pattern': {
           for (final k in LibEntryKind.values) k.name: patternFor(k).name,
         },
+        // 只落「显式选过」的层级：从未设过的层级不该因为写了一次盘就变成
+        // 「已选过」。
+        if (_styleExplicit.isNotEmpty)
+          _styleExKey: <String>[
+            for (final k in LibEntryKind.values)
+              if (_styleExplicit.contains(k.name)) k.name,
+          ],
       });
 
   static Future<void> saveStyle() =>
@@ -676,8 +716,19 @@ class LibraryBadge {
     _pattern
       ..clear()
       ..addAll(kDefaultEntryPattern);
+    _styleExplicit.clear();
     _bump();
     if (v is! Map) return;
+    // 0.9.398：`se` 只认字符串项；旧盘（无 `se`）下「偏离默认」的层级视为
+    // 显式——它确实是用户调出来的。
+    final se = v[_styleExKey];
+    if (se is List) {
+      for (final k in se) {
+        if (k is String && LibEntryKind.values.any((e) => e.name == k)) {
+          _styleExplicit.add(k);
+        }
+      }
+    }
     final legacy = !v.containsKey('style');
     final stylePart = legacy ? v : v['style'];
     if (stylePart is Map) {
@@ -691,6 +742,14 @@ class LibraryBadge {
       for (final k in LibEntryKind.values) {
         _pattern[k] = patternFromWire(patternPart[k.name]) ??
             kDefaultEntryPattern[k]!;
+      }
+    }
+    if (se is! List) {
+      for (final k in LibEntryKind.values) {
+        if (styleFor(k) != kDefaultEntryStyle[k] ||
+            patternFor(k) != kDefaultEntryPattern[k]) {
+          _styleExplicit.add(k.name);
+        }
       }
     }
   }
@@ -793,7 +852,12 @@ class LibraryBadge {
     // 留着旧值、后来又把来源切回「继承上级」时，表说继承、值池里却有它的色，
     // 于是这一层自己显示继承色、下级分发链（[basicColorFor] 的 [_upstreamOf]）
     // 却把它当分发源——同一条链两个说法。现在本层有值就以本层为准。
-    if (allowCustom && sourceFor(unitId) != BadgeColorSource.autoAssign) {
+    // 0.9.398：本层有值就以本层为准——这条对**这一层与它的下级**必须是同一个
+    // 答案。此前 `allowCustom:false` 只跳过第一趟，紧接着第二趟 `if (allowCustom)`
+    // 又查了一遍同一张色表：同一个库，卡片上（allowCustom 默认 true）显示本层色，
+    // 而基础库/派生路径调 `allowCustom:false` 时显示上一层的色——两个值、都不报错。
+    // [hasOwnColor] 与 [_upstreamOf] 早就是这个口径（不看 `allowCustom`）。
+    if (sourceFor(unitId) != BadgeColorSource.autoAssign) {
       final own = colorValueAt(unitId);
       if (own != null) return own;
     }
@@ -801,15 +865,8 @@ class LibraryBadge {
     if (src == BadgeColorSource.autoAssign) {
       return autoColorOf(unitId, order: order);
     }
-    if (allowCustom) {
-      // 本层生效中的自定义色。普通单元库存在 [custom]，顶级单元库存在
-      // [topCustom]——此前这里只查 `custom`，于是「顶级选了自定义色」在
-      // 卡片上要靠调用方再写一遍 `topColorFor(id) ?? …` 才显示得出来：
-      // 两处口径，第二处一定会漏（实测顶级切「自动分配」后仍显示旧色）。
-      // 两张表都查不会串色：[topCustom] 只由 [setTopColor] 写入顶级 id。
-      final own = colorValueAt(unitId);
-      if (own != null) return own;
-    }
+    // 本层色已在上面取过（两张表都查，不会串色：[topCustom] 只由
+    // [setTopColor] 写入顶级 id）。
     if (src == BadgeColorSource.fixedCustom) {
       // 声明了自定义但没有值（被清过）：回落到自动配色，不留一个空壳状态。
       return autoColorOf(unitId, order: order);
@@ -1022,6 +1079,42 @@ class LibraryBadge {
     if (top == null) return false;
     final rel = relOf(unitId);
     return top == unitId || top == rel || relOf(top) == rel;
+  }
+
+  /// 生成资格：只有**末梢**单元库能生成自己的单元库词条（owner 2026-11-22/27：
+  /// 「单元库词条还是最下级的单元库有生成资格，以前的规则不变」）。
+  ///
+  /// 判定只读结构表 [parentOfUnit]（「子 → 父」，只登记有上级的节点）：
+  /// 在**值**里出现过 = 它是某个节点的父 = 有下级 → 不是末级。
+  /// 键与值都按 `rel` 归一后比，`node:x` 与 `x` 是同一个库。
+  ///
+  /// 一个 id 既不在键也不在值里（结构未加载、未知 id）按末级处理——没有证据
+  /// 说它有下级，不在这里凭空判它「没资格」。`secret` 是无归属兜底，不是末级；
+  /// `media:<server>`（rel 为空）是连接的库根，也不是末级。
+  static bool isLeafUnitFor(String unitId) {
+    if (unitId == 'secret') return false;
+    final rel = relOf(unitId);
+    // 媒体库根（`media:<server>`）rel 为空，它是「连接的库根」、在下级之上。
+    if (rel.isEmpty) return false;
+    // 表的键是「子」、值是「父」，且只登记有上级的节点（媒体库根不是键）。
+    // 判定要点是「我是不是别人的父」——看**值**。但只在结构里出现过的 id 才
+    // 可判：既不是键也不是值 = 结构没加载 / 未知 id，那时不凭空判「没资格」。
+    // 媒体库根虽然不是键，但它作为某些节点的父出现在值里，所以照样能判。
+    var known = false;
+    var hasChild = false;
+    final key = relOf(unitId);
+    bool hit(String id) => id.isNotEmpty && key.isNotEmpty && relOf(id) == key;
+
+
+    for (final e in parentOfUnit.entries) {
+      if (hit(e.key)) known = true;
+      if (hit(e.value)) {
+        known = true;
+        hasChild = true;
+      }
+    }
+    if (!known) return true;
+    return !hasChild;
   }
 
   static LibEntryKind entryKindOfUnit(String unitId) {
@@ -1393,13 +1486,28 @@ class LibraryBadge {
 
   static Map<String, String> parseEmoji(String? raw) {
     final m = <String, String>{};
+    // 0.9.398：显式标记表是同一个键 [`_emojiExKey`] 下的数组，与值表同盘。旧盘是纯值表
+    // （顶层没有这个键），这时**出现过的 id 即视为显式**——用户当初写下过
+    // 后缀，只是那时还没有「显式」这个概念。
+    _emojiExplicit.clear();
     final j = decodePrefJson(raw);
     if (j is Map) {
+      final ex = j[_emojiExKey];
       for (final e in j.entries) {
+        final key = '${e.key}';
+        if (key == _emojiExKey) continue;
         final v = e.value;
         if (v is String) {
           final s = sanitizeEmoji(v);
-          if (s.isNotEmpty) m['${e.key}'] = s;
+          if (s.isNotEmpty) {
+            m[key] = s;
+            if (ex is! List) _emojiExplicit.add(relOf(key));
+          }
+        }
+      }
+      if (ex is List) {
+        for (final x in ex) {
+          if (x is String && x.trim().isNotEmpty) _emojiExplicit.add(relOf(x));
         }
       }
     }
@@ -1408,7 +1516,15 @@ class LibraryBadge {
 
   static String encodeEmoji({Map<String, String>? source}) {
     final src = source ?? emoji;
-    return jsonEncode({for (final e in src.entries) e.key: e.value});
+    return jsonEncode(<String, dynamic>{
+      for (final e in src.entries) e.key: e.value,
+      // 只写标记，不写「有哪些 id」——读端按值表本身校验。
+      if (_emojiExplicit.isNotEmpty)
+        _emojiExKey: <String>[
+          for (final e in src.entries)
+            if (_emojiExplicit.contains(relOf(e.key))) relOf(e.key),
+        ],
+    });
   }
 
   static String encode({Map<String, int>? source}) {
@@ -1489,9 +1605,36 @@ class LibraryBadge {
   static Future<void> setEmoji(String unitId, String? value) async {
     if (unitId.isEmpty) return;
     final v = sanitizeEmoji(value ?? '');
-    if (ownEmoji(unitId) == v) return;
+    // 0.9.398：值没变也分两种情形——此前从没显式选过，这一按就是「选了它」
+    // （哪怕选的是「无后缀」）；已经显式且值没变，才是真的空操作。
+    // 不这么分，用户在本层选了「无后缀」等于把这一条删掉，与「从未设过」
+    // 同形，`emojiFor` 又把上级后缀继承回来——「我清掉的后缀自己回来了」。
+    final rel = relOf(unitId);
+    final wasExplicit = _emojiExplicit.contains(rel);
+    if (ownEmoji(unitId) == v) {
+      if (wasExplicit) return;
+      _emojiExplicit.add(rel);
+      _bump();
+      await saveEmoji();
+      return;
+    }
     removeByLibId(emoji, unitId);
-    if (v.isNotEmpty) emoji[unitId] = v;
+    if (v.isNotEmpty) {
+      emoji[unitId] = v;
+      _emojiExplicit.add(rel);
+    }
+    _bump();
+    await saveEmoji();
+  }
+
+  /// 这一层「有没有显式选过后缀」——含「显式选了无后缀」。设置页计数只问这里。
+  static bool isEmojiExplicit(String id) =>
+      id.isNotEmpty && _emojiExplicit.contains(relOf(id));
+
+  /// 撤销「显式」标记但保留值（「恢复默认」用）。二次调用是空操作。
+  static Future<void> clearEmojiExplicit(String id) async {
+    if (id.isEmpty) return;
+    if (!_emojiExplicit.remove(relOf(id))) return;
     _bump();
     await saveEmoji();
   }

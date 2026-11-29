@@ -2609,6 +2609,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 或从别的入口写过），那张色并不生效。旧写法按色表计数，于是一个
     // 全部选自动的媒体库会显示「已自定义 5 项」，进去一看每一行都写着
     // 「自动分配」——摘要与列表两个说法。
+    // 0.9.398：后缀与外观计数与列表同源（`isEmojiExplicit` / `isStyleExplicit`）。
+    // 旧写法按「有值」数后缀：用户在本层选「无后缀」只是清值，永远数不到；
+    // 只调过边框粗细的组，组头仍写「未自定义」而组内四行写「自定义」。
+    // 外观只在「本组有库」（有颜色或后缀设置）时计入，空组不写「外观 N 档」。
     final customized = <String>[
       if (LibraryBadge.hasOwnColor(top.id)) '本库',
       for (final u in subUnits)
@@ -2617,16 +2621,25 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         if (LibraryBadge.hasOwnBasicColor(b.id)) b.name,
     ];
     final emojiCount = <String>[
-      if (LibraryBadge.ownEmoji(top.id).isNotEmpty) top.id,
+      if (LibraryBadge.isEmojiExplicit(top.id)) top.id,
       for (final u in subUnits)
-        if (LibraryBadge.ownEmoji(u.id).isNotEmpty) u.id,
+        if (LibraryBadge.isEmojiExplicit(u.id)) u.id,
       for (final b in subBasics)
-        if (LibraryBadge.ownEmoji(b.id).isNotEmpty) b.id,
+        if (LibraryBadge.isEmojiExplicit(b.id)) b.id,
     ].length;
-    final summary = customized.isEmpty && emojiCount == 0
+    final styleCount = (customized.isNotEmpty || emojiCount > 0)
+        ? <int>{
+            if (LibraryBadge.isStyleExplicit(LibEntryKind.top)) 0,
+            if (LibraryBadge.isStyleExplicit(LibEntryKind.unit)) 1,
+            if (LibraryBadge.isStyleExplicit(LibEntryKind.basic)) 2,
+            if (LibraryBadge.isStyleExplicit(LibEntryKind.author)) 3,
+          }.length
+        : 0;
+    final summary = customized.isEmpty && emojiCount == 0 && styleCount == 0
         ? '未自定义 · 点开设置'
         : '已自定义 ${customized.length} 项'
-            '${emojiCount > 0 ? ' · 后缀 $emojiCount' : ''}';
+            '${emojiCount > 0 ? ' · 后缀 $emojiCount' : ''}'
+            '${styleCount > 0 ? ' · 外观 $styleCount 档' : ''}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2721,6 +2734,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     final emoji = LibraryBadge.ownEmoji(id);
     // 文案与颜色同源：本层有没有生效中的自定义色 / 是否正在继承顶级。
     final ownColor = LibraryBadge.hasOwnColor(id);
+    // P1（owner 2026-11-22/27）：单元库词条的「生成资格」只有末级单元库有。
+    // 这一行此前不存在，只有下一行的 `distributeNote`——于是本层设了色的中间层
+    // 单元库在设置页与末级单元库完全同形，用户不知道它凭什么也有词条
+    // （生成自己的词条要末级；它设的色往下分发仍是整条链）。
+    // 判定只取结构表（这正是新增标记要分的：谁有权生成 vs 谁往下分发）。
+    final leafUnit = LibraryBadge.isLeafUnitFor(id);
     // 继承来源直接从分发链读（不再看 `topOfUnit` 那一跳）：颜色可以由
     // 中间层单元库分发，「我现在的色从哪来」必须与着色链是同一个答案。
     final inheritedFrom = LibraryBadge.inheritedColorFrom(id);
@@ -2732,7 +2751,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     );
     // 分发语义只有一条（owner 2026-11-27）：从直接上级逐级上行，第一个设过色
     // 的那层就是分发源。因此任何单元库设的色都能被下级拿到，不再区分
-    // 「末梢 / 非末梢」——此前那行 `非末梢 · 仅本层` 是旧规则的遗留说法，
+    // 末级与否——此前那行旧标记是已推翻规则的遗留说法，
     // 界面上写着一个与真实行为相反的结论。
     final distributeNote = isTop ? '向下继承' : '可分发给下级';
     // P1：本库自己的外观/图案覆盖（边框/底纹/图案）。层级模板在下面的
@@ -2758,6 +2777,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       ]),
       subtitle: Text(
           '${u.basicCount} 个基础库 · $distributeNote'
+          '${leafUnit || isTop ? '' : ' · 非末级，无单元库词条'}'
           '${emoji.isEmpty ? '' : ' · 后缀 $emoji'}',
           style: const TextStyle(fontSize: 11)),
       trailing: Column(
@@ -6938,6 +6958,13 @@ class _LibraryPageState extends State<LibraryPage> {
             ? LibraryBadge.gray
             : LibraryBadge.colorForUnit(media.id,
                 order: UnitBadgeRegistry.orderOr(unitOrder)),
+        // P1：本页作者卡也要贴基础库词条。颜色必须由这里算——卡片走的是
+        // `basicColorFor(id, unitId, order: 注册表顺序)`，本页若自己算（不带
+        // order）会退到 id 散列，同一个作者在两页两个颜色。
+        basicColor: LibraryBadge.basicColorFor(
+            b.id,
+            unit?.id ?? '',
+            order: UnitBadgeRegistry.orderOr(unitOrder)),
         onOpenAuthor: (name) => Navigator.of(context).push(
             MaterialPageRoute<void>(
                 builder: (_) => AuthorPage(name: name, libs: [b.id]))),

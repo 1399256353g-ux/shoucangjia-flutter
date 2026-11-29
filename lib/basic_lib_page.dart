@@ -186,6 +186,20 @@ class BasicLibPage extends StatefulWidget {
   /// 同一个媒体库在两处是两个颜色，两边各自都「算得出一个色」。
   final int sourceMediaColor;
 
+  /// 本基础库自己的词条色（P1「基础库词条可自定义」）。
+  ///
+  /// null ＝ 本页自己按 [LibraryBadge.basicColorFor] 算（基础库设置页、测试）。
+  /// 从作者卡/作品列表进来的调用方**必须传**：卡片走的是 `_AuthorBadge`
+  /// 里那条 `basicColorFor(id, unitId, order: 注册表顺序)` 链，本页不带 order
+  /// 只能退到 id 散列——同一个作者在两页两个颜色（`author_badge_row` 的
+  /// `unitColor` 就是为解决同构问题加的）。
+  final int? basicColor;
+
+  /// 这一页上这颗基础库词条实际用的颜色：调用方给了就用，没给才自己算。
+  /// 唯一取值处，渲染与测试共用，避免「卡片一处、页面另一处」。
+  int get effectiveBasicColor =>
+      basicColor ?? LibraryBadge.basicColorFor(basic.id, sourceUnitId);
+
   const BasicLibPage({
     super.key,
     required this.basic,
@@ -200,6 +214,7 @@ class BasicLibPage extends StatefulWidget {
     this.sourceMediaLabel = '',
     this.sourceMediaId = '',
     this.sourceMediaColor = LibraryBadge.gray,
+    this.basicColor,
     this.siblingBasics = const <BasicLib>[],
   });
 
@@ -814,6 +829,17 @@ class _BasicLibPageState extends State<BasicLibPage>
                           color: widget.sourceMediaColor,
                           unitId: widget.sourceMediaId,
                           kind: LibEntryKind.top,
+                        ),
+                      // 基础库词条夹在单元库与媒体库之间（三级都要贴到作者卡上，
+                      // owner 2026-11-27：「基础库词条啊！！！」）。此前本页作者卡
+                      // 只有媒体库与单元库两级，基础库这一级根本没贴。颜色取自
+                      // 本页唯一取值处（调用方给的或 basicColorFor），与卡片同一条链。
+                      if (widget.basic.name.trim().isNotEmpty)
+                        BadgeChipSpec(
+                          label: widget.basic.name,
+                          color: widget.effectiveBasicColor,
+                          unitId: widget.basic.id,
+                          kind: LibEntryKind.basic,
                         ),
                     ],
                     grade: AuthorGrade.fromStats(
