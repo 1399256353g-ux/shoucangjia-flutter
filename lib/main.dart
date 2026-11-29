@@ -109,7 +109,13 @@ import 'crawler_sections.dart';
 import 'unit_crawler_page.dart';
 import 'unit_author_mount_page.dart';
 import 'unit_author_groups.dart'
-    show authorDirForName, authorDirError, unitAuthorCreateUrl;
+    show
+        authorDirForName,
+        authorDirError,
+        unitAuthorCreateUrl,
+        unitAuthorsUrl,
+        UnitAuthorCard,
+        UnitAuthorCards;
 import 'unit_library.dart';
 import 'unit_library_view.dart';
 import 'header_collapse.dart';
@@ -9380,6 +9386,86 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       if (!mounted) return;
       metas[cfg.lib] = meta;
       if (!mounted) return;
+      // owner 2026-11-29：「变成合并了吧，但就是主页看不到作品被合并」。
+      //
+      // 根因：本页读 `/api/authors.json?lib=all`，那份索引按基础库拆分，
+      // **不含 groupId / 合并后的作品数**（实测 1522 行，字段只有
+      // av/bio/i/libs/n/uid）。合并只体现在 `/api/unit/authors.json`：
+      // 那里 3 个目录是 1 张卡、works 是合计。两个接口不同源，于是挂载页
+      // 显示「已合并」、主页仍按库拆成多张卡。
+      //
+      // 现在补读每个含基础库的单元库的合并卡，建「基础库|目录 → 组」映射，
+      // 再把同一组里的多行归并成一行（作品数取合并值）。只读，不改任何文件。
+      final groupOfDir = <String, String>{};
+      final mergedSrc = <String, UnitAuthorCard>{};
+      try {
+        final unitRels = <String>{
+          for (final u in meta.units)
+            if (u.allBasics.isNotEmpty && u.rel.trim().isNotEmpty) u.rel,
+        };
+        for (final rel in unitRels) {
+          final ur = await http
+              .get(Uri.parse(unitAuthorsUrl(cfg.baseFor(cfg.lib), rel)),
+                  headers: cfg.headersFor(cfg.lib))
+              .timeout(kTimeoutReadHeavy);
+          if (ur.statusCode != 200) continue;
+          for (final c in UnitAuthorCards.fromJson(jsonOf(ur)).cards) {
+            if (c.files.length < 2) continue;
+            final gid = '${c.groupId}|$rel';
+            mergedSrc[gid] = c;
+            for (final f in c.files) {
+              groupOfDir[f.key] = gid;
+            }
+          }
+        }
+      } catch (_) {
+        // 合并信息拿不到就退回旧行为：宁可不合并，也不要空白列表。
+      }
+      if (groupOfDir.isNotEmpty) {
+        // 每行属于哪个组：该行的作者名在哪个基础库有同名目录。
+        final rowGroup = <String, String>{};
+        for (final e in auMap.entries) {
+          final ls = stringsOf(e.value['libs']);
+          final candidates = ls.isEmpty ? <String>[cfg.lib] : ls;
+          for (final lib in candidates) {
+            for (final f in stringsOf(e.value['dirs'])) {
+              final g = groupOfDir['$lib|$f'];
+              if (g != null) {
+                rowGroup[e.key] = g;
+                break;
+              }
+            }
+            if (rowGroup.containsKey(e.key)) break;
+          }
+        }
+        // 同一组只留第一行，其余并入后移除。
+        final keep = <String, String>{};
+        final drop = <String>{};
+        for (final e in auMap.entries) {
+          final g = rowGroup[e.key];
+          if (g == null) continue;
+          final first = keep[g];
+          if (first == null) {
+            keep[g] = e.key;
+          } else {
+            drop.add(e.key);
+          }
+        }
+        for (final MapEntry(key: g, value: k) in keep.entries) {
+          final src = mergedSrc[g];
+          final row = auMap[k];
+          if (src == null || row == null) continue;
+          final w = src.works;
+          if (w > 0) row['n'] = w;
+          if (src.avatar.isNotEmpty) row['av'] = src.avatar;
+          if (src.bio.isNotEmpty) row['bio'] = src.bio;
+          auLibs[k] = [for (final f in src.files) f.lib];
+        }
+        for (final k in drop) {
+          auMap.remove(k);
+          auLibs.remove(k);
+        }
+      }
       final entries =
           auMap.entries.map((e) => MapEntry(e.key, e.value)).toList();
       final sig = _dataSignature(entries, stMap);
