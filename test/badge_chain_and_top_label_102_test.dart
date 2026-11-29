@@ -42,6 +42,9 @@ String _code(String path) =>
 
 /// 注册 T1 ← T1/MID 的上游关系（分发链就靠这两张结构表）。
 void _wireT1() {
+  LibraryBadge.topOfUnit['media:local'] = 'media:local';
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
+  LibraryBadge.topOfUnit['media:local'] = 'media:local';
   LibraryBadge.topOfUnit['T1/MID'] = 'T1';
   LibraryBadge.topOfUnit['T1'] = 'T1';
   LibraryBadge.parentOfUnit['T1/MID'] = 'T1';
@@ -68,6 +71,7 @@ void main() {
       expect(LibraryBadge.hasColorAt('node:T1/MID'), isTrue,
           reason: '两种 id 形式都要认');
       // 媒体库色存在另一张表：这正是四份拷贝里最容易漏掉的那一张。
+      LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topCustom['T1'] = 0xFF445566;
       expect(LibraryBadge.hasColorAt('T1'), isTrue);
     });

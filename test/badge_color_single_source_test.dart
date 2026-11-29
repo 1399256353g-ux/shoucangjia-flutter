@@ -78,6 +78,7 @@ void main() {
 
   group('顶级单元库的自定义色只有一条读取链', () {
     test('来源=自定义 + topCustom 有值 → colorForUnit 直接给出该色', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['node:T1'] = 'node:T1';
       LibraryBadge.topCustom['T1'] = topRed;
       LibraryBadge.applySourceJson({'T1': 'custom'});
@@ -88,6 +89,7 @@ void main() {
     });
 
     test('来源=继承顶级（缺省）时，顶级自己的自定义色同样生效', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
 
@@ -95,6 +97,7 @@ void main() {
     });
 
     test('顶级不能「继承自己」：没有自定义色时走自动配色', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['T1'] = 'T1';
       expect(LibraryBadge.colorForUnit('T1', order: const ['T1']),
           LibraryBadge.autoColorAt(0));
@@ -138,6 +141,7 @@ void main() {
 
   group('顶级选「自动分配」后：残留色不得再染给下级', () {
     test('手工配置留下的 topCustom 不生效（来源说自动就是自动）', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topOfUnit['C1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
@@ -151,6 +155,7 @@ void main() {
     });
 
     test('来源回到「继承顶级」后残留色恢复生效（不清表也能读）', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topOfUnit['C1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
@@ -209,11 +214,14 @@ void main() {
     });
 
     test('顶级自定义色被 hasOwnColor 认到（另一张表）', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
+      LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
       expect(LibraryBadge.hasOwnColor('T1'), isTrue);
     });
 
     test('inheritsTopColor：自己就是顶级时永远 false', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
       expect(LibraryBadge.inheritsTopColor('T1'), isFalse);

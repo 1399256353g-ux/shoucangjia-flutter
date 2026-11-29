@@ -90,6 +90,7 @@ void main() {
   // 的就是一个星图标。现在贴真正的文字词条（`LibBadgeChip`，与单元库页标题
   // 同一套：去序号名称 + emoji 后缀 + 该层级真实外观）。
   testWidgets('媒体库卡片贴文字词条（不再是只有图案的色点）', (t) async {
+    LibraryBadge.topOfUnit['top-1'] = 'top-1';
     LibraryBadge.topCustom['top-1'] = 0xFF1D4ED8;
     await t.pumpWidget(host(UnitLibraryHomeView(
       tree: tree,
@@ -116,6 +117,7 @@ void main() {
   });
 
   testWidgets('词条色块随顶级单元库自定义色变化', (t) async {
+    LibraryBadge.topOfUnit['media:local'] = 'media:local';
     await t.pumpWidget(host(UnitLibraryHomeView(
       tree: tree,
       stars: const {},
@@ -129,6 +131,7 @@ void main() {
     int chipColor() => LibraryBadge.colorForUnit('top-1');
 
     final before = chipColor();
+    LibraryBadge.topOfUnit['top-1'] = 'top-1';
     LibraryBadge.topCustom['top-1'] = 0xFF00FF00;
     LibraryBadge.revision.value++;
     await t.pumpAndSettle();

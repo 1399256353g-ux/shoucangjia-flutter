@@ -864,8 +864,8 @@ class LibraryBadge {
     if (src == BadgeColorSource.autoAssign) {
       return autoColorOf(unitId, order: order);
     }
-    // 本层色已在上面取过（两张表都查，不会串色：[topCustom] 只由
-    // [setTopColor] 写入顶级 id）。
+    // 本层色已在上面取过。[colorValueAt] 按归属只查一张表（[ownsTopTable]：
+    // 媒体库根 → topCustom、其余 → custom），两张表不会串色。
     if (src == BadgeColorSource.fixedCustom) {
       // 声明了自定义但没有值（被清过）：回落到自动配色，不留一个空壳状态。
       return autoColorOf(unitId, order: order);
@@ -1147,15 +1147,62 @@ class LibraryBadge {
   /// 现在分发链（[_upstreamOf]）的 `hasValue` 只允许传这三个判定函数。
   static bool hasColorAt(String id) => colorValueAt(id) != null;
 
-  /// 这一层「设过的颜色值」；没设过返回 null。
+  /// 单元库 / 媒体库根这一层「设过的颜色值」；没设过返回 null。
   ///
   /// 普通单元库存在 [custom]、媒体库根存在 [topCustom]。这个「两张表依次查」
   /// 的表达式此前在 `colorForUnit`（本层 / 继承）、`basicColorFor`、
   /// `hasOwnColor`、`inheritedColorFrom*` 里共写了五遍；任何一遍漏掉
   /// `topCustom`，就会出现「媒体库设的色在某些路径上能用、另一些路径上是空」
   /// ——两边都不报错。现在取值和判有值都只走这里。
-  static int? colorValueAt(String id) =>
-      id.isEmpty ? null : (lookupByLibId(custom, id) ?? topColorFor(id));
+  ///
+  /// 0.9.403：`?? topColorFor(id)` 这一跳**没有限定 id 是媒体库根**，于是
+  /// 基础库词条的 id 也会被拿去查 `topCustom`。基础库节点 id 形如
+  /// `node:基础库rel`，而 [lookupByLibId] 的等价键集合里就有 `node:<rel>`
+  /// ——一旦某个媒体库根的名字与某个基础库的 rel 撞上（同名目录很常见），
+  /// 基础库词条就会显示**别的媒体库根**的颜色，而且 `hasColorAt` 也据此
+  /// 认为它「自己设过色」，把整条继承链在那一层截断。
+  ///
+  /// 两张表各有归属：[topCustom] **只认媒体库根**（[ownsTopTable]），其余
+  /// id 只查 [custom]。
+  static int? colorValueAt(String id) {
+    if (id.isEmpty) return null;
+    final own = lookupByLibId(custom, id);
+    if (own != null) return own;
+    // 只有媒体库根才回落到另一张表；基础库 id（`node:<rel>`、与某个媒体库根
+    // 同名）落到这里必须拿 null，不能把媒体库的颜色当成自己的。
+    return ownsTopTable(id) ? topColorFor(id) : null;
+  }
+
+  /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
+  /// 是媒体库根时返回它在 `topCustom` 里的键（即归一后的媒体库根 id），
+  /// 否则返回空串。
+  ///
+  /// 判定只有**一处**：[isMediaRootId]（`media:` 前缀，与 [isTopSelf] 同源）。
+  /// 此前这里还允许「结构表 `topOfUnit[id] == id`」也算媒体库根，那是给
+  /// 早期裸 rel 形态的媒体库根开的后门——它在非 `media:` 命名的库里会把
+  /// 普通单元库也判成媒体库根，媒体库自己设的色反而读不到（两条边都不报错）。
+  ///
+  /// 读（[colorValueAt]）与写（[setTopColor] / [setColor]）都只问这一处；
+  /// 两边各判一次时，基础库 rel 与某个媒体库根重名就会「写进 custom、
+  /// 读的时候被 topCustom 抢先」——那正是 0.9.403 修掉的缺陷：
+  /// 基础库节点 id `node:<基础库rel>` 落在 [lookupByLibId] 的等价键集合里，
+  /// 一旦与某个媒体库根同名，基础库词条会显示别的媒体库的颜色。
+  static String mediaRootKeyOf(String id) {
+    if (id.isEmpty) return '';
+    // [relOf] 剥掉 `node:` 前缀（媒体库根条目 id 是 `node:media:<连接>`），
+    // 与 [idFormsOf] 的归一规则同源。
+    final rel = relOf(id);
+    if (isMediaRootId(rel)) return rel;
+    // 结构表把媒体库根登记成 `topOfUnit[root] = root`（[topOfUnitIds]）。
+    // 早期库根 id 不含 `media:` 前缀（裸 rel），这条为它们保留；它要求
+    // 「自己的上级是自己」，普通单元库（上级是上级）不会命中。
+    final top = lookupByLibId(topOfUnit, id);
+    if (top == null || relOf(top) != rel) return '';
+    return rel;
+  }
+
+  /// 这个 id 的颜色是否归 [topCustom] 那一行。
+  static bool ownsTopTable(String id) => mediaRootKeyOf(id).isNotEmpty;
 
   /// 这一层「有没有设过 emoji 后缀」（只看本层，不含继承）。
   static bool hasEmojiAt(String id) =>
@@ -1369,7 +1416,19 @@ class LibraryBadge {
     if (topId.isEmpty) return;
     if (topColorFor(topId) == argb) return;
     removeByLibId(topCustom, topId);
-    if (argb != null) topCustom[topId] = argb;
+    if (argb != null) {
+      // 写端只认自己的表，键取 [mediaRootKeyOf]（与读端同一个归一口）。
+      // 传入非媒体库根的 id（设置页曾这么传过）时写进 [custom]，
+      // 免得读端按归属判据读不到、界面「设了色不生效」。
+      final root = mediaRootKeyOf(topId);
+      if (root.isEmpty) {
+        // 历史调用方会传非媒体库根的 id；它不是「媒体库根」，就没有
+        // 顶级色可言——不写进另一张表（写进去只会被 [colorValueAt] 当成
+        // 这一层自己的颜色，界面上却显示在媒体库那一行）。
+        return;
+      }
+      topCustom[root] = argb;
+    }
     _bump();
     await saveTop();
   }
@@ -1602,9 +1661,16 @@ class LibraryBadge {
 
   /// 单元库自定义颜色的当前值（`rel` / `node:rel` 两种形式都认）。
   /// 设置页用它判断「自动 / 自定义」，避免只删一种 id 后仍显示自定义色。
+  /// 单元库 / 媒体库根这一层**自己设过**的色（不含继承），没设过返回 null。
+  ///
+  /// 0.9.403：与 [colorValueAt] 同一个归属判据——媒体库根的色在 [topCustom]，
+  /// 其余在 [custom]。此前这里只查 [custom]，而设置页判「是不是自定义」用的
+  /// 是 [hasOwnColor]（走 [colorValueAt]）：「设过 → 再设同一个值」不会在
+  /// `setColor` 里被提前 return，于是点一次就白涨一次 [revision]（全屏重建）。
+  /// 写入路径（[setColor]）也必须跟着归属走，否则设出来的色读不到。
   static int? customColorFor(String unitId) {
     if (unitId.isEmpty) return null;
-    return lookupByLibId(custom, unitId);
+    return colorValueAt(unitId);
   }
 
   /// 设置或清除单元库自定义颜色。
@@ -1613,7 +1679,17 @@ class LibraryBadge {
     if (libId.isEmpty) return;
     if (customColorFor(libId) == argb) return;
     removeByLibId(custom, libId);
-    if (argb != null) custom[libId] = argb;
+    // 媒体库根的色归 [topCustom]（与 [colorValueAt] 同一归属），其余写 [custom]；
+    // 两张表都清一次，切来源时不留残留（[removeByLibId] 是空操作安全的）。
+    final root = mediaRootKeyOf(libId);
+    if (root.isNotEmpty) removeByLibId(topCustom, root);
+    if (argb != null) {
+      if (root.isNotEmpty) {
+        topCustom[root] = argb;
+      } else {
+        custom[libId] = argb;
+      }
+    }
     _bump();
     await save();
   }

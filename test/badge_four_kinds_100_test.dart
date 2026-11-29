@@ -177,8 +177,10 @@ void main() {
     });
 
     test('基础库的继承来源也是逐级上行（含所属单元库本层）', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.parentOfUnit['TOP/MID'] = 'TOP';
       LibraryBadge.topCustom['TOP'] = 0xFF112233;
+      LibraryBadge.topOfUnit['TOP'] = 'TOP';
       expect(LibraryBadge.inheritedColorFromBasic('b1', 'TOP'), 'TOP');
       LibraryBadge.custom['TOP/MID'] = 0xFF445566;
       expect(LibraryBadge.inheritedColorFromBasic('b2', 'TOP/MID'), 'TOP/MID');

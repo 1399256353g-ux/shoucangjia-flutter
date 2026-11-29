@@ -17748,7 +17748,13 @@ Future<AuthorEditResult> uploadAuthorAvatarBytes({
   final j = jsonObjectOrEmpty(r);
   final bad = apiFailureText(r.statusCode, j);
   if (bad != null) return AuthorEditResult(false, failureLine('头像上传', bad));
-  return AuthorEditResult(true, '头像已更新', path: '${j['u'] ?? ''}');
+  // 0.9.403：与 `setAuthorAvatarFile` 同一个响应解析口（服务端回 `v` 文件名，
+  // 不是媒体路径 `u`）。注册表格式两边一致；解析不出就当没生效，不再报成功。
+  final path = parseAuthorAvatarSetResponse(j, fallbackLib: libId);
+  if (path.isEmpty) {
+    return const AuthorEditResult(false, '服务端未回传头像文件名，头像可能未生效');
+  }
+  return AuthorEditResult(true, '头像已更新', path: path);
 }
 
 /// J13：把简介写回 `/api/author/bio`（空串表示清空）。
@@ -17817,7 +17823,13 @@ Future<AuthorEditResult> setAuthorAvatarFile({
   final bad = apiFailureText(r.statusCode, j,
       statusText: authorAvatarApiErrorText);
   if (bad != null) return AuthorEditResult(false, failureLine('设置头像', bad));
-  return AuthorEditResult(true, '已设为该作者头像', path: '${j['u'] ?? ''}');
+  // 0.9.403：响应是 `{v: 文件名, lib}`，不是 `u`（见
+  // [parseAuthorAvatarSetResponse]）。读不回就等于「没设上」——不能报成功。
+  final path = parseAuthorAvatarSetResponse(j, fallbackLib: libId);
+  if (path.isEmpty) {
+    return const AuthorEditResult(false, '服务端未回传文件名，头像可能未生效');
+  }
+  return AuthorEditResult(true, '已设为该作者头像', path: path);
 }
 
 /// 2026-11-22 / 批 A（2026-11-23）：清除服务端自定义头像（恢复「爬虫 → 自动」）。

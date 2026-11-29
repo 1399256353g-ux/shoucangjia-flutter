@@ -181,6 +181,37 @@ Map<String, dynamic> authorAvatarClearBody({
       'clear': true,
     };
 
+/// 一个库的头像地址 `/media/<lib>/.avatars/<file>`；库/文件为空的段原样省略。
+///
+/// 路径格式与 [serverAvatarFileFromPath] 共用「`.avatars` 是中间段」这一条
+/// 规则：那边按三段切出来、这边按三段拼回去，两者必须互逆。
+String serverAvatarMediaPath({
+  required String lib,
+  required String file,
+}) {
+  // 与 [serverAvatarFileFromPath] 互逆：前缀走 libMediaPrefix，文件名段是
+  // 一个整段（`Uri.encodeComponent`，与库段同一种编码），不在这里另写一份。
+  return libMediaPrefix(lib, '.avatars/${Uri.encodeComponent(file.trim())}');
+}
+
+/// 解析 `POST /api/avatar/set` 的**成功**响应 → 该头像的媒体路径；认不出返回空串。
+///
+/// 0.9.403：服务端返回的是 `{ok, v: <文件名>, lib}`（`v` 是写进
+/// `manual_avatars.json` 的那个文件名），客户端此前一直读 `j['u']`——
+/// 那个键服务端从来没返回过。于是 set 的**成功**分支拿到空串：
+/// 作者页 `av = r.path` 不执行，要等下一次 `authors.json` 读回才换图；
+/// 调用方也无法从响应判断「服务端那边到底有没有这个头像」。
+/// 这里只认一个来源：`v` + `lib`（缺 lib 用请求里的）。
+///
+/// 只有文件名不合法（服务端换了格式、或不是 .avatars 里的图）才返回空串，
+/// 调用方据此把「写成功但读不回」当失败提示，而不是静默留着旧图。
+String parseAuthorAvatarSetResponse(Map<String, dynamic> j, {required String fallbackLib}) {
+  final f = '${j['v'] ?? ''}'.trim();
+  if (!isServerAvatarFileName(f)) return '';
+  final l = '${j['lib'] ?? ''}'.trim();
+  return serverAvatarMediaPath(lib: l.isEmpty ? fallbackLib : l, file: f);
+}
+
 /// 头像接口 HTTP 状态码 → 可读原因；未知状态码只报数字。
 ///
 /// 400/500 走 [httpErrorText] 的通用归类；只有 404 是本业务特指的。

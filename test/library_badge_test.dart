@@ -97,6 +97,8 @@ void main() {
     });
 
     test('顶级继承色 / 基础库色 / 清除也递增', () async {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
+      LibraryBadge.topOfUnit['top-a'] = 'top-a';
       var v = LibraryBadge.revision.value;
       await LibraryBadge.setTopColor('top-a', 0xFF112233);
       expect(LibraryBadge.revision.value, greaterThan(v));

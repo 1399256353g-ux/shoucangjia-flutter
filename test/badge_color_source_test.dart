@@ -41,7 +41,9 @@ void main() {
     });
 
     test('顶级设色 + 未设来源 → 继承顶级色（旧观感保持不变）', () {
+      LibraryBadge.topOfUnit['media:local'] = 'media:local';
       LibraryBadge.topOfUnit['lib-001'] = 'top-1';
+      LibraryBadge.topOfUnit['top-1'] = 'top-1';
       LibraryBadge.topCustom['top-1'] = topBlue;
       expect(
         LibraryBadge.colorForUnit('lib-001', order: const ['lib-001']),
