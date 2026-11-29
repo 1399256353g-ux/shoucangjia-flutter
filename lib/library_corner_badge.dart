@@ -111,9 +111,23 @@ class LibraryCornerBadge {
   ///
   /// 默认色必须自带一个格子；已在调色板里的（基础库那档的灰恰好是
   /// `LibraryBadge.gray`）不重复加，避免同一颜色两个格子。
-  static List<int> colorChoices({required LibBadgeKind kind, List<int> palette = const <int>[]}) {
+  /// 0.9.407：候选格**必须逐项去重**。旧写法只判「cur 不在调色板里」，
+  /// 于是两种情况会出重复格子：调色板自己带同色两次（用户色表来自历史
+  /// 落盘，重复并不罕见），或 cur 恰好等于调色板里某个色**且**列表又
+  /// 被别处传入重复项。重复格子两格同色、点哪格都看不出选中状态，
+  /// 正是「色块区像什么都没选中」的另一种形态。
+  static List<int> colorChoices(
+      {required LibBadgeKind kind, List<int> palette = const <int>[]}) {
     final cur = colorFor(kind);
-    final out = <int>[if (!palette.contains(cur)) cur, ...palette];
+    final out = <int>[];
+    void add(int v) {
+      if (!out.contains(v)) out.add(v);
+    }
+
+    add(cur);
+    for (final v in palette) {
+      add(v);
+    }
     return out;
   }
 
@@ -132,9 +146,12 @@ class LibraryCornerBadge {
         },
       };
 
+  /// 0.9.407：先全部写完再 bump **一次**。旧写法在 `resetDefaults()` 之后就
+  /// `_bump()`，随后才逐项赋值——订阅者在第一帧读到的是「默认图案 + 默认色」，
+  /// 第二帧才变成读盘值。角标是首帧可见的小控件，这就是启动时那一下闪烁；
+  /// 而且一次 load 通知两次，所有卡片白重建一轮。
   static void applyJson(Map<String, dynamic> j) {
     resetDefaults();
-    _bump();
     final p = j['pattern'];
     if (p is Map) {
       for (final k in LibBadgeKind.values) {
@@ -149,6 +166,7 @@ class LibraryCornerBadge {
         if (n != null) _color[k] = n;
       }
     }
+    _bump();
   }
 
   static void resetDefaults() {

@@ -1860,7 +1860,26 @@ class _SettingsPageState extends State<SettingsPage> {
       cfg.base = '';
       cfg.pass = '';
       await savePrefString(ConnPrefsKeys.legacyBase, '');
+      await savePrefString(ConnPrefsKeys.legacyUser, '');
       await savePrefString(ConnPrefsKeys.legacyPass, '');
+    }
+    // 0.9.407：只要存在断连记录，旧的单连接三键一律落空——否则
+    // `migrateLegacy` 会在「连接表为空」时按旧密码把断连那条重建出来。
+    // 判定与写入同源（[DisconnectedPrefs.legacyAfterDisconnect]）。
+    final disconnected =
+        DisconnectedPrefs.decode(await readPrefString(DisconnectedPrefs.key));
+    final legacy = DisconnectedPrefs.legacyAfterDisconnect(
+      disconnectedIds: disconnected,
+      base: await readPrefString(ConnPrefsKeys.legacyBase) ?? '',
+      user: await readPrefString(ConnPrefsKeys.legacyUser) ?? 'zzx',
+      pass: await readPrefString(ConnPrefsKeys.legacyPass) ?? '',
+    );
+    await savePrefString(ConnPrefsKeys.legacyBase, legacy.base);
+    await savePrefString(ConnPrefsKeys.legacyUser, legacy.user);
+    await savePrefString(ConnPrefsKeys.legacyPass, legacy.pass);
+    if (disconnected.isNotEmpty) {
+      cfg.base = '';
+      cfg.pass = '';
     }
     connectionRevision.value++;
   }
@@ -2045,7 +2064,40 @@ class _SettingsPageState extends State<SettingsPage> {
     final pruned = pruneBindings(cfg.bindingsSnapshot(), remaining);
     cfg.setBindings(pruned);
     await savePrefString(ConnPrefsKeys.bindings, encodeBindings(pruned));
+    // 0.9.407：断连记录 + 旧的单连接三个键必须**同时**落盘归零。
+    //
+    // 断连把 `pass` 清成空串后，连接表里那条记录与「新装、没连过」
+    // 无法区分；`migrateLegacy` 的补位规则是「表为空就拿旧三键建一条」，
+    // 所以旧三键只要还留着旧密码，下次启动就会把这条连接按旧密码重建出来
+    // ——用户点过「断开」、退出再进，连接又回来了。
+    //
+    // 现在：断连 id 进 `servers_disconnected_v1`；只要它非空，旧三键就写成
+    // 空串（判定只有 [DisconnectedPrefs.legacyAfterDisconnect] 一处）。
+    await _rememberDisconnected(s.id);
     await _persist();
+  }
+
+  /// 记下一条已断连的连接，并把旧的单连接三键按 [DisconnectedPrefs] 的判定落盘。
+  Future<void> _rememberDisconnected(String id) async {
+    final ids = <String>[
+      ...DisconnectedPrefs.decode(
+          await readPrefString(DisconnectedPrefs.key)),
+      id,
+    ];
+    final uniq = <String>[];
+    for (final x in ids) {
+      if (!uniq.contains(x)) uniq.add(x);
+    }
+    await savePrefString(DisconnectedPrefs.key, DisconnectedPrefs.encode(uniq));
+  }
+
+  /// P5：重新连上一条连接时把它的断连记号去掉。
+  Future<void> _forgetDisconnected(String id) async {
+    final ids = DisconnectedPrefs.decode(
+        await readPrefString(DisconnectedPrefs.key));
+    final next = [for (final x in ids) if (x != id) x];
+    if (next.length == ids.length) return;
+    await savePrefString(DisconnectedPrefs.key, DisconnectedPrefs.encode(next));
   }
 
   /// P5：重新连接必须先输入密码，不复用旧凭据。
@@ -2112,6 +2164,9 @@ class _SettingsPageState extends State<SettingsPage> {
       testMsg.remove(s.id);
       testOk.remove(s.id);
     });
+    // 0.9.407：这条已经按用户刚输入的密码重新连上，断连记号必须去掉——
+    // 否则旧的单连接三键永远是空串，换个新装设备/清数据后仍按「断连过」处理。
+    await _forgetDisconnected(s.id);
     await _persist();
     if (!mounted) return;
     await _test(next);

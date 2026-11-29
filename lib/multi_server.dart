@@ -211,13 +211,17 @@ String encodeServers(List<ServerConn> servers) =>
     jsonEncode([for (final s in servers) s.toJson()]);
 
 /// 新版没有连接但旧版存了单条 `base` 时，自动迁移为第一条连接。
+/// [hasDisconnectHistory] 为真时不补位：连接表为空是因为用户把最后一条也断开了，
+/// 按旧三键重建等于复活一条用户明确关掉的连接。
 List<ServerConn> migrateLegacy({
   required List<ServerConn> servers,
   required String base,
   required String user,
   required String pass,
+  bool hasDisconnectHistory = false,
 }) {
   if (servers.isNotEmpty) return servers;
+  if (hasDisconnectHistory) return servers;
   final b = normalizeBase(base);
   if (b.isEmpty) return servers;
   return [
@@ -612,6 +616,12 @@ List<ServerConn> serversFromPrefs(
       base: sp.getString(ConnPrefsKeys.legacyBase) ?? fallbackBase,
       user: sp.getString(ConnPrefsKeys.legacyUser) ?? fallbackUser,
       pass: sp.getString(ConnPrefsKeys.legacyPass) ?? fallbackPass,
+      // 0.9.407：有断连记录就不按旧三键补位。断连把 pass 清了以后，
+      // 「表为空」既可能是新装、也可能是刚断连——旧版本在这里一律补位，
+      // 于是断连的连接带着旧密码在下次启动时复活（P5 被这条补位架空）。
+      hasDisconnectHistory:
+          DisconnectedPrefs.decode(sp.getString(DisconnectedPrefs.key))
+              .isNotEmpty,
     );
 
 /// 本机连接表相关的四个偏好键——**只有这里一处定义**。
@@ -655,6 +665,49 @@ ServerConn? activeServerOf(List<ServerConn> servers, String activeId) {
     if (s.id == activeId) return s;
   }
   return servers.first;
+}
+
+/// 「已断连」名单：被用户关闭过的连接 id，跨重启保留。
+///
+/// 为什么单独存一张表：断连时 [ServerConn.pass] 被清成空串，整条记录与
+/// 「从没连过、密码留空」在连接表里长得一模一样。而 [migrateLegacy]
+/// 的补位规则是「连接表为空 → 用旧的三个键建一条」——断连只清内存再落盘时，
+/// 如果旧键（`base`/`user`/`pass`）没被一起清，下次启动就会按旧密码把那条
+/// 连接重新建出来，断连形同虚设（P5 原始要求：「重新开启要重新输入密码」）。
+///
+/// 写入点只有一处：[DisconnectedPrefs.legacyAfterDisconnect]。
+class DisconnectedPrefs {
+  const DisconnectedPrefs._();
+
+  /// 已断连的连接 id（JSON 字符串数组）。
+  static const key = 'servers_disconnected_v1';
+
+  /// 解析；坏数据/空表都返回空列表（不抛异常）。
+  static List<String> decode(String? raw) {
+    final j = decodePrefJson(raw);
+    if (j is! List) return const <String>[];
+    return <String>[
+      for (final e in j)
+        if (e is String && e.trim().isNotEmpty) e.trim(),
+    ];
+  }
+
+  static String encode(Iterable<String> ids) => jsonEncode(<String>[
+        for (final id in ids)
+          if (id.trim().isNotEmpty) id.trim(),
+      ]);
+
+  /// 断连后「旧的单连接三个键」应当落成什么：有断连记录就是全空，
+  /// 否则原样返回。唯一判定——调用方不自己比 id。
+  static ({String base, String user, String pass}) legacyAfterDisconnect({
+    required Iterable<String> disconnectedIds,
+    required String base,
+    required String user,
+    required String pass,
+  }) =>
+      disconnectedIds.isNotEmpty
+          ? (base: '', user: '', pass: '')
+          : (base: base, user: user, pass: pass);
 }
 
 /// 从偏好读「激活的连接 id」（缺键 / 读盘失败都为空串）。
