@@ -9,6 +9,7 @@ import 'card_action_button.dart';
 import 'card_metrics.dart';
 import 'grid_spec.dart';
 import 'lib_card_prefetch.dart';
+import 'color_codec.dart';
 import 'library_badge.dart';
 import 'library_corner_badge.dart';
 import 'level_names.dart';
@@ -1121,7 +1122,7 @@ class _UnitCoverFill extends StatelessWidget {
           size: 34,
           color: t == null
               ? scheme.primary
-              : Color(LibraryBadge.textColorOn(t)).withValues(alpha: 0.75)),
+              : colorFromArgb(LibraryBadge.textColorOn(t)).withValues(alpha: 0.75)),
     );
     if (url.isEmpty) return fallback;
     // 登记「URL → 库」，刷新该库时才能精确删掉它的封面缓存。
@@ -1598,14 +1599,14 @@ class _BasicLibCardState extends State<BasicLibCard> {
     final emoji = LibraryBadge.basicEmojiFor(widget.basic.id, unitId);
     final text = BasicLibCard.badgeText(hasUnit ? unitId : widget.basic.id,
         hasUnit ? widget.unitLabel : widget.basic.name);
-    final color = Color(LibraryBadge.basicColorFor(widget.basic.id, unitId,
+    final color = colorFromArgb(LibraryBadge.basicColorFor(widget.basic.id, unitId,
         order: UnitBadgeRegistry.order));
     return LibBadgeChip(
       // 截断走 text_clip：按 UTF-16 单元数切会切开 emoji 代理对，
       // 词条本身带库 emoji 后缀（`emoji`），切点正好落在 emoji 上时
       // 卡片上就是一个替换方块。
       label: clipWithEllipsis(text, 10),
-      color: color.toARGB32(),
+      color: argbOfColor(color),
       // 后缀已算好，交给 chip 绘制层直接使用（不传空 unitId 让它去查——
       // 那样基础库 id 会被当成单元库 id，拿到的是另一层的后缀）。
       emoji: emoji.isEmpty ? '' : emoji,

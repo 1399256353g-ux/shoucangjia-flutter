@@ -128,7 +128,7 @@ class LibraryCornerBadge {
   static Map<String, dynamic> toJson() => {
         'pattern': {for (final e in _pattern.entries) e.key.name: e.value},
         'color': {
-          for (final e in _color.entries) e.key.name: argbToHex(e.value)
+          for (final e in _color.entries) e.key.name: colorToHex(colorFromArgb(e.value))
         },
       };
 
@@ -250,7 +250,7 @@ class LibCornerBadge extends StatelessWidget {
       width: kCornerBadgeSize,
       height: kCornerBadgeSize,
       decoration: BoxDecoration(
-        color: Color(argb).withValues(alpha: 0.92),
+        color: colorFromArgb(argb).withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(kCornerBadgeRadius),
         boxShadow: const [
           BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),

@@ -24,6 +24,7 @@ import 'pref_keys.dart' show kHiddenWorksPrefsKey;
 import 'basic_auth.dart';
 import 'rank_medal.dart';
 import 'time_labels.dart';
+import 'color_codec.dart';
 import 'cover_admin.dart';
 import 'haptics.dart';
 import 'cover_cache.dart';
@@ -3083,7 +3084,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 这里都查不到，于是弹窗预览与背后卡片不同色（`?? autoColor` 恰好盖住
     // 了后者，前者要靠调用方另写一遍才不露）。
     var current = autoColor;
-    var hsv = HSVColor.fromColor(Color(current));
+    var hsv = HSVColor.fromColor(colorFromArgb(current));
     // 本层设置值，**不是**含继承的 `emojiFor`：用后者当初值，一个「本层没设、
     // 从上级继承到某后缀」的库只要在这里改个颜色再保存，继承来的后缀就被
     // 写成本层值——用户没碰过后缀，继承关系却断了（0.9.347）。
@@ -3147,7 +3148,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                     source = v.first;
                     // 选「自定义」才用当前色；选自动则预览立刻换成本库自动色。
                     if (source == BadgeColorSource.fixedCustom) {
-                      current = Color(current).toARGB32();
+                      // 主题色统一走 color_codec 的折算口。
+                      current = argbOfColor(colorFromArgb(current));
                     } else {
                       reset = false;
                     }
@@ -3172,7 +3174,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          color: Color(LibraryBadge.palette[i]),
+                          color: colorFromArgb(LibraryBadge.palette[i]),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: current == LibraryBadge.palette[i]
@@ -3205,7 +3207,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   ],
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withHue(v);
-                    current = hsv.toColor().toARGB32();
+                    current = argbOfColor(hsv.toColor());
                     reset = false;
                   }),
                 ),
@@ -3219,7 +3221,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   ],
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withSaturation(v);
-                    current = hsv.toColor().toARGB32();
+                    current = argbOfColor(hsv.toColor());
                     reset = false;
                   }),
                 ),
@@ -3233,7 +3235,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   ],
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withValue(v);
-                    current = hsv.toColor().toARGB32();
+                    current = argbOfColor(hsv.toColor());
                     reset = false;
                   }),
                 ),

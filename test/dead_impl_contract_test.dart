@@ -708,7 +708,10 @@ void main() {
       final reads = RegExp(r'argbFromJson\(').allMatches(src).length;
       expect(reads, greaterThanOrEqualTo(2),
           reason: '角标与词条没有共用同一解析入口，实际 $reads 处');
-      final writes = RegExp(r'argbToHex\(').allMatches(src).length;
+      // 0.9.402：写盘口径改由 [colorToHex]（Color → 十六进制）承担，
+      // 三张词条表 + 一张角标表都走它；`argbToHex` 只剩 color_codec 内部
+      // 与 encode 层，因此这里钉的是 colorToHex 的覆盖数，不是 argbToHex。
+      final writes = RegExp(r'colorToHex\(').allMatches(src).length;
       expect(writes, greaterThanOrEqualTo(4),
           reason: '写入路径应覆盖词条三张表 + 角标一张表，实际 $writes 处');
     });

@@ -963,7 +963,7 @@ class LibraryBadge {
   static BoxDecoration fillDecorationFor(LibEntryKind kind, int argb) {
     final st = styleFor(kind);
     return BoxDecoration(
-      color: Color(argb).withValues(alpha: st.fillAlpha),
+      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
       borderRadius: BorderRadius.circular(kEntryRadius),
     );
   }
@@ -977,8 +977,8 @@ class LibraryBadge {
     // foregroundArgbOn 给出该底色上文字应当用的黑/白；图案用它、但大幅
     // 降低不透明度：文字要清、图案只要可见。
     final base = foregroundArgbOn(argb);
-    final c = Color(base).withValues(alpha: 0.10);
-    return c.toARGB32();
+    final c = colorFromArgb(base).withValues(alpha: 0.10);
+    return argbOfColor(c);
   }
 
   /// 把图案画进词条**内部**、裁到同一圆角里。
@@ -1007,7 +1007,7 @@ class LibraryBadge {
           LibEntryKind kind, int argb) {
     final st = styleFor(kind);
     return BoxDecoration(
-      color: Color(argb).withValues(alpha: st.fillAlpha),
+      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
       borderRadius: BorderRadius.circular(kEntryRadius),
       image: patternImageFor(kind, argb),
     );
@@ -1027,7 +1027,7 @@ class LibraryBadge {
     final st = overrideStyle ?? styleForId(kind, libId);
     final pat = overridePattern ?? patternForId(kind, libId);
     return BoxDecoration(
-      color: Color(argb).withValues(alpha: st.fillAlpha),
+      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
       borderRadius: BorderRadius.circular(kEntryRadius),
       image: _patternImage(pat, argb),
     );
@@ -1357,7 +1357,7 @@ class LibraryBadge {
   static String encodeBasic({Map<String, int>? source}) {
     final src = source ?? basicCustom;
     return jsonEncode({
-      for (final e in src.entries) e.key: argbToHex(e.value),
+      for (final e in src.entries) e.key: colorToHex(colorFromArgb(e.value)),
     });
   }
 
@@ -1377,7 +1377,7 @@ class LibraryBadge {
   static String encodeTop({Map<String, int>? source}) {
     final src = source ?? topCustom;
     return jsonEncode({
-      for (final e in src.entries) e.key: argbToHex(e.value),
+      for (final e in src.entries) e.key: colorToHex(colorFromArgb(e.value)),
     });
   }
 
@@ -1557,7 +1557,7 @@ class LibraryBadge {
   static String encode({Map<String, int>? source}) {
     final src = source ?? custom;
     return jsonEncode({
-      for (final e in src.entries) e.key: argbToHex(e.value),
+      for (final e in src.entries) e.key: colorToHex(colorFromArgb(e.value)),
     });
   }
 
@@ -1747,7 +1747,7 @@ class LibBadgeChip extends StatelessWidget {
             fontSize: 9,
             height: 1.0,
             fontWeight: FontWeight.w600,
-            color: Color(LibraryBadge.textColorOn(color)),
+            color: colorFromArgb(LibraryBadge.textColorOn(color)),
           ),
         ),
       ),
