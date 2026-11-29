@@ -102,9 +102,19 @@ void main() {
     LibraryBadge.topCustom['TOP'] = 0xFF112233;
     expect(LibraryBadge.colorForUnit('TOP/MID'), 0xFF112233);
     LibraryBadge.topCustom.remove('TOP');
-    // 撤销后不再继承，回到自动配色（TOP/MID 不在 order 里 → id 稳定散列）
-    expect(LibraryBadge.colorForUnit('TOP/MID'),
-        LibraryBadge.autoColorOf('TOP/MID'));
+    // 0.9.390：撤销后链上已无「设过色」的层，但媒体库根本身仍在按自动配色
+    // 上屏（它的卡片拿到了一个色块）——下级必须与它同色，而不是各自自动配色。
+    final libColor = LibraryBadge.colorForUnit('TOP');
+    expect(LibraryBadge.colorForUnit('TOP/MID'), libColor);
+    // 媒体库显式选「自动分配」= 这一层不下发：仍回到本层自动色。
+    // 期望值在改来源**之前**取：autoColorOf 对 'TOP' 本就与自动色无关，
+    // 但先算出来读起来更清楚。
+    final midAuto = LibraryBadge.autoColorOf('TOP/MID');
+    // 表里存的是线上写法 'auto' / 'custom'，不是枚举名（枚举名读回来会
+    // 落进 default 分支 = 继承），所以这里写 'auto'。
+    LibraryBadge.colorSource['TOP'] = 'auto';
+    expect(LibraryBadge.colorForUnit('TOP/MID'), midAuto);
+    LibraryBadge.colorSource.remove('TOP');
   });
 
   test('词条层级判定：媒体库 / 单元库 / 基础库 / 作者四档，且无 other', () {

@@ -518,6 +518,19 @@ class LibraryBadge {
       final inherited = colorValueAt(srcUnit);
       if (inherited != null) return inherited;
     }
+    // owner 2026-11-29：链上一个「设过色」的层都没有时，若媒体库根本身
+    // 还在按自动配色上屏，它的那张卡片已经拿到了一个色块——下级沿链却
+    // 各自自动配色，同一棵结构里媒体库卡片与它下面的词条是两个颜色。
+    //
+    // 取值必须调**同一个函数**（colorForUnit 自身）而不是抄一份自动配色，
+    // 否则又多一套口径。媒体库显式选了「自动分配」表示「这一层不下发」，
+    // 保持语义不变：那时仍返回本层自动色。
+    final topId = lookupByLibId(topOfUnit, unitId);
+    if (topId != null &&
+        relOf(topId) != relOf(unitId) &&
+        sourceFor(topId) != BadgeColorSource.autoAssign) {
+      return colorForUnit(topId, order: order, allowCustom: false);
+    }
     return autoColorOf(unitId, order: order);
   }
 
@@ -693,7 +706,15 @@ class LibraryBadge {
       final hit = colorValueAt(srcUnit);
       if (hit != null) return hit;
     }
-    return colorForUnit(unitId, order: order, allowCustom: false);
+    // 同 [colorForUnit]：全部没设色时，基础库词条与所属单元库卡片取同一色。
+    final up = colorForUnit(unitId, order: order, allowCustom: false);
+    final topId = lookupByLibId(topOfUnit, unitId);
+    if (topId != null &&
+        relOf(topId) != relOf(unitId) &&
+        sourceFor(topId) != BadgeColorSource.autoAssign) {
+      return colorForUnit(topId, order: order, allowCustom: false);
+    }
+    return up;
   }
 
   /// 本层是否真有「生效中的」自定义色。
@@ -1025,6 +1046,7 @@ class LibraryBadge {
         ..addAll(parse(await readPrefString(basicPrefsKey)));
       // 四张「字符串 → 表」的读盘判定都走 `decodePrefJson` 一处；
       // 这里只判「是不是对象」这个结构差异。
+
       final srcMap = decodePrefJson(await readPrefString(colorSourcePrefsKey));
       colorSource.clear();
       if (srcMap is Map) {
@@ -1048,6 +1070,11 @@ class LibraryBadge {
       // 坏 JSON 已经在 `decodePrefJson` 里变成 null，不会抛。
       applyStyleJson(decodePrefJson(await readPrefString(stylePrefsKey)));
     } catch (_) {}
+    // 0.9.390：六个 `_apply*` / 直接覆写里，只有外观 `applyStyleJson` 不通知。
+    // 于是任何一处**单独** `await LibraryBadge.load()`（作者总览、另一页
+    // initState）只要没同时改 emoji，就一次都不通知：已渲染词条停在旧值。
+    // 与角标 `applyJson` 末尾那次 `_bump()` 对称——放在**填完**之后。
+    _bump();
   }
 
   static Future<void> save() => savePrefString(prefsKey, encode());

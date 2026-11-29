@@ -70,13 +70,16 @@ class LibraryCornerBadge {
   /// 不需要各页面自己往上递回调。
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  /// 层级 → 图案 id。
-  static final Map<LibBadgeKind, int> pattern = <LibBadgeKind, int>{
+  /// 层级 → 图案 id。**私有**：对外只经 [patternFor] 读、[setPattern]
+  /// 写。0.9.390：此前是公开 `static final Map`，`pattern[kind] = 7` 能绕过
+  /// 「改值 → 通知 → 落盘」的写入口——设置页自己 setState 看着变了，其它
+  /// 已渲染角标停在旧图案，重启回旧值。
+  static final Map<LibBadgeKind, int> _pattern = <LibBadgeKind, int>{
     ...kDefaultCornerPattern,
   };
 
-  /// 层级 → ARGB 颜色。
-  static final Map<LibBadgeKind, int> color = <LibBadgeKind, int>{
+  /// 层级 → ARGB 颜色。**私有**，原因同 [_pattern]。
+  static final Map<LibBadgeKind, int> _color = <LibBadgeKind, int>{
     ...kDefaultCornerColor,
   };
 
@@ -94,10 +97,10 @@ class LibraryCornerBadge {
   }
 
   static int patternFor(LibBadgeKind kind) =>
-      pattern[kind] ?? kDefaultCornerPattern[kind] ?? 0;
+      _pattern[kind] ?? kDefaultCornerPattern[kind] ?? 0;
 
   static int colorFor(LibBadgeKind kind) =>
-      color[kind] ?? kDefaultCornerColor[kind] ?? 0xFF6B7280;
+      _color[kind] ?? kDefaultCornerColor[kind] ?? 0xFF6B7280;
 
   /// 设置页的候选色：调色板 + 「该层级当前/默认色（若不在调色板里）」。
   ///
@@ -123,9 +126,9 @@ class LibraryCornerBadge {
   }
 
   static Map<String, dynamic> toJson() => {
-        'pattern': {for (final e in pattern.entries) e.key.name: e.value},
+        'pattern': {for (final e in _pattern.entries) e.key.name: e.value},
         'color': {
-          for (final e in color.entries) e.key.name: argbToHex(e.value)
+          for (final e in _color.entries) e.key.name: argbToHex(e.value)
         },
       };
 
@@ -136,23 +139,23 @@ class LibraryCornerBadge {
     if (p is Map) {
       for (final k in LibBadgeKind.values) {
         final v = intOrNull(p[k.name]);
-        if (v != null) pattern[k] = clampPattern(k, v);
+        if (v != null) _pattern[k] = clampPattern(k, v);
       }
     }
     final c = j['color'];
     if (c is Map) {
       for (final k in LibBadgeKind.values) {
         final n = argbFromJson(c[k.name]);
-        if (n != null) color[k] = n;
+        if (n != null) _color[k] = n;
       }
     }
   }
 
   static void resetDefaults() {
-    pattern
+    _pattern
       ..clear()
       ..addAll(kDefaultCornerPattern);
-    color
+    _color
       ..clear()
       ..addAll(kDefaultCornerColor);
   }
@@ -167,15 +170,15 @@ class LibraryCornerBadge {
 
   static Future<void> setPattern(LibBadgeKind kind, int id) async {
     final next = clampPattern(kind, id);
-    if (pattern[kind] == next) return;
-    pattern[kind] = next;
+    if (_pattern[kind] == next) return;
+    _pattern[kind] = next;
     _bump();
     await save();
   }
 
   static Future<void> setColor(LibBadgeKind kind, int argb) async {
-    if (color[kind] == argb) return;
-    color[kind] = argb;
+    if (_color[kind] == argb) return;
+    _color[kind] = argb;
     _bump();
     await save();
   }
@@ -184,9 +187,9 @@ class LibraryCornerBadge {
   static Future<void> resetKind(LibBadgeKind kind) async {
     final p = kDefaultCornerPattern[kind] ?? 0;
     final c = kDefaultCornerColor[kind] ?? 0xFF6B7280;
-    if (pattern[kind] == p && color[kind] == c) return;
-    pattern[kind] = p;
-    color[kind] = c;
+    if (_pattern[kind] == p && _color[kind] == c) return;
+    _pattern[kind] = p;
+    _color[kind] = c;
     _bump();
     await save();
   }

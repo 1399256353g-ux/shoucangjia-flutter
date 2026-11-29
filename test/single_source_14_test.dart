@@ -122,11 +122,12 @@ void main() {
     test('角标 toJson → applyJson 往返不丢值', () {
       LibraryCornerBadge.resetDefaults();
       final before = {
-        for (final k in LibBadgeKind.values) k: LibraryCornerBadge.color[k],
+        // 0.9.390：颜色表收成私有，读只经 colorFor。
+        for (final k in LibBadgeKind.values) k: LibraryCornerBadge.colorFor(k),
       };
       LibraryCornerBadge.applyJson(LibraryCornerBadge.toJson());
       for (final k in LibBadgeKind.values) {
-        expect(LibraryCornerBadge.color[k], before[k], reason: '层级 $k 往返后变色');
+        expect(LibraryCornerBadge.colorFor(k), before[k], reason: '层级 $k 往返后变色');
       }
     });
   });
