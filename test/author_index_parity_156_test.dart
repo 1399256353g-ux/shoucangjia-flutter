@@ -1,0 +1,79 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shoucangjia/author_grid.dart';
+import 'package:shoucangjia/author_index.dart';
+
+/// 0.9.415 · 旧队列：作者总览是**唯一**不挂首字母索引的作者网格。
+///
+/// 拼音首字母与右侧竖排索引早就做完了，但只接在基础库页作者网格上：
+/// 作者总览（列全部作者的主页）按播放量降序排、没有索引条。于是同一个作者
+/// 在基础库页能「按 A–Z 找」，回到总览反而只能往下翻。
+///
+/// 接索引条不是「再画一个控件」——它带来两条**必须同时成立**的约束：
+///  1. 排序必须按名字（`compareAuthorNames`：先拼音首字母，再原串）。数字排序下
+///     同一字母的作者散落全表，`authorGroupStarts` 记的是**第一次出现**的下标，
+///     点 A 滚到的那一格后面紧接着就是别的字母。
+///  2. 索引条出现时网格右侧必须让出那 28dp（`authorGridPagePadding`），否则
+///     最后一列被条带压住、点击被抢。
+void main() {
+  final mainSrc = File('lib/main.dart').readAsStringSync();
+  final gridSrc = File('lib/author_grid.dart').readAsStringSync();
+  final indexSrc = File('lib/author_index.dart').readAsStringSync();
+
+  String window(String src, String marker, [int n = 1800]) {
+    final i = src.indexOf(marker);
+    expect(i, greaterThanOrEqualTo(0), reason: '找不到 ' + marker);
+    final end = i + n < src.length ? i + n : src.length;
+    return src.substring(i, end);
+  }
+
+  test('byName 排序只按名字：字母顺序跟着索引顺序', () {
+    final items = ['曾小明', 'Aaron', '海安幼儿园', '张三', '123号'];
+    final out = sortAuthorEntries<String>(
+      items,
+      metric: (_) => 0,
+      works: (_) => 0,
+      name: (s) => s,
+      byName: true,
+    );
+    expect(authorIndexLetters(out), ['A', 'H', 'Z', '#'],
+        reason: 'A→H→Z→#，与 authorIndexOrder 一致');
+    for (var i = 1; i < out.length; i++) {
+      final prev = authorIndexRank(authorIndexLetter(out[i - 1]));
+      final cur = authorIndexRank(authorIndexLetter(out[i]));
+      expect(cur >= prev, isTrue, reason: '字母顺序不得回退');
+    }
+    final byPlays = sortAuthorEntries<String>(
+      ['曾小明', 'Aaron'],
+      metric: (s) => s == 'Aaron' ? 10 : 99,
+      works: (_) => 0,
+      name: (s) => s,
+    );
+    expect(byPlays.first, '曾小明');
+  });
+
+  test('作者总览按名字排序并挂上索引条', () {
+    final apply = window(mainSrc, 'void _applyOrder({bool resetShown = true})');
+    expect(apply.contains('byName: true'), isTrue,
+        reason: '有索引条的页面只能按名字排');
+    expect(mainSrc.contains("keyPrefix: 'author-page-index-'"), isTrue);
+    expect(mainSrc.contains('authorIndexBarVisible(letters)'), isTrue);
+    expect(mainSrc.contains('authorGridPagePadding('), isTrue,
+        reason: '网格内边距必须按索引条是否可见分档');
+    final jump = window(mainSrc, 'void _jumpToLetter(');
+    expect(jump.contains('authorGridOffsetForIndex'), isTrue);
+    expect(jump.contains('authorGridPadRight(hasIndexBar: true)'), isTrue);
+  });
+
+  test('内边距分档与既有常量同源', () {
+    expect(indexSrc.contains('EdgeInsets authorGridPagePadding('), isTrue);
+    expect(indexSrc.contains('authorGridPadRight(hasIndexBar: hasIndexBar)'),
+        isTrue);
+    expect(indexSrc.contains('kAuthorGridPagePadding'), isTrue,
+        reason: '骨架屏仍用无索引条那一档');
+    expect(
+        gridSrc.contains("import 'author_index.dart' show compareAuthorNames"),
+        isTrue);
+  });
+}

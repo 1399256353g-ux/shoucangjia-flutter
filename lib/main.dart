@@ -42,7 +42,17 @@ import 'crash_guard.dart';
 import 'crash_reports_page.dart';
 import 'decode_plan.dart';
 import 'card_metrics.dart';
-import 'author_index.dart' show kAuthorGridPagePadding;
+import 'author_index.dart'
+    show
+        authorGridOffsetForIndex,
+        authorGridPagePadding,
+        authorGridPadRight,
+        authorGroupStarts,
+        authorIndexBarVisible,
+        authorIndexLetters,
+        kAuthorGridPagePadding,
+        kAuthorIndexBarWidth;
+import 'author_letter_bar.dart';
 import 'grid_spec.dart';
 import 'work_card_prefetch.dart';
 import 'work_cover.dart';
@@ -10065,9 +10075,41 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   ///
   /// owner 2026-11-19：作者总览不再做顶部筛选，始终展示全部作者；
   /// 分页只用 [_shown] 控制渲染条数，数据不动。
+  /// 右侧首字母索引跳转（与基础库页同一个偏移公式）。
+  ///
+  /// 先按目标下标把分页扩到看得见那一项，再滚——`_shown` 只增不减，
+  /// 滚到末尾再往下的字母会自然停在最后一页底部（`animateTo` 自己夹紧）。
+  void _jumpToLetter(
+      String letter, Map<String, int> starts, double viewportWidth) {
+    final idx = starts[letter];
+    if (idx == null) return;
+    // 目标项必须已经在渲染窗口里，滚过去才有东西可落到那一行：
+    // 扩到「目标下标 + 一页」，与分页本身的步长同源（`initialGridCount`）。
+    final need = idx + initialGridCount(_ordered.length - idx);
+    if (need > _shown && need <= _ordered.length) {
+      setState(() => _shown = need);
+    }
+    final max = _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
+    final target = authorGridOffsetForIndex(
+      index: idx,
+      viewportWidth: viewportWidth,
+      maxScrollExtent: max,
+      paddingRight: authorGridPadRight(hasIndexBar: true),
+    );
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(target,
+        duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
   void _applyOrder({bool resetShown = true}) {
+    // 排序键固定为**名字**：右侧首字母索引按名字分组连续排列才有意义，
+    // 播放量降序时同一字母的作者散落全表，点 A 滚到的那一格后面又是 Z。
+    // 这与基础库页作者网格同一个口径（`compareAuthorNames`）。
     _ordered = sortAuthorEntries(authors,
-        metric: _metric, works: (e) => intOf(e.value['n']), name: (e) => e.key);
+        metric: _metric,
+        works: (e) => intOf(e.value['n']),
+        name: (e) => e.key,
+        byName: true);
     if (resetShown) {
       _shown = _initialShown(_ordered.length);
     } else if (_shown > _ordered.length) {
@@ -10315,13 +10357,43 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                                   if (mounted) _prefetchAvatars();
                                 });
                               }
-                              return GridView.builder(
-                                controller: _scroll,
-                                padding: kAuthorGridPagePadding,
-                                gridDelegate: kAuthorGrid.delegate,
-                                itemCount: _shownLen,
-                                itemBuilder: (_, i) => _authorCell(_ordered[i]),
-                              );
+                                                      // 中文首字母索引（旧队列）：作者总览此前是**唯一**
+                              // 不挂索引条的作者网格——拼音分组只做了基础库页。
+                              // 与基础库页同一套：排序切到名字（分组必须按名字
+                              // 连续，否则字母跳到的是别的组），条带出现时网格
+                              // 右侧让位，跳转偏移走 `authorGridOffsetForIndex`。
+                              final names = <String>[
+                                for (final e in _ordered) e.key,
+                              ];
+                              final letters = authorIndexLetters(names);
+                              final starts = authorGroupStarts(names);
+                              final hasIndexBar =
+                                  authorIndexBarVisible(letters);
+                              return Stack(children: [
+                                GridView.builder(
+                                  controller: _scroll,
+                                  padding: authorGridPagePadding(
+                                      hasIndexBar: hasIndexBar),
+                                  gridDelegate: kAuthorGrid.delegate,
+                                  itemCount: _shownLen,
+                                  itemBuilder: (_, i) =>
+                                      _authorCell(_ordered[i]),
+                                ),
+                                if (hasIndexBar)
+                                  Positioned(
+                                    right: 0,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: kAuthorIndexBarWidth,
+                                    child: AuthorLetterBar(
+                                      keyPrefix: 'author-page-index-',
+                                      letters: letters,
+                                      width: kAuthorIndexBarWidth,
+                                      onLetter: (l) => _jumpToLetter(
+                                          l, starts, cons.maxWidth),
+                                    ),
+                                  ),
+                              ]);
                             });
                           }),
                   ),

@@ -213,6 +213,18 @@ EdgeInsets basicAuthorGridPadding({required bool hasIndexBar}) =>
     EdgeInsets.fromLTRB(
         kAuthorGridPadLeft, 12, authorGridPadRight(hasIndexBar: hasIndexBar), 12);
 
+/// 作者总览页（`main` 作者 tab）的网格内边距，**按索引条是否可见分档**。
+///
+/// 与基础库页同一条规则：字母条只占右边缘 28dp，出现时网格必须让位，
+/// 否则最后一列被压住、点击被条带抢走。页面的 `GridView.padding` 与
+/// `_prefetchAvatars` 的预热几何都读这一个函数，不再各拿一份常量。
+///
+/// [kAuthorGridPagePadding] 保留为「无索引条」那一档的字面值，
+/// 供骨架屏（索引条还没算出来时）使用。
+EdgeInsets authorGridPagePadding({required bool hasIndexBar}) =>
+    EdgeInsets.fromLTRB(kAuthorGridPadLeft, 4,
+        authorGridPadRight(hasIndexBar: hasIndexBar), 16);
+
 /// 作者网格中第 [index] 项对应的滚动偏移。
 ///
 /// 列数/列宽/行高全部走 `grid_geometry.dart`（与 Flutter delegate 同一规则：

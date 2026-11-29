@@ -10,6 +10,7 @@
 /// 删除：9 个常量在 lib 与 test 里零引用，圆角/字号的真实取值写在各页面 widget 里。
 library;
 
+import 'author_index.dart' show compareAuthorNames;
 import 'decode_plan.dart';
 import 'stable_order.dart';
 
@@ -84,14 +85,22 @@ int avatarDecodeWidth({
   }
 }
 
+/// 作者总览列表的排序。
+///
+/// [byName] 为真时**只按名字**排（`compareAuthorNames`：先拼音首字母，再原串）——
+/// 这是有首字母索引条的页面的唯一合法排序。数字排序下同一字母的作者散落全表，
+/// 点 A 滚到的那一格后面又是 Z；索引条与排序必须同一个口径。
+/// 数字排序保留 `metric → works → name` 三级比较（原来就是这么排的）。
 List<T> sortAuthorEntries<T>(
   List<T> items, {
   required num Function(T) metric,
   required num Function(T) works,
   required String Function(T) name,
+  bool byName = false,
 }) {
   final list = List<T>.of(items);
   stableSort<T>(list, (a, b) {
+    if (byName) return compareAuthorNames(name(a), name(b));
     final c = metric(b).compareTo(metric(a));
     if (c != 0) return c;
     final w = works(b).compareTo(works(a));
