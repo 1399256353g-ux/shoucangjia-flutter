@@ -2418,6 +2418,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   Widget _entryStyleTile(LibEntryKind kind, String label) {
     final st = LibraryBadge.styleFor(kind);
     final custom = LibraryBadge.isStyleCustom(kind);
+    final pat = LibraryBadge.patternFor(kind);
     return ListTile(
       dense: true,
       title: Row(children: [
@@ -2429,7 +2430,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       subtitle: Text(
           '边宽 ${st.borderWidth.toStringAsFixed(1)} · '
           '边框透明度 ${(st.borderAlpha * 100).round()}% · '
-          '底纹浓度 ${(st.fillAlpha * 100).round()}%',
+          '底纹浓度 ${(st.fillAlpha * 100).round()}% · '
+          '图案 ${kEntryPatternNames[pat] ?? pat.name}',
           style: const TextStyle(fontSize: 11)),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         if (custom)
@@ -2437,7 +2439,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             tooltip: '恢复默认',
             icon: const Icon(Icons.restart_alt, size: 18),
             onPressed: () async {
+              // 外观与图案同一行：恢复默认必须两样一起回，否则按钮在、
+              // 点下去只剩图案还是自定义（「恢复默认」名不副实）。
               await LibraryBadge.resetStyle(kind);
+              await LibraryBadge.resetPattern(kind);
               if (mounted) setState(() {});
             },
           ),
@@ -2447,9 +2452,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                 color: custom ? Colors.lightBlueAccent : Colors.grey)),
       ]),
       onTap: () async {
-        final v = await _showEntryStyleDialog(kind, label, st);
+        final v = await _showEntryStyleDialog(kind, label, st, pat);
         if (v == null) return;
-        await LibraryBadge.setStyle(kind, v);
+        await LibraryBadge.setStyle(kind, v.style);
+        await LibraryBadge.setPattern(kind, v.pattern);
         if (mounted) setState(() {});
       },
     );
@@ -2459,14 +2465,16 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   ///
   /// owner 2026-11-26：「边框颜色调不了」——此前边框色写死在代码里
   /// （顶级白、其余黑），只能调粗细和透明度。现在可选颜色。
-  Future<EntryStyle?> _showEntryStyleDialog(
-      LibEntryKind kind, String label, EntryStyle initial) async {
+  Future<({EntryStyle style, EntryPattern pattern})?> _showEntryStyleDialog(
+      LibEntryKind kind, String label, EntryStyle initial,
+      EntryPattern initialPattern) async {
     var w = initial.borderWidth;
     var ba = initial.borderAlpha;
     var fa = initial.fillAlpha;
     var bc = initial.borderColor ??
         (kDefaultEntryStyle[kind]?.borderColor ?? 0xFFFFFFFF);
-    return showDialog<EntryStyle>(
+    var p = initialPattern;
+    return showDialog<({EntryStyle style, EntryPattern pattern})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
@@ -2509,6 +2517,19 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                 '${(ba * 100).round()}%'),
             _sliderRow('底纹浓度', fa, 0, 1, 20, (v) => setDlg(() => fa = v),
                 '${(fa * 100).round()}%'),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('底纹图案', style: kHintTextStyle),
+            ),
+            Wrap(spacing: 6, children: [
+              for (final e in EntryPattern.values)
+                ChoiceChip(
+                  label: Text(kEntryPatternNames[e] ?? e.name),
+                  selected: p == e,
+                  onSelected: (_) => setDlg(() => p = e),
+                ),
+            ]),
             const SizedBox(height: 8),
             Center(
               child: LibBadgeChip(
@@ -2522,15 +2543,20 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                 onPressed: () => Navigator.of(ctx).pop(),
                 child: const Text('取消')),
             TextButton(
-                onPressed: () => Navigator.of(ctx)
-                    .pop(kDefaultEntryStyle[kind]),
+                onPressed: () => Navigator.of(ctx).pop((
+                      style: kDefaultEntryStyle[kind]!,
+                      pattern: kDefaultEntryPattern[kind]!,
+                    )),
                 child: const Text('默认')),
             FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(EntryStyle(
-                    borderWidth: w,
-                    borderAlpha: ba,
-                    fillAlpha: fa,
-                    borderColor: bc)),
+                onPressed: () => Navigator.of(ctx).pop((
+                      style: EntryStyle(
+                          borderWidth: w,
+                          borderAlpha: ba,
+                          fillAlpha: fa,
+                          borderColor: bc),
+                      pattern: p,
+                    )),
                 child: const Text('确定')),
           ],
         ),
@@ -2695,6 +2721,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 「末梢 / 非末梢」——此前那行 `非末梢 · 仅本层` 是旧规则的遗留说法，
     // 界面上写着一个与真实行为相反的结论。
     final distributeNote = isTop ? '向下继承' : '可分发给下级';
+    // P1：本库自己的外观/图案覆盖（边框/底纹/图案）。层级模板在下面的
+    // 「词条外观」一节，这里只给「这个库不一样」一个入口，恢复即回模板。
+    final rowKind = isTop ? LibEntryKind.top : LibEntryKind.unit;
+    final rowCustom = LibraryBadge.hasRowStyle(id);
     return ListTile(
       contentPadding: indent ? const EdgeInsets.fromLTRB(40, 0, 16, 0) : null,
       leading: Container(
@@ -2720,6 +2750,37 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (rowCustom)
+              InkWell(
+                key: ValueKey('row-style-reset-$id'),
+                onTap: () async {
+                  await LibraryBadge.resetRow(id);
+                  if (mounted) setState(() {});
+                },
+                child: const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: Icon(Icons.restart_alt, size: 16),
+                ),
+              ),
+            InkWell(
+              key: ValueKey('row-style-edit-$id'),
+              onTap: () async {
+                final v = await _showRowStyleDialog(
+                    name, id, rowKind,
+                    LibraryBadge.styleForId(rowKind, id),
+                    LibraryBadge.patternForId(rowKind, id));
+                if (v == null) return;
+                await LibraryBadge.setRowStyle(rowKind, id, v.style);
+                await LibraryBadge.setRowPattern(rowKind, id, v.pattern);
+                if (mounted) setState(() {});
+              },
+              child: const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: Icon(Icons.tune, size: 16),
+              ),
+            ),
+          ]),
           if (emoji.isNotEmpty)
             Text(emoji, style: const TextStyle(fontSize: 16, height: 1.1)),
           Text(
@@ -2761,6 +2822,78 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         await LibraryBadge.setEmoji(id, chosen.reset ? null : chosen.emoji);
         if (mounted) setState(() {});
       },
+    );
+  }
+
+  /// P1：**单个库**的词条外观（边框/底纹/图案）。返回 null 表示取消。
+  ///
+  /// 与层级对话框是两件事：那一页管「四种词条的默认长相」，这里管「这一个
+  /// 库长得不一样」。形状尺寸（圆角/内边距/字号）两处都没有入口——硬约束。
+  Future<({EntryStyle? style, EntryPattern? pattern})?> _showRowStyleDialog(
+      String label, String libId, LibEntryKind kind,
+      EntryStyle initial, EntryPattern initialPattern) async {
+    var w = initial.borderWidth;
+    var ba = initial.borderAlpha;
+    var fa = initial.fillAlpha;
+    var bc = initial.borderColor ??
+        (kDefaultEntryStyle[kind]?.borderColor ?? 0xFFFFFFFF);
+    var p = initialPattern;
+    return showDialog<({EntryStyle? style, EntryPattern? pattern})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text('$label · 本库词条外观'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('只改这一个库；恢复层级默认即回到四档模板。',
+                  style: kHintTextStyle),
+              _sliderRow('边框粗细', w, 0, 3, 31, (v) => setDlg(() => w = v),
+                  '${w.toStringAsFixed(1)}dp'),
+              _sliderRow('边框深浅', ba, 0, 1, 20, (v) => setDlg(() => ba = v),
+                  '${(ba * 100).round()}%'),
+              _sliderRow('底纹浓度', fa, 0, 1, 20, (v) => setDlg(() => fa = v),
+                  '${(fa * 100).round()}%'),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('底纹图案', style: kHintTextStyle),
+              ),
+              Wrap(spacing: 6, children: [
+                for (final e in EntryPattern.values)
+                  ChoiceChip(
+                    label: Text(kEntryPatternNames[e] ?? e.name),
+                    selected: p == e,
+                    onSelected: (_) => setDlg(() => p = e),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Center(
+                child: LibBadgeChip(
+                    label: label, color: 0xFF8B5CF6, unitId: libId, kind: kind),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消')),
+            TextButton(
+                onPressed: () => Navigator.of(ctx)
+                    .pop((style: null as EntryStyle?, pattern: null as EntryPattern?)),
+                child: const Text('恢复层级默认')),
+            FilledButton(
+                onPressed: () => Navigator.of(ctx).pop((
+                  style: EntryStyle(
+                      borderWidth: w,
+                      borderAlpha: ba,
+                      fillAlpha: fa,
+                      borderColor: bc),
+                  pattern: p
+                )),
+                child: const Text('确定')),
+          ],
+        ),
+      ),
     );
   }
 
