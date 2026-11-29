@@ -1655,9 +1655,12 @@ class _BasicLibCardState extends State<BasicLibCard> {
             top: kCornerBadgeInset,
             // 0.9.409：基础库档不再写死——此前固定传 `basic`，用户把
             // 「基础库」这一档设成别的图案后，卡片仍是默认图案，设置页与
-            // 卡片对不上。种类判定与上面两档同源（kindOf），基础库节点不是
-            // 库根，自然落回 basic 档。
-            child: LibCornerBadge(kind: LibraryCornerBadge.kindOf()),
+            // 卡片对不上。
+            // 0.9.411：但 0.9.409 的替代写法 `kindOf()` 不带任何事实，
+            // 结果恒为 unit——基础库卡片画的是中间层图案，等于换个方式
+            // 又没生效。现在把「这是基础库」这个事实显式传进去：档位判定
+            // 仍是 kindOf 一处，调用点只提供结构事实。
+            child: LibCornerBadge(kind: LibraryCornerBadge.kindOf(isBasic: true)),
           ),
           if (widget.coverMenu != null || widget.onSetCover != null)
             Positioned(

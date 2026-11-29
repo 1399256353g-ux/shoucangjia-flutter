@@ -1106,9 +1106,13 @@ void main() {
           reason: '旧分发规则已经推翻，标记必须删掉');
       expect(main.contains('仅本层'), isFalse, reason: '「仅本层」与现行为相反，界面不得再出现');
       expect(main.contains('非末梢'), isFalse, reason: '内部结构叫法不进界面');
+      expect(main.contains('末梢才分发'), isFalse,
+          reason: '分发是逐级上行，不是「末梢才分发」');
       expect(main.contains('基础库（末梢'), isFalse, reason: '基础库就是末级，不需要括号里的内部叫法');
-      // 正向断言：分发说明只剩一种口径。
-      expect(main.contains("'可分发给下级'"), isTrue);
+      // 正向断言：分发口径只有一处（0.9.411 起由 leafUnit 分档给出）。
+      expect(main.contains('final distributeNote = rowKind'), isTrue,
+          reason: '分发说明必须由结构表分档的唯一出口给出');
+      expect(main.contains("? '末级 · 可分发给下级'"), isTrue);
     });
 
     test('组/作者卡副标题只有一个拼装出口', () {

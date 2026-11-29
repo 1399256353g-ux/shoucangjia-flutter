@@ -2867,10 +2867,18 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 于是媒体库下第一级单元库（不是库根）也按媒体库外观画——同一个库在
     // 设置页与卡片上是两种词条。
     final rowKind = LibraryBadge.settingsRowKind(id);
-    // 分发说明与 [rowKind] 同一判据（`isTop` 是按分组传的，会把单元库也说成
-    // 「向下继承」，而单元库分发是「可分发给下级」）。
-    final distributeNote =
-        rowKind == LibEntryKind.top ? '向下继承' : '可分发给下级';
+    // P1（owner 2026-11-22/27）：生成资格与分发是两件事，必须分开说。
+    //  - 生成：只有**末梢**单元库生成自己的词条（[isLeafUnitFor]）。
+    //  - 分发：任何单元库设的色都沿上行链向下分发，不看是否末级
+    //    （0.9.315 的规则，未改动）。
+    // 旧代码给所有单元库行都写「可分发给下级」，同时又在下一句写
+    // 「无单元库词条」——同一行里一句说它能分发、一句说它没有词条，
+    // 用户无从判断。这一行按结构表分档，与 leafUnit 同一个事实位。
+    final distributeNote = rowKind == LibEntryKind.top
+        ? '向下继承'
+        : (leafUnit
+            ? '末级 · 可分发给下级'
+            : '非末级 · 不分发（下级各用自己的词条）');
     // P1：本库自己的外观/图案覆盖（边框/底纹/图案）。层级模板在下面的
     // 「词条外观」一节，这里只给「这个库不一样」一个入口，恢复即回模板。
     final rowCustom = LibraryBadge.hasRowStyle(id);
@@ -2889,7 +2897,6 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       ]),
       subtitle: Text(
           '${u.basicCount} 个基础库 · $distributeNote'
-          '${leafUnit || isTop ? '' : ' · 非末级，无单元库词条'}'
           '${emoji.isEmpty ? '' : ' · 后缀 $emoji'}',
           style: const TextStyle(fontSize: 11)),
       trailing: Column(
@@ -5756,6 +5763,7 @@ class CornerBadgeSettingsPage extends StatefulWidget {
 
 class _CornerBadgeSettingsPageState extends State<CornerBadgeSettingsPage> {
   /// 角标页沿用词条层级的同一套中文名（`level_names.dart` 唯一一份）。
+  /// 三档与 [LibBadgeKind] 一一对应，缺一档这条路就再也摆不平。
   static const _kindLabels = <LibBadgeKind, LibEntryKind>{
     LibBadgeKind.top: LibEntryKind.top,
     LibBadgeKind.unit: LibEntryKind.unit,

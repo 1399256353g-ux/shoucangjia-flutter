@@ -21,6 +21,12 @@ enum LibBadgeKind {
   unit,
 
   /// 末梢基础库。
+  ///
+  /// 0.9.411：此前没有这一档，[kindOf] 只返回 top / unit，于是单元库页上的
+  /// 基础库卡片画的是**中间层单元库**的图案（层叠方块）——与它自己的名字
+  /// 「基础库」直接矛盾，owner 反馈「看不出有三种」。基础库卡片此前写死
+  /// `kind: LibBadgeKind.basic` 的那一半（0.9.409 删除）正是为了绕开这个
+  /// 缺口；真正缺的是 kindOf 里这个分支，补在这里，调用点仍只写事实。
   basic,
 }
 
@@ -99,10 +105,15 @@ class LibraryCornerBadge {
   /// 0.9.409：`isUnit` 参数已删。单元库卡片此前固定传 `isUnit: true`，
   /// 于是分支顺序（先 top 后 unit）成为**唯一**决定因素——参数看着像个
   /// 开关，实际没有任何调用方能让它产生第三种结果（PROJECT_RULES
-  /// 「声明了却不再被读的机制一律删」）。层级只由 `isTop` 一个事实决定：
-  /// 是库根 → top，否则就是中间层单元库。
-  static LibBadgeKind kindOf({bool isTop = false}) {
+  /// 「声明了却不再被读的机制一律删」）。
+  ///
+  /// 0.9.411：`isBasic` 是**真开关**（不是 0.9.409 那种改不了结果的参数）：
+  /// 它把基础库卡片从「单元库」档分出来，三档才与设置页的三行一一对应、
+  /// 才与基础库卡片自己的名字对得上。结构事实由调用方从
+  /// [LibraryBadge.entryKindOfUnit] / [LibraryBadge.settingsRowKind] 取。
+  static LibBadgeKind kindOf({bool isTop = false, bool isBasic = false}) {
     if (isTop) return LibBadgeKind.top;
+    if (isBasic) return LibBadgeKind.basic;
     return LibBadgeKind.unit;
   }
 

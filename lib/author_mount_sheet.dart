@@ -137,6 +137,16 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   /// 当前服务端登记的文件（`v`）；空串＝没有服务端覆盖。
   String _serverAvatarFile = '';
 
+  /// 这个登记**有没有对应的可选文件**（0.9.411）。
+  ///
+  /// 服务端白名单只吃 jpg/jpeg/png/webp，而 `authors.json` 的 `av` 可以是
+  /// 用户直接放进 `<库>/.avatars/` 的 gif/avif 等——登记有效、图也在显示，
+  /// 但它不在 [isServerAvatarFileName] 的候选里。此前的读回把这种情况
+  /// 留成空串（卡片写「自动」），又把 `_avatarFiles` 留空（按钮写
+  /// 「库里没有可选头像文件」）——两句话都是假的：有登记，库里有文件。
+  /// 只多一个事实位，不新增判定：「能不能当候选」仍只问 isServerAvatarFileName。
+  bool _serverAvatarOtherExt = false;
+
   /// 读回失败时不阻断合并面板：只把原因写在这一张卡上。
   String? _avatarErr;
 
@@ -391,6 +401,11 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
         // `@manual-avatar/<作者>/_avatar/<file>` 是旧上传链路（裁切上传）的
         // 登记，属于作者主页那一层；把它的文件名显示成这里「已手动」会让
         // 「恢复自动」清错对象——旧的裁切头像还在，画面一点没变。
+        // 0.9.411：命中条件不再要求 `hit.file` 在候选白名单里。
+        // [serverAvatarFileFromPath] 只按**路径形状**切三段，不看扩展名；
+        // 扩展名白名单是「能不能作为候选」的另一条规则。旧写法把两条
+        // 混在一起，于是用户放进 `.avatars` 的 gif 在服务端登记成功、
+        // 卡片却永远显示「自动」。
         final av = '${info['av'] ?? ''}';
         final hit = serverAvatarFileFromPath(av);
         if (file.isEmpty && hit != null && hit.lib == lib) {
@@ -432,8 +447,13 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       }
     }
     if (!mounted) return;
+    // 有登记、但文件名不在候选白名单里：登记本身仍然有效（服务端照常
+    // 下发这张图），只是它不能作为「从这里重选」的候选。保留原值，交给
+    // 卡片说清楚，而不是把它抹成「自动」。
+    final otherExt = file.isNotEmpty && !files.contains(file);
     setState(() {
       _serverAvatarFile = file;
+      _serverAvatarOtherExt = otherExt;
       _avatarFiles = files;
       _avatarAuthorByLib
         ..clear()
@@ -781,7 +801,9 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   : _pickAvatarFile,
               icon: const Icon(Icons.photo_library_outlined, size: 16),
               label: Text(_avatarFiles.isEmpty
-                  ? '库里没有可选头像文件'
+                  ? (_serverAvatarOtherExt
+                      ? '库里没有可注册的图（现有头像不在白名单内）'
+                      : '库里没有可选头像文件')
                   : '设置头像（${_avatarFiles.length} 个可选）'),
             ),
             if (_serverAvatarFile.isNotEmpty)
