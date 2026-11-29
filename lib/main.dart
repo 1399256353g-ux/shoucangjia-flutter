@@ -281,6 +281,11 @@ class Cfg {
       ..addAll(bindings);
   }
 
+  /// 绑定表只读快照：修剪（[pruneBindings]）必须基于**盘上那份**重建后的表，
+  /// 不能基于 `dropServerBindings` 之后的内存（那时已被就地删改过）。
+  Map<String, Map<String, String>> bindingsSnapshot() =>
+      {for (final e in _bindings.entries) e.key: Map<String, String>.from(e.value)};
+
   void bindLibrary(String libId, String base,
       {String? user, String? pass, String? server, String? label}) {
     final b = normalizeBase(base);
@@ -2028,7 +2033,15 @@ class _SettingsPageState extends State<SettingsPage> {
       testMsg.remove(s.id);
       testOk.remove(s.id);
     });
+    // P5（0.9.393）：「断连即清凭据」不能只清内存——绑定表同时落盘在
+    // `lib_bindings_v1`，只调 `dropServerBindings` 的话盘上仍留着旧密码，
+    // 下次启动 `decodeBindings` 又把路由与凭据读回来（重启窗口内断连形同虚设）。
+    // 与 `_boot` 的修剪用同一份 `pruneBindings`，不新增第二条规则。
     cfg.dropServerBindings(s.id);
+    final remaining = liveServers(servers);
+    final pruned = pruneBindings(cfg.bindingsSnapshot(), remaining);
+    cfg.setBindings(pruned);
+    await savePrefString(ConnPrefsKeys.bindings, encodeBindings(pruned));
     await _persist();
   }
 

@@ -41,8 +41,8 @@ void main() {
     LibraryBadge.custom.clear();
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.topOfUnit.clear();
     LibraryBadge.parentOfUnit.clear();
     LibraryBadge.emoji.clear();
@@ -171,7 +171,7 @@ void main() {
     test('来源选「自动分配」：不继承，且不向下传', () {
       LibraryBadge.parentOfUnit['A'] = 'TOP';
       LibraryBadge.topCustom['TOP'] = 0xFF112233;
-      LibraryBadge.colorSource['A'] = 'auto';
+      LibraryBadge.applySourceJson({'A': 'auto'});
       expect(LibraryBadge.inheritsTopColor('A'), isFalse);
       expect(LibraryBadge.inheritedColorFrom('A'), isEmpty);
     });
@@ -291,7 +291,7 @@ void main() {
   group('折叠摘要按「生效来源」计数，不按色表', () {
     test('来源=自动 + 残留色 → 不算自定义', () {
       LibraryBadge.custom['u1'] = 0xFF112233;
-      LibraryBadge.colorSource['u1'] = 'auto';
+      LibraryBadge.applySourceJson({'u1': 'auto'});
       expect(LibraryBadge.hasOwnColor('u1'), isFalse);
       // 旧的摘要口径（直接查表）会把它算进「已自定义 N 项」。
       expect(LibraryBadge.customColorFor('u1'), isNotNull);

@@ -53,8 +53,8 @@ void main() {
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
     LibraryBadge.emoji.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.parentOfUnit.clear();
     LibraryBadge.topOfUnit.clear();
   });

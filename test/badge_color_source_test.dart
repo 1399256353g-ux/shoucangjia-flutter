@@ -19,8 +19,8 @@ void main() {
     LibraryBadge.custom.clear();
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.topOfUnit.clear();
     await LibraryBadge.load();
   });
@@ -54,7 +54,7 @@ void main() {
     test('选自动分配后拿的是自动色，不是顶级色', () {
       LibraryBadge.topOfUnit['lib-001'] = 'top-1';
       LibraryBadge.topCustom['top-1'] = topBlue;
-      LibraryBadge.colorSource['lib-001'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-001': 'auto'});
 
       final c =
           LibraryBadge.colorForUnit('lib-001', order: const ['lib-001']);
@@ -63,7 +63,7 @@ void main() {
     });
 
     test('自动分配对同一个库稳定，不随调用次变化', () {
-      LibraryBadge.colorSource['lib-001'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-001': 'auto'});
       final a =
           LibraryBadge.colorForUnit('lib-001', order: const ['lib-001']);
       final b =
@@ -72,8 +72,8 @@ void main() {
     });
 
     test('不同库在自动分配下拿到不同色（同屏可区分）', () {
-      LibraryBadge.colorSource['lib-001'] = 'auto';
-      LibraryBadge.colorSource['lib-002'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-001': 'auto'});
+      LibraryBadge.applySourceJson({'lib-002': 'auto'});
       final a = LibraryBadge.colorForUnit('lib-001',
           order: const ['lib-001', 'lib-002']);
       final b = LibraryBadge.colorForUnit('lib-002',
@@ -86,7 +86,7 @@ void main() {
     test('来源=自定义且设了色 → 用自定义色', () {
       LibraryBadge.topOfUnit['lib-001'] = 'top-1';
       LibraryBadge.topCustom['top-1'] = topBlue;
-      LibraryBadge.colorSource['lib-001'] = 'custom';
+      LibraryBadge.applySourceJson({'lib-001': 'custom'});
       LibraryBadge.custom['lib-001'] = unitRed;
 
       expect(
@@ -96,7 +96,7 @@ void main() {
     });
 
     test('来源=自定义但色被清掉 → 回落自动配色，不留空壳状态', () {
-      LibraryBadge.colorSource['lib-001'] = 'custom';
+      LibraryBadge.applySourceJson({'lib-001': 'custom'});
       final c =
           LibraryBadge.colorForUnit('lib-001', order: const ['lib-001']);
       expect(c, LibraryBadge.autoColorAt(0));
@@ -143,7 +143,9 @@ void main() {
 
     test('空 id 直接返回，不写脏数据', () async {
       await LibraryBadge.setSource('', BadgeColorSource.autoAssign);
-      expect(LibraryBadge.colorSource.isEmpty, isTrue);
+      expect(LibraryBadge.sourceSnapshot(), isEmpty);
+      // 未知名字在读盘时丢弃，不会成为第三种编码（0.9.393）。
+      expect(LibraryBadge.sourceFor('lib-001'), BadgeColorSource.inheritTop);
     });
   });
 
@@ -151,7 +153,7 @@ void main() {
     test('基础库选自动分配时不被上级/顶级色盖住', () {
       LibraryBadge.topOfUnit['lib-001'] = 'top-1';
       LibraryBadge.topCustom['top-1'] = topBlue;
-      LibraryBadge.basicSource['base-001'] = 'auto';
+      LibraryBadge.applySourceJson({'base-001': 'auto'}, basic: true);
 
       final c = LibraryBadge.basicColorFor('base-001', 'lib-001',
           order: const ['lib-001']);
@@ -166,8 +168,8 @@ void main() {
           basic: true);
 
       // 模拟重启：清内存后重新 load
-      LibraryBadge.colorSource.clear();
-      LibraryBadge.basicSource.clear();
+      LibraryBadge.applySourceJson(const <String, dynamic>{});
+      LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
       await LibraryBadge.load();
 
       expect(LibraryBadge.sourceFor('lib-001'), BadgeColorSource.autoAssign);
@@ -179,13 +181,13 @@ void main() {
       SharedPreferences.setMockInitialValues(<String, Object>{
         LibraryBadge.colorSourcePrefsKey: '{not-json',
       });
-      LibraryBadge.colorSource.clear();
+      LibraryBadge.applySourceJson(const <String, dynamic>{});
       await LibraryBadge.load();
       expect(LibraryBadge.sourceFor('lib-001'), BadgeColorSource.inheritTop);
     });
 
     test('未知取值不猜，回落继承顶级', () async {
-      LibraryBadge.colorSource['lib-001'] = 'who-knows';
+      LibraryBadge.applySourceJson({'lib-001': 'who-knows'});
       expect(LibraryBadge.sourceFor('lib-001'), BadgeColorSource.inheritTop);
     });
   });

@@ -48,8 +48,8 @@ void main() {
     LibraryBadge.custom.clear();
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.topOfUnit.clear();
     LibraryBadge.emoji.clear();
     LibraryCornerBadge.resetDefaults();
@@ -133,7 +133,7 @@ void main() {
     });
 
     test('媒体库显式「自动分配」：向下不分发，下级回到自己的自动色', () {
-      LibraryBadge.colorSource['TOP'] = 'auto';
+      LibraryBadge.applySourceJson({'TOP': 'auto'});
       expect(LibraryBadge.colorForUnit('TOP/MID'),
           LibraryBadge.autoColorOf('TOP/MID'));
     });

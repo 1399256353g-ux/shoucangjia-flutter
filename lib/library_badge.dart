@@ -295,12 +295,26 @@ class LibraryBadge {
   ///  - [autoAssign]：自动配色——按注册顺序在调色板里依次分配，同屏易区分
   ///  - [fixedCustom]：自定义色（存在 [custom] 里，等价于以前「设过色」）
   /// 颜色来源偏好：unitId -> 来源。没记录的按 [BadgeColorSource.inheritTop]。
-  static final Map<String, String> colorSource = <String, String>{};
+  /// colorSource 的落盘写法。缺省值 [BadgeColorSource.inheritTop] 返回 null
+  /// （不写表），这样「从没设过」和「设成继承」在表里同形。
+  static String? wireOfSource(BadgeColorSource src) => switch (src) {
+        BadgeColorSource.autoAssign => 'auto',
+        BadgeColorSource.fixedCustom => 'custom',
+        BadgeColorSource.inheritTop => null,
+      };
+
+  /// 颜色来源表：unitId -> 落盘名。**私有**。
+  ///
+  /// 0.9.393：以前是公开的可变 Map，测试与设置页都可以直接塞原始字符串
+  /// （`colorSource['A'] = 'auto'`）——值与写入口不是同一个，表里存的名字
+  /// 与枚举名也不一致。现在读走 [sourceFor] / [sourceForBasic]，写走 [setSource]，
+  /// 读盘走 [applySourceJson]，编码走 [encodeSources]，只留这一条路径。
+  static final Map<String, String> _colorSource = <String, String>{};
   static const String colorSourcePrefsKey = 'lib_badge_color_source_v1';
 
   /// 基础库的颜色来源单独存：同一个字符串在单元库/基础库两种语境下都可能
   /// 出现，共用一张表会串色（与 [basicCustom] 分开的理由相同）。
-  static final Map<String, String> basicSource = <String, String>{};
+  static final Map<String, String> _basicSource = <String, String>{};
   static const String basicSourcePrefsKey = 'lib_badge_basic_source_v1';
 
   static BadgeColorSource _sourceFromWire(String? raw) {
@@ -314,47 +328,64 @@ class LibraryBadge {
     }
   }
 
-  static String _wireOf(BadgeColorSource src) => switch (src) {
-        BadgeColorSource.autoAssign => 'auto',
-        BadgeColorSource.fixedCustom => 'custom',
-        BadgeColorSource.inheritTop => 'inherit',
-      };
-
   /// 基础库的颜色来源（缺省继承顶级）。
   static BadgeColorSource sourceForBasic(String basicId) {
     if (basicId.isEmpty) return BadgeColorSource.inheritTop;
     // 读端与写端同一条规则：写端用 `removeByLibId` 删掉 `b` / `node:b`
     // 两种等价键，读端原样按下标查就会「设置页写着自动、卡片还是旧色」。
-    return _sourceFromWire(lookupByLibId(basicSource, basicId));
-  }
-
-  static Future<void> _saveSources() async {
-    await savePrefString(
-        colorSourcePrefsKey,
-        jsonEncode({
-          for (final e in colorSource.entries) e.key: e.value,
-        }));
-    await savePrefString(
-        basicSourcePrefsKey,
-        jsonEncode({
-          for (final e in basicSource.entries) e.key: e.value,
-        }));
+    return _sourceFromWire(lookupByLibId(_basicSource, basicId));
   }
 
   /// 某单元库的颜色来源（缺省继承顶级）。
   static BadgeColorSource sourceFor(String unitId) {
     if (unitId.isEmpty) return BadgeColorSource.inheritTop;
-    return _sourceFromWire(lookupByLibId(colorSource, unitId));
+    return _sourceFromWire(lookupByLibId(_colorSource, unitId));
   }
+
+  /// 两张来源表的编码（唯一一处：读盘 [applySourceJson] 与落盘 [encodeSources]）。
+  static String _encodeSourceTable(Map<String, String> table) =>
+      jsonEncode({for (final e in table.entries) e.key: e.value});
+
+  static String encodeSources({bool basic = false}) =>
+      _encodeSourceTable(basic ? _basicSource : _colorSource);
+
+  static Future<void> _saveSources() async {
+    await savePrefString(colorSourcePrefsKey, encodeSources());
+    await savePrefString(basicSourcePrefsKey, encodeSources(basic: true));
+  }
+
+  /// 读盘：一张来源表整表替换。坏数据 / 非对象 / 未知名字一律不通（表清空或跳过）。
+  ///
+  /// 未知名字**丢弃而不是原样保留**：留着就等于承认有第三种编码，
+  /// 下次编码时又会把它写回去（0.9.392 报告里那条「两套编码并存」）。
+  static void applySourceJson(Object? v, {bool basic = false}) {
+    final table = basic ? _basicSource : _colorSource;
+    table.clear();
+    if (v is! Map) return;
+    for (final e in v.entries) {
+      final name = e.key.toString();
+      if (name.isEmpty) continue;
+      final src = _sourceFromWire(e.value.toString());
+      final wire = wireOfSource(src);
+      if (wire == null) continue;
+      table[name] = wire;
+    }
+  }
+
+  /// 测试与迁移用：当前来源表的只读快照（不能直接改表）。
+  static Map<String, String> sourceSnapshot({bool basic = false}) =>
+      Map<String, String>.unmodifiable(basic ? _basicSource : _colorSource);
 
   /// 设置颜色来源。选 [BadgeColorSource.fixedCustom] 之前应已写入 [custom]；
   /// 切到其它来源时清掉本层自定义色，避免「来源说自动、实际还有残留自定义」。
   static Future<void> setSource(String unitId, BadgeColorSource src,
       {bool basic = false}) async {
     if (unitId.isEmpty) return;
-    final table = basic ? basicSource : colorSource;
+    final table = basic ? _basicSource : _colorSource;
     removeByLibId(table, unitId);
-    table[unitId] = _wireOf(src);
+    final wire = wireOfSource(src);
+    // 缺省值不写表：表里只存在「设过」的条目，编码才不用同时处理「继承」这一档。
+    if (wire != null) table[unitId] = wire;
     if (src != BadgeColorSource.fixedCustom) {
       // 来源不是「自定义」时清掉本层自定义色：否则会出现「来源写着自动、
       // 实际还在用残留自定义色」——这正是 owner 说的「恢复自动没反应」。
@@ -1385,21 +1416,9 @@ class LibraryBadge {
       // 四张「字符串 → 表」的读盘判定都走 `decodePrefJson` 一处；
       // 这里只判「是不是对象」这个结构差异。
 
-      final srcMap = decodePrefJson(await readPrefString(colorSourcePrefsKey));
-      colorSource.clear();
-      if (srcMap is Map) {
-        for (final e in srcMap.entries) {
-          colorSource[e.key.toString()] = e.value.toString();
-        }
-      }
-      final basicSrcMap =
-          decodePrefJson(await readPrefString(basicSourcePrefsKey));
-      basicSource.clear();
-      if (basicSrcMap is Map) {
-        for (final e in basicSrcMap.entries) {
-          basicSource[e.key.toString()] = e.value.toString();
-        }
-      }
+      applySourceJson(decodePrefJson(await readPrefString(colorSourcePrefsKey)));
+      applySourceJson(decodePrefJson(await readPrefString(basicSourcePrefsKey)),
+          basic: true);
       emoji
         ..clear()
         ..addAll(parseEmoji(await readPrefString(emojiPrefsKey)));

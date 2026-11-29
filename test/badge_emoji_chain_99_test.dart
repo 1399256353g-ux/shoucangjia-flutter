@@ -44,8 +44,8 @@ void _reset() {
   LibraryBadge.topCustom.clear();
   LibraryBadge.basicCustom.clear();
   LibraryBadge.emoji.clear();
-  LibraryBadge.colorSource.clear();
-  LibraryBadge.basicSource.clear();
+  LibraryBadge.applySourceJson(const <String, dynamic>{});
+  LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
   LibraryBadge.topOfUnit.clear();
   LibraryBadge.parentOfUnit.clear();
 }
@@ -86,7 +86,7 @@ void main() {
       UnitBadgeRegistry.setFrom(_tree());
       LibraryBadge.custom['T1/MID'] = 0xFF123456;
       LibraryBadge.emoji['T1/MID'] = '💧';
-      LibraryBadge.colorSource['T1/MID'] = 'auto';
+      LibraryBadge.applySourceJson({'T1/MID': 'auto'});
 
       expect(LibraryBadge.colorForUnit('T1/MID/LEAF'), isNot(0xFF123456));
       expect(LibraryBadge.emojiFor('T1/MID/LEAF'), isNot('💧'));
@@ -129,7 +129,7 @@ void main() {
       // 他要丢掉自己刚设的后缀。这条只钉「两张表不互相连坐」。
       UnitBadgeRegistry.setFrom(_tree());
       LibraryBadge.emoji['b-leaf'] = '🎯';
-      LibraryBadge.basicSource['b-leaf'] = 'auto';
+      LibraryBadge.applySourceJson({'b-leaf': 'auto'}, basic: true);
 
       expect(LibraryBadge.basicEmojiFor('b-leaf', 'T1/MID/LEAF'), '🎯');
     });

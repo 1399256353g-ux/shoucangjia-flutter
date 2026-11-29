@@ -20,8 +20,8 @@ void main() {
     LibraryBadge.custom.clear();
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.topOfUnit.clear();
     LibraryBadge.parentOfUnit.clear();
     await LibraryBadge.load();

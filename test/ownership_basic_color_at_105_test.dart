@@ -44,8 +44,8 @@ void main() {
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
     LibraryBadge.emoji.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.parentOfUnit.clear();
     LibraryBadge.topOfUnit.clear();
   });
@@ -72,9 +72,9 @@ void main() {
     });
 
     test('来源表同样认等价键（写端一直在清两种键）', () {
-      LibraryBadge.basicSource['node:lib-3'] = 'auto';
+      LibraryBadge.applySourceJson({'node:lib-3': 'auto'}, basic: true);
       expect(LibraryBadge.sourceForBasic('lib-3'), BadgeColorSource.autoAssign);
-      LibraryBadge.basicSource['node:lib-4'] = 'custom';
+      LibraryBadge.applySourceJson({'node:lib-4': 'custom'}, basic: true);
       expect(
           LibraryBadge.sourceForBasic('lib-4'), BadgeColorSource.fixedCustom);
       expect(LibraryBadge.sourceForBasic(''), BadgeColorSource.inheritTop);

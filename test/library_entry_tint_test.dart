@@ -112,9 +112,9 @@ void main() {
     final midAuto = LibraryBadge.autoColorOf('TOP/MID');
     // 表里存的是线上写法 'auto' / 'custom'，不是枚举名（枚举名读回来会
     // 落进 default 分支 = 继承），所以这里写 'auto'。
-    LibraryBadge.colorSource['TOP'] = 'auto';
+    LibraryBadge.applySourceJson({'TOP': 'auto'});
     expect(LibraryBadge.colorForUnit('TOP/MID'), midAuto);
-    LibraryBadge.colorSource.remove('TOP');
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
   });
 
   test('词条层级判定：媒体库 / 单元库 / 基础库 / 作者四档，且无 other', () {

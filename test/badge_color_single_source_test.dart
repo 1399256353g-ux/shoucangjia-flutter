@@ -24,8 +24,8 @@ void main() {
     LibraryBadge.custom.clear();
     LibraryBadge.topCustom.clear();
     LibraryBadge.basicCustom.clear();
-    LibraryBadge.colorSource.clear();
-    LibraryBadge.basicSource.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
     LibraryBadge.topOfUnit.clear();
     await LibraryBadge.load();
   });
@@ -36,7 +36,7 @@ void main() {
   group('自动配色不得读用户自定义表', () {
     test('单元库：来源=自动 + 残留自定义色 → 返回调色板色，不是旧色', () {
       LibraryBadge.custom['lib-a'] = staleGreen;
-      LibraryBadge.colorSource['lib-a'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-a': 'auto'});
 
       final c = LibraryBadge.colorForUnit('lib-a', order: const ['lib-a']);
       expect(c, LibraryBadge.autoColorAt(0));
@@ -46,7 +46,7 @@ void main() {
 
     test('残留自定义色写在另一种 id 形式（node: 前缀）也不生效', () {
       LibraryBadge.custom['node:lib-a'] = staleGreen;
-      LibraryBadge.colorSource['lib-a'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-a': 'auto'});
       expect(LibraryBadge.colorForUnit('lib-a', order: const ['lib-a']),
           LibraryBadge.autoColorAt(0));
       expect(LibraryBadge.colorForUnit('node:lib-a', order: const ['node:lib-a']),
@@ -55,7 +55,7 @@ void main() {
 
     test('基础库：来源=自动 + 残留基础库自定义色 → 返回自动色', () {
       LibraryBadge.basicCustom['base-a'] = staleGreen;
-      LibraryBadge.basicSource['base-a'] = 'auto';
+      LibraryBadge.applySourceJson({'base-a': 'auto'}, basic: true);
 
       final c = LibraryBadge.basicColorFor('base-a', 'lib-a',
           order: const ['base-a']);
@@ -67,7 +67,7 @@ void main() {
       LibraryBadge.topOfUnit['base-a'] = 'node:lib-a';
       LibraryBadge.topOfUnit['lib-a'] = 'lib-a';
       LibraryBadge.custom['lib-a'] = staleGreen;
-      LibraryBadge.basicSource['base-a'] = 'auto';
+      LibraryBadge.applySourceJson({'base-a': 'auto'}, basic: true);
 
       expect(
         LibraryBadge.basicColorFor('base-a', 'lib-a', order: const ['lib-a']),
@@ -80,7 +80,7 @@ void main() {
     test('来源=自定义 + topCustom 有值 → colorForUnit 直接给出该色', () {
       LibraryBadge.topOfUnit['node:T1'] = 'node:T1';
       LibraryBadge.topCustom['T1'] = topRed;
-      LibraryBadge.colorSource['T1'] = 'custom';
+      LibraryBadge.applySourceJson({'T1': 'custom'});
 
       // 调用方不再需要 `topColorFor(id) ?? colorForUnit(id)`
       expect(LibraryBadge.colorForUnit('T1'), topRed);
@@ -141,7 +141,7 @@ void main() {
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topOfUnit['C1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
-      LibraryBadge.colorSource['T1'] = 'auto';
+      LibraryBadge.applySourceJson({'T1': 'auto'});
 
       // 0.9.345：`topEntryColor` 已删——它是「顶级生效色」的第二份读法，
       // 而真正决定卡片的只有 `colorForUnit`。判据改为直接看分发链：
@@ -154,17 +154,17 @@ void main() {
       LibraryBadge.topOfUnit['T1'] = 'T1';
       LibraryBadge.topOfUnit['C1'] = 'T1';
       LibraryBadge.topCustom['T1'] = topRed;
-      LibraryBadge.colorSource['T1'] = 'auto';
+      LibraryBadge.applySourceJson({'T1': 'auto'});
       expect(LibraryBadge.colorForUnit('C1'), isNot(topRed));
 
-      LibraryBadge.colorSource['T1'] = 'inherit';
+      LibraryBadge.applySourceJson({'T1': 'inherit'});
       expect(LibraryBadge.colorForUnit('C1'), topRed);
     });
   });
 
   group('文案与颜色同源（单一出口）', () {
     test('基础库选自动分配：文案是「自动分配」，不是「继承」', () {
-      LibraryBadge.basicSource['base-a'] = 'auto';
+      LibraryBadge.applySourceJson({'base-a': 'auto'}, basic: true);
       final label = LibraryBadge.sourceLabelOf(
         LibraryBadge.sourceForBasic('base-a'),
         hasOwn: LibraryBadge.hasOwnBasicColor('base-a'),
@@ -192,7 +192,7 @@ void main() {
     });
 
     test('来源=自定义但色被清掉：文案不得说「自定义」', () {
-      LibraryBadge.colorSource['lib-a'] = 'custom';
+      LibraryBadge.applySourceJson({'lib-a': 'custom'});
       final label = LibraryBadge.sourceLabelOf(
         LibraryBadge.sourceFor('lib-a'),
         hasOwn: LibraryBadge.hasOwnColor('lib-a'),
@@ -203,7 +203,7 @@ void main() {
 
     test('来源=自动 + 有残留自定义色：hasOwnColor 必须为 false', () {
       LibraryBadge.custom['lib-a'] = staleGreen;
-      LibraryBadge.colorSource['lib-a'] = 'auto';
+      LibraryBadge.applySourceJson({'lib-a': 'auto'});
       expect(LibraryBadge.hasOwnColor('lib-a'), isFalse,
           reason: '表里有色但来源是自动 → 界面不能报「自定义」');
     });
