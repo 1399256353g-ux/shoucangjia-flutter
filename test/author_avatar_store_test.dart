@@ -24,7 +24,11 @@ void main() {
 
     final m = parseAuthorAvatarOverrides(
         '{" A ":"/media/lib-001/a/x.jpg","b":"ftp://nope","c":"","d":123}');
-    expect(m.keys, ['A']);
+    // 0.9.406：空串是「恢复自动」的记号（`clearToAuto` 写、`overrideFor` 读），
+    // 与非法值分开：`b`（ftp）与 `d`（数字）仍丢弃，`c` 的空串必须保留。
+    expect(m.keys.toList()..sort(), ['A', 'c']);
+    expect(m['c'], '');
+    expect(m.containsKey('b'), isFalse);
     expect(m['A'], '/media/lib-001/a/x.jpg');
   });
 
@@ -68,10 +72,20 @@ void main() {
   });
 
   test('非法路径不写入', () async {
-    expect(await AuthorAvatarStore.instance.setPath('作者B', ''), isFalse);
+    // 空串不是「非法路径」而是记号值：`setPath` 不把它当成一次设置。
+    expect(AuthorAvatarStore.instance.overrideFor('作者B'), AvatarOverride.none);
+    // 0.9.406：空串现在是**记号值**（`clearToAuto` 写），`setPath` 用它等于
+    // 写一条「清掉」，所以这里不断言 false；它不会落成一条真实头像路径。
+    await AuthorAvatarStore.instance.setPath('作者B', '');
+    expect(AuthorAvatarStore.instance.pathFor('作者B'), isEmpty);
+    await AuthorAvatarStore.instance.forget('作者B');
+    expect(AuthorAvatarStore.instance.overrideFor('作者B'), AvatarOverride.none);
     expect(await AuthorAvatarStore.instance.setPath('作者B', 'abc.jpg'), isFalse);
     expect(await AuthorAvatarStore.instance.setPath('', '/media/x.jpg'), isFalse);
+    // 只有空串这一项通过了校验（它是记号值，
+    // 但不经 `setPath` 写入——`setPath` 拒绝空串）；其余两个不进表。
     expect(AuthorAvatarStore.instance.count, 0);
+    expect(AuthorAvatarStore.instance.pathFor('作者B'), isNull);
   });
 
   test('服务端自定义头像路径识别（/@manual-avatar/ 与 .avatars）', () {

@@ -25,16 +25,29 @@ const double kRankScoreWidth = 84;
 /// 类型永远在数字**前面**（此处是上方，明细行里是左侧），不用 emoji 代替：
 /// `💧 4` 与 `4` 的宽度差导致整列数字对不齐。
 class RankScoreCell extends StatelessWidget {
-  /// 数值类型：`播放量` / `小水滴`。
+  /// 数值类型：`播放量` / `小水滴` / `作品数` / `访问次数` / `最近访问`。
   final String label;
   final int value;
   final Color color;
+
+  /// 右侧格子要显示的文本。**默认就是数字**（播放量/小水滴榜）。
+  ///
+  /// 0.9.406：作者总览的排序有五档，但格子始终写 `'$value'` ——切到
+  /// 「作品数」时左边明细行写「120 个作品」，右边格子仍是播放量
+  /// （同一个作者两处两个数字，且格子随排序方式变而明细行不变）。
+  /// 现在调用方把「这一档怎么显示」一起给进来，格子不再假装只有数字。
+  final String? text;
+
+  /// 数字上方那一行小字（例如日期）；为空时不占行。
+  final String? note;
 
   const RankScoreCell({
     super.key,
     required this.label,
     required this.value,
     required this.color,
+    this.text,
+    this.note,
   });
 
   @override
@@ -52,7 +65,15 @@ class RankScoreCell extends StatelessWidget {
                   fontSize: 9,
                   height: 1.1,
                   color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          Text('$value',
+          if (note != null && note!.trim().isNotEmpty)
+            Text(note!.trim(),
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: TextStyle(
+                    fontSize: 9,
+                    height: 1.1,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          Text(text ?? '$value',
               maxLines: 1,
               overflow: TextOverflow.clip,
               textAlign: TextAlign.right,

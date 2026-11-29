@@ -82,6 +82,38 @@ String pickAvatarPath({
       MediaCandidate(auto, MediaTier.auto, at: autoAt),
     ]);
 
+/// 头像取图的**完整一档集合**（0.9.406）：手动 > 爬虫 > 作品自带 > 自动兜底。
+///
+/// 与 [pickAvatarPath] 的区别只有一个：多一档 [own]。
+///
+/// owner 定的规则是「手动 > 爬虫 > 自动」。但作品条目里的 `av` 与作者级
+/// 索引（`authors.json`）里的 `av` **不是同一档**：前者是这条作品自己的作者
+/// 头像，后者是该作者的站级头像（通常正是爬虫写进索引的那张）。
+///
+/// 这是真实缺陷：`main.AuthorAvatar` 用 `override.isEmpty && mediaPath.isEmpty`
+/// 才去读作者级索引——播放页的作品带 `av` 时（绝大多数都有）作者级索引永远不读。
+/// 于是「在作者页给作者设了服务端头像」在播放页/作品卡上看不到新旧差异：
+/// 那一页走索引，换成新的；这一页走作品自带 `av`，还是旧爬虫图。作者页
+/// 与播放页对同一个人给出两张不同的头像。
+///
+/// 现在四档各自竞争，顺序：手动 > 作品自带 `av` > 作者级索引 `av` > 兜底。
+String pickAuthorAvatarPath({
+  String manual = '',
+  String own = '',
+  String crawler = '',
+  String auto = '',
+  int manualAt = 0,
+  int ownAt = 0,
+  int crawlerAt = 0,
+  int autoAt = 0,
+}) =>
+    pickMediaPath(<MediaCandidate>[
+      MediaCandidate(manual, MediaTier.manual, at: manualAt),
+      MediaCandidate(own, MediaTier.crawler, at: ownAt),
+      MediaCandidate(crawler, MediaTier.crawler, at: crawlerAt),
+      MediaCandidate(auto, MediaTier.auto, at: autoAt),
+    ]);
+
 /// 封面必须是图片：视频文件（mp4/mov…）当封面会渲染失败，
 /// 表现成「库封面从来没显示过」。
 /// 判定落在 [isCoverImagePath]（唯一定义在 `cover_ext.dart`）。

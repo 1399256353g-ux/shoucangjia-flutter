@@ -89,7 +89,10 @@ void main() {
       expect(parseAuthorAvatarOverrides(a)['a'], 'HTTP://nas/x.jpg');
       // 非法值仍然拒绝
       expect(encodeAuthorAvatarOverrides({'a': 'nas/x.jpg'}), '{}');
-      expect(encodeAuthorAvatarOverrides({'a': ''}), '{}');
+      // 0.9.406：空串不再是坏值，而是「恢复自动」的记号（`clearToAuto` 写）；
+      // 它必须写盘、读回仍是空串，否则「恢复自动」会随一次重启失效。
+      expect(encodeAuthorAvatarOverrides({'a': ''}), '{"a":""}');
+      expect(parseAuthorAvatarOverrides('{"a":""}')['a'], '');
     });
 
     test('契约扫描：不得再出现自己写的小写协议前缀判定', () {

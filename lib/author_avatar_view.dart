@@ -45,12 +45,19 @@ import 'media_resize.dart' show kAvatarImageWidth, withImageWidth;
 ///
 /// 此前这条规则在 `main.AuthorAvatar` 与 `basic_lib_page._authorAvatar` 各写
 /// 一遍，基础库页那份只挑了 `av`/兜底、完全没看手动覆盖。
+/// 0.9.406：`manualCleared` 表示用户**显式清掉了本机覆盖**（`clearToAuto`
+/// 写下的记号）。此时本机覆盖这一档不参与竞争，但**其它档也不能立刻赢**：
+/// 用户点的是「恢复自动」，而调用方手里的 `fallback`（爬虫图/服务端旧值）
+/// 往往就是清掉之前显示的那一张——直接回退等于按钮没生效。这一档排到最后，
+/// 由 [AuthorAvatarView] 画出一帧提示（「已恢复自动，点此刷新」）。
 ({String path, String? lib}) resolveAvatarSource({
   required String manual,
   required String fallback,
   String? fallbackLib,
+  bool manualCleared = false,
 }) {
   final m = manual.trim();
+  if (manualCleared) return (path: '', lib: fallbackLib);
   if (m.isEmpty) return (path: fallback, lib: fallbackLib);
   final own = libOfMediaPath(m);
   return (path: m, lib: own.isEmpty ? fallbackLib : own);

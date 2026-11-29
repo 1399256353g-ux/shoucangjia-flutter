@@ -1198,16 +1198,24 @@ void main() {
       // 同级时间戳。现在必须是纯转发。
       final store = codeOf('lib/author_avatar_store.dart');
       expect(
-          RegExp(r'String resolveAuthorAvatarPath\(\{[\s\S]*?\}\)\s*=>\s*pickAvatarPath\(')
+          // 0.9.406：转发对象换成 pickAuthorAvatarPath（多一档「作品自带 av」，
+          // 与作者级索引 av 分开）。仍是**唯一**层序实现——两份实现才是这段
+          // 断言要防的东西，转发到哪个纯函数不是。
+          RegExp(r'String resolveAuthorAvatarPath\(\{[\s\S]*?\}\)\s*=>\s*pickAuthorAvatarPath\(')
               .hasMatch(store),
           isTrue,
-          reason: 'resolveAuthorAvatarPath 没有转发到 pickAvatarPath');
+          reason: 'resolveAuthorAvatarPath 没有转发到唯一的层序实现');
       expect(
           store.contains(
               "for (final v in <String?>[manual, crawled, fallback])"),
           isFalse,
           reason: '第二份优先级实现复活了');
-      expect(store.contains("import 'media_priority.dart';"), isTrue);
+      // 0.9.406：导入带 show 清单（这一档只用唯一的层序实现，不把
+      // media_priority 的其它入口拉进来）。
+      expect(
+          RegExp("import 'media_priority\\.dart'")
+              .hasMatch(store),
+          isTrue);
     });
 
     test('性能计数必须有人读（snapshot/timeline 不能只活在测试里）', () {

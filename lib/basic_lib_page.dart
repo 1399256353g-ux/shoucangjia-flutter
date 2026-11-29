@@ -994,10 +994,13 @@ class _BasicLibPageState extends State<BasicLibPage>
     return AnimatedBuilder(
       animation: AuthorAvatarStore.instance,
       builder: (c, _) {
+        // `manualAvatarOrNull`：三态——路径（生效）/ 空串（用户显式
+        // 「恢复自动」）/ null（没有记录）。本页原先只按名字查，改名后这里退回
+        // 爬虫图；现在按 uid 键也查得到，且「恢复自动」不会被旧爬虫图立刻盖回。
+        final manualRaw = manualAvatarOrNull(name);
         final picked = resolveAvatarSource(
-          // `manualAvatarFor`：手动头像有 uid 时按 `uid:` 键存（改名后仍
-          // 找得到），本页原先只按名字查，改名后这里退回爬虫图。
-          manual: manualAvatarFor(name),
+          manual: manualRaw ?? '',
+          manualCleared: manualRaw == '',
           fallback: pickAuthorAvatar(
               av: _authorAv[name] ?? '', fallback: _authorFallback[name] ?? ''),
           fallbackLib: widget.basic.id,

@@ -99,21 +99,34 @@ void clearAuthorUidIndex() {
 ///
 /// 这是全 App 唯一的读法。四个入口（作者总览卡、播放页、基础库页作者 tab、
 /// 作者主页）都必须走它，否则又会回到「有的地方认改名后的头像、有的地方不认」。
-String manualAvatarFor(String name) {
+String manualAvatarFor(String name) => manualAvatarOrNull(name) ?? '';
+
+/// 与 [manualAvatarFor] 同源，但区分**「显式清掉」**（返回 `''` 非 null）与
+/// **「没有记录」**（返回 null）。
+///
+/// 0.9.406：旧实现两种回答都返回空串，调用方一律当「这一档不存在」，
+/// 于是「恢复自动」清掉的记录在优先级链上与从没设过完全同权——清完下一帧，
+/// 爬虫图/服务端旧值立刻又赢回来。现在读取与判定都走三态
+/// （`AvatarOverride`，唯一实现是 `AuthorAvatarStore.overrideFor`）。
+String? manualAvatarOrNull(String name) {
   final store = AuthorAvatarStore.instance;
   final forms = authorNameForms(name);
-  if (forms.isEmpty) return '';
-  // 第一级：名字键（历史数据都在这，作者页设置头像时也是这样写的）。
+  if (forms.isEmpty) return null;
+  final uid = authorUidFor(name);
+  var sawCleared = false;
+  // 第一级：名字键（历史数据都在这）。
   for (final f in forms) {
-    final hit = store.pathFor(f);
-    if (hit != null && hit.isNotEmpty) return hit;
+    final o = store.overrideFor(f);
+    if (o == AvatarOverride.active) return store.pathFor(f);
+    if (o == AvatarOverride.cleared) sawCleared = true;
   }
   // 第二级：`uid:` 键。uid 本身也两种写法都查（表里按两种写法存）。
-  final uid = authorUidFor(name);
-  if (uid.isEmpty) return '';
-  for (final f in forms) {
-    final hit = store.pathFor(f, uid: uid);
-    if (hit != null && hit.isNotEmpty) return hit;
+  if (uid.isNotEmpty) {
+    for (final f in forms) {
+      final o = store.overrideFor(f, uid: uid);
+      if (o == AvatarOverride.active) return store.pathFor(f, uid: uid);
+      if (o == AvatarOverride.cleared) sawCleared = true;
+    }
   }
-  return '';
+  return sawCleared ? '' : null;
 }

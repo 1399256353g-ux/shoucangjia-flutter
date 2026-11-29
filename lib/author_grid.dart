@@ -44,6 +44,46 @@ int avatarDecodeWidth({
 ///
 /// 页面只在数据/排序方式变化时调用一次，并把返回值缓存起来，
 /// 避免每次 build 都重新排序（I7 卡顿根因之一）。
+/// 右侧格子：与排序键同源（见下）。
+///
+/// 作者总览右侧格子在某一排序键下要显示什么（**唯一实现**）。
+///
+/// 0.9.406：「数值类型统一在数字前面、各处固定下数字和数值类型的位置」——
+/// 作者总览有五档排序，此前明细行随排序走、格子永远写播放量：切到「作品数」
+/// 时左边「120 个作品」、右边「2000」（播放量），同一个作者两个数字。现在
+/// 排序键 / 明细行 / 格子三处从同一个 `sort` 键取值。
+///
+/// 入参全部是**已解析**的数值（页面负责按名字查 stats），函数本身不碰 IO：
+///  - [sort]：`plays`（默认）/`drops`/`works`/`visits`/`visited`
+///  - [plays]/[drops]/[works]/[visits]：对应计数
+///  - [visitedText]：最近访问日期文本（页面用 `_fmtDate` 格式化好再传）
+///  - [compact]：压缩大数字的函数（`formatCount`），作品数用它
+/// 返回 `text`（格子正文）与 `note`（上方小字，访问日期那档用），
+/// [label] 是数值类型文字。
+({String label, String text, String? note}) authorCellText({
+  required String sort,
+  required int plays,
+  required int drops,
+  required int works,
+  required int visits,
+  String visitedText = '',
+  String Function(int n)? compact,
+}) {
+  final c = compact ?? (int n) => '$n';
+  switch (sort) {
+    case 'visits':
+      return (label: '访问次数', text: '$visits', note: null);
+    case 'visited':
+      return (label: '最近访问', text: '', note: visitedText);
+    case 'works':
+      return (label: '作品数', text: c(works), note: null);
+    case 'drops':
+      return (label: '小水滴', text: '$drops', note: null);
+    default:
+      return (label: '播放量', text: '$plays', note: null);
+  }
+}
+
 List<T> sortAuthorEntries<T>(
   List<T> items, {
   required num Function(T) metric,

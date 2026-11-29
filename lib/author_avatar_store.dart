@@ -31,7 +31,7 @@ import 'package:flutter/foundation.dart';
 import 'cover_ext.dart' show isServerImagePath;
 import 'http_error_text.dart';
 import 'media_path.dart';
-import 'media_priority.dart';
+import 'media_priority.dart' show pickAuthorAvatarPath;
 import 'prefs_json.dart';
 
 /// 本机覆盖表：`作者名 -> 媒体路径`（JSON object）。
@@ -63,7 +63,10 @@ String authorAvatarUidKey(String uid) {
 /// 用户点完「设为头像」以为存上了，重启就回原头像。
 bool _validAvatarValue(String v) {
   final s = v.trim();
-  if (s.isEmpty || s.length > 600) return false;
+  // 空串是**「恢复自动」的记号**（`clearToAuto` 写、`overrideFor` 读），
+  // 不是坏值：放行，但它只在 store 内部有语义，不会被当成图片路径去请求。
+  if (s.isEmpty) return true;
+  if (s.length > 600) return false;
   return s.startsWith('/') || isAbsoluteMediaUrl(s);
 }
 
@@ -82,6 +85,12 @@ Map<String, String> parseAuthorAvatarOverrides(String? raw) {
 }
 
 /// 序列化覆盖表（键排序，便于测试与 diff）。
+///
+/// 值是**空串**的条目必须原样写盘：它是「恢复自动」的记号（见
+/// [AuthorAvatarStore.clearToAuto]），丢掉它等于用户点的按钮没生效。
+///
+/// 旧实现里 `.trim()` 不留任何空串，但这条规则在同一个文件里还有一份
+/// `_validAvatarValue`——两处各判一次，改一处漏一处。现在只走它。
 String encodeAuthorAvatarOverrides(Map<String, String> m) {
   final keys = m.keys.where((k) => k.trim().isNotEmpty).toList()..sort();
   final out = <String, String>{};
@@ -249,34 +258,63 @@ AvatarSource avatarSourceOf({
   return AvatarSource.auto;
 }
 
-/// 作者头像来源优先级：手动覆盖 > 作品自带 `av`/爬虫作者头像 > 自动兜底图。
+/// 作者头像来源优先级：手动覆盖 > 作品自带 `av` / 爬虫作者头像 > 自动兜底图。
 ///
 /// B3（owner 2026-11-19）：此前播放页先看作品自带 `av` 再看手动覆盖，
 /// 手动挑的头像会被爬虫结果盖回去。这里把优先级收成一个纯函数，
 /// 播放页与其它入口共用，避免两处口径再次分叉。
-/// 空串/null 视为「没有」，直接看下一档。
 ///
 /// 0.9.226：本函数此前自己写了一遍「逐档取第一个非空」，与
-/// `media_priority.pickAvatarPath`（封面/头像共用的唯一规则）是**两份实现**，
-/// 而且它丢掉了「同级新图优先」——只传了路径，没有 `at`。两处规则一旦
-/// 有人改一处（例如把爬虫提到兜底之后），另一个入口不会跟着变。
-/// 现在只转发，时间戳也一并透传；不传时间时行为与旧实现完全一致。
+/// `media_priority.pickAvatarPath`（封面/头像共用的唯一规则）是**两份实现**。
+///
+/// 0.9.406：转发对象换成 [pickAuthorAvatarPath]——多一档 [own]（作品自带
+/// `av` 与作者级索引 `av` 不是同一档，见那边的说明）。`crawled` 仍走爬虫档，
+/// 不传 `own` 时结果与旧实现完全一致（只有爬虫档一个候选）。
 String resolveAuthorAvatarPath({
   String? manual,
+  String? own,
   String? crawled,
   String? fallback,
   int manualAt = 0,
+  int ownAt = 0,
   int crawledAt = 0,
   int fallbackAt = 0,
 }) =>
-    pickAvatarPath(
+    pickAuthorAvatarPath(
       manual: manual ?? '',
+      own: own ?? '',
       crawler: crawled ?? '',
       auto: fallback ?? '',
       manualAt: manualAt,
+      ownAt: ownAt,
       crawlerAt: crawledAt,
       autoAt: fallbackAt,
     );
+
+/// 本机覆盖的优先级（0.9.406）：**指定过的生效，被清掉的排最后**。
+///
+/// 本机覆盖表有两个来源：用户按名字/uid 手动挑的图（`setPath`），以及服务端
+/// 注册成功后再写进这里的那条**服务端路径**（与从 `pathFor` 读回来的记录
+/// 同形，读端无需区分来源）。两者都落在 `_paths` 里，于是 `pathFor` 的
+/// 空串回答有两种意思：
+///
+///   * 「没有记录」→ 这一档不参与竞争；
+///   * 「用户刚刚清掉了」→ 这一档必须排在**其它所有档之后**，否则「恢复自动」
+///     会被爬虫图/服务端旧值立刻盖回去（用户点的是一次没有效果的按钮）。
+///
+/// 旧实现把两种情况都当「空」交给调用方（`manualAvatarFor` 返回 ''，
+/// 调用方把它当「没有」），清掉的记录与不存在的记录在优先级链上完全同权。
+/// 现在用一个三态类型表达，判定收在这一处。
+enum AvatarOverride {
+  /// 本机覆盖在这里（路径非空）。
+  active,
+
+  /// 这里**显式清掉过**：排到所有档之后。
+  cleared,
+
+  /// 这里没有记录。
+  none,
+}
 
 /// 手动头像全局状态：`ChangeNotifier`，三处作者头像都监听它即时刷新。
 class AuthorAvatarStore extends ChangeNotifier {
@@ -305,6 +343,69 @@ class AuthorAvatarStore extends ChangeNotifier {
   }
 
   bool has(String name, {String uid = ''}) => pathFor(name, uid: uid) != null;
+
+  /// 本机覆盖对这一档是什么回答（[AvatarOverride]）。
+  ///
+  /// 与 [pathFor] 的区别：路径**非空**回答 `active`；空串**在场**回答
+  /// `cleared`（用户显式清掉，这一档要排到最后）；键不在回答 `none`。
+  /// 查找顺序与 [pathFor] 一致：名字键 → `uid:` 键。
+  AvatarOverride overrideFor(String name, {String uid = ''}) {
+    final byName = _paths[authorAvatarKey(name)];
+    if (byName != null) return byName.isEmpty ? AvatarOverride.cleared : AvatarOverride.active;
+    final uk = authorAvatarUidKey(uid);
+    if (uk.isEmpty) return AvatarOverride.none;
+    final byUid = _paths[uk];
+    if (byUid == null) return AvatarOverride.none;
+    return byUid.isEmpty ? AvatarOverride.cleared : AvatarOverride.active;
+  }
+
+  /// 本机覆盖里**是否有这个显式清掉的记号**（不区分名字键/uid 键）。
+  bool isCleared(String name, {String uid = ''}) =>
+      overrideFor(name, uid: uid) == AvatarOverride.cleared;
+
+  /// 「恢复自动」：不是删记录，而是写一条**空串记号**——告诉优先级链
+  /// 「用户把这一档关掉了，请排到最后」。
+  ///
+  /// 0.9.406 之前 `clear` 直接删键，于是「恢复自动」与「从没设过」在下游
+  /// 完全同权：删完的下一帧，爬虫图（或服务端旧值）立刻又赢了，用户看到
+  /// 头像没变。现在 `_validAvatarValue` 放行空串（只用于这个记号），
+  /// 读端由 [overrideFor] 区分三态。
+  Future<void> clearToAuto(String name, {String uid = ''}) async {
+    final k = authorAvatarKey(name);
+    if (k.isEmpty) return;
+    final uk = authorAvatarUidKey(uid);
+    final next = <String, String>{..._paths};
+    if (uk.isNotEmpty) {
+      next[uk] = '';
+      next.remove(k); // 名字键让位给 uid 键，与 setPath 同一条规则
+    } else {
+      next[k] = '';
+    }
+    _paths = next;
+    _ready = true;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// 彻底删掉这一档的记录（连同清掉记号）。
+  ///
+  /// 与 [clearToAuto] 的区别：这里回答 `none`（这一档不参与竞争）。
+  /// 只在「服务端确实已经清掉了覆盖」时用——例如服务端 clear 成功、
+  /// 本机原本记的是服务端注册路径，此时本机不该再留一条清掉记号去
+  /// 压住本机自己以前的手动选择。
+  Future<void> forget(String name, {String uid = ''}) async {
+    final k = authorAvatarKey(name);
+    final uk = authorAvatarUidKey(uid);
+    final hasKey = _paths.containsKey(k) ||
+        (uk.isNotEmpty && _paths.containsKey(uk));
+    if (!hasKey) return;
+    final next = <String, String>{..._paths}..remove(k);
+    if (uk.isNotEmpty) next.remove(uk);
+    _paths = next;
+    _ready = true;
+    notifyListeners();
+    await _persist();
+  }
 
   /// 从 SharedPreferences 读一次；失败按空处理。
   Future<void> load() async {

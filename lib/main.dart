@@ -99,6 +99,7 @@ import 'library_revision.dart';
 import 'refresh_all.dart';
 import 'library_rank.dart';
 import 'rank_filter.dart';
+import 'media_priority.dart' show pickAuthorAvatarPath;
 import 'rank_metric.dart';
 import 'lib_cover.dart';
 import 'loop_link.dart';
@@ -3660,25 +3661,42 @@ class AuthorAvatar extends StatelessWidget {
       // B2：作者级头像索引异步到位后也要重建，否则一直停在首字母占位。
       animation: Listenable.merge(
           <Listenable>[AuthorAvatarStore.instance, authorAvatarRevision]),
-      builder: (context, _) => _buildWith(context,
-          override: manualAvatarFor(name)),
+      builder: (context, _) {
+        // 三态：路径（生效）/ 空串（用户显式「恢复自动」）/ null（没有记录）。
+        // 空串与「没有」在 0.9.406 之前被合并成一种，于是清掉的记录在优先级
+        // 链上与从没设过同权——见 `AuthorAvatarStore.clearToAuto` 的说明。
+        final raw = manualAvatarOrNull(name);
+        return _buildWith(context, override: raw ?? '');
+      },
     );
   }
 
   Widget _buildWith(BuildContext context, {required String override}) {
     // owner 2026-11-18：作者主页/作者总览也要吃「作者级头像」兜底——
     // 卡片上能显示的头像，播放页与主页必须一致，不再只依赖调用方传入。
-    final authorAv = override.isEmpty && mediaPath.isEmpty
-        ? _authorAvatarOf(name)
-        : '';
+    // 0.9.406：这一档**无条件**读作者级索引。旧写法 `override.isEmpty &&
+    // mediaPath.isEmpty` 让「作品自带 av」把索引整段挡掉——绝大多数作品都带
+    // av，于是作者级索引（`authors.json`：服务端手动头像与爬虫结果都写这里）
+    // 在播放页/作品卡上几乎永远读不到。同一个作者在作者页换了头像，播放页
+    // 还是旧图。层序交给 `pickAuthorAvatarPath` 一处决定。
+    final authorAv = override.isEmpty ? _authorAvatarOf(name) : '';
     // 0.9.290：优先级合成与绘制都只有一处（`author_avatar_view`）。
     // 与基础库页作者 tab 共用同一个组件——此前那页自己画一遍，于是不监听
     // `AuthorAvatarStore`（手动头像在那页不生效）而且占位样式也不同。
     final picked = resolveAvatarSource(
       manual: override,
-      fallback: mediaPath.isNotEmpty ? mediaPath : authorAv,
+      // 0.9.406：作品自带 `av` 与作者级索引 `av` 两档都进优先级链，顺序由
+      // `pickAuthorAvatarPath` 一处决定（作品 `av` 先、索引 `av` 后、兜底最后）。
+      fallback: pickAuthorAvatarPath(
+        own: mediaPath,
+        crawler: authorAv,
+      ),
       fallbackLib: lib,
     );
+    // 「恢复自动」只对**本机覆盖**生效：清掉本档之后，下游（爬虫图/服务端
+    // 索引给的图）就是新的「自动」。`cleared` 只让本档不再参与竞争，不压住
+    // 其它档（`resolveAvatarSource` 的 doc 里写的是「这一档排到最后」，实现
+    // 就是「manual 传空」——两者的区别只在调用方有没有把旧图当兜底塞回来）。
     return AuthorAvatarView(
       name: name,
       mediaPath: picked.path,
@@ -8835,6 +8853,15 @@ class _RankPageState extends State<RankPage> {
                             final name = '${e['name'] ?? ''}';
                             final av = '${e['avatar'] ?? ''}';
                             final score = intOf(e['score']);
+                            // 0.9.406：排行榜只有播放量/小水滴两档，格子与
+                            // `metric` 同源（明细行也读同一个 metric）。
+                            final cell = (
+                              label: rankMetricLabel(metric),
+                              text: '${intOf(e['score'])}',
+                              note: null as String?
+                            );
+                            // 0.9.406：这里不用 authorCellText——排行榜的排序键
+                            // 只有播放量/小水滴两档，明细行与格子都读同一个 metric。
                             final rowLib = sel == 'all'
                                 ? '${e['lib'] ?? cfg.lib}'
                                 : (sel.isEmpty ? cfg.lib : sel);
@@ -8860,6 +8887,7 @@ class _RankPageState extends State<RankPage> {
                               drops: intOf(e['drops']),
                               metric: metric,
                               score: score,
+                              cell: cell,
                               onTap: name.isEmpty ? null : () => _open(name),
                             );
                           },
@@ -9134,8 +9162,35 @@ class AuthorGridCard extends StatelessWidget {
   final LibMeta? meta;
   final Map<String, dynamic> stats;
   final int works;
+
+  /// 明细行（由页面按排序键生成；`author_grid.authorCellText` 决定的类型文字
+  /// 与格子在同一个 record 里，这张卡只显示明细那一半）。
   final String subtitle;
+
+  /// 与 [subtitle] 同源的格子内容（0.9.406）：卡片右下角显示**当前排序键**
+  /// 对应的数字，不再是永远写播放量/作品数的那一个。
+  final ({String label, String text, String? note})? cell;
   final VoidCallback? onTap;
+
+  /// 卡片底部那一行（与格子同源）。
+  ///
+  ///  - 作品数档：`20 作品`（沿用旧文案，压缩数字）；
+  ///  - 数字档（播放/水滴/访问次数）：`播放 12`——类型在前、数字在后；
+  ///  - 最近访问档：`最近 11-28`（`cell.note`）。
+  ///
+  /// 没给 [cell] 时返回 null，调用方退回「作品数」旧行为（只影响未接线的
+  /// 构造点，不会出现「两个数字」）。
+  String? get cellLine {
+    final c = cell;
+    if (c == null) return null;
+    if (c.text.trim().isNotEmpty) {
+      final head = c.label == '作品数' ? '' : '${c.label} ';
+      final tail = c.label == '作品数' ? ' 作品' : '';
+      return '$head${c.text}$tail';
+    }
+    final note = c.note?.trim() ?? '';
+    return note.isEmpty ? null : '${c.label} $note';
+  }
 
   const AuthorGridCard({
     super.key,
@@ -9147,6 +9202,7 @@ class AuthorGridCard extends StatelessWidget {
     required this.stats,
     required this.works,
     required this.subtitle,
+    this.cell,
     this.onTap,
   });
 
@@ -9199,7 +9255,10 @@ class AuthorGridCard extends StatelessWidget {
                   ),
                   SizedBox(
                     height: 12,
-                    child: Text('${formatCount(works)} 作品',
+                    // 0.9.406：这一行与排序键同源（`cellLine`）。`cell.text`
+                    // 为空的那一档（最近访问）用日期，语序仍是「类型在前」。
+                    child: Text(
+                        cellLine ?? '${formatCount(works)} 作品',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
@@ -9259,6 +9318,13 @@ class AuthorRankTile extends StatelessWidget {
   final int score;
   final VoidCallback? onTap;
 
+  /// 右侧格子的类型文字 / 显示文本 / 上方小字。
+  ///
+  /// 0.9.406：给了 [cell]（作者总览的排序键）就以它为准——排序键、明细行、
+  /// 格子必须同源；没给时退回 [metric] + [score] 的旧行为（排行榜页
+  /// 只有播放量/小水滴两档，自己传 metric）。
+  final ({String label, String? text, String? note})? cell;
+
   const AuthorRankTile({
     super.key,
     required this.rank,
@@ -9274,7 +9340,12 @@ class AuthorRankTile extends StatelessWidget {
     this.metric = 'play',
     this.score = 0,
     this.onTap,
+    this.cell,
   });
+
+  String get cellLabel => cell?.label ?? rankMetricLabel(metric);
+  String? get cellText => cell?.text;
+  String? get cellNote => cell?.note;
 
   @override
   Widget build(BuildContext context) {
@@ -9324,10 +9395,16 @@ class AuthorRankTile extends StatelessWidget {
       ]),
       // 分数格子宽度固定、类型在上数字在下：切指标时数字不左右挪
       // （此前 `💧 4` 与 `2000` 宽度不同，整列数字对不齐）。
+      //
+      // 0.9.406：类型与数字必须与排序键同源（作者卡传 `cell` 进来）——
+      // 旧写法固定 `rankMetricLabel(metric)`，切到「作品数」时格子仍写
+      // 「播放量 2000」。
       trailing: RankScoreCell(
-        label: rankMetricLabel(metric),
+        label: cellLabel,
         value: score,
         color: Colors.lightBlueAccent,
+        text: cellText,
+        note: cellNote,
       ),
       onTap: onTap,
     );
@@ -9862,6 +9939,25 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
   }
 
+  /// 右侧分数格子这一档该怎么显示（与 [_metric] / [_authorSub] 同一份 `sort`）。
+  ///
+  /// 0.9.406：「数值类型统一在数字前面、各处固定下数字和数值类型的位置」——
+  /// 作者总览有五档排序，此前明细行随排序走、格子永远写播放量。判定与格式
+  /// 收在 `author_grid.authorCellText`（唯一实现），这里只负责查 stats。
+  ({String label, String text, String? note}) _cell(
+      MapEntry<String, Map<String, dynamic>> e) {
+    final s = _s(e.key);
+    return authorCellText(
+      sort: sort,
+      plays: intOf(s['p']),
+      drops: intOf(s['dr']),
+      works: intOf(e.value['n']),
+      visits: intOf(s['v']),
+      visitedText: _fmtDate(intOf(s['lv'])),
+      compact: formatCount,
+    );
+  }
+
   /// I7：排序只在数据/排序方式变化时执行一次，结果缓存在 [_ordered]，
   /// build 与滚动回调都只读缓存，避免上千作者反复排序。
   ///
@@ -9938,7 +10034,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   int get _shownLen =>
       _shown <= 0 ? 0 : (_shown > _ordered.length ? _ordered.length : _shown);
 
-  String _sub(MapEntry<String, Map<String, dynamic>> e) {
+  String _authorSub(MapEntry<String, Map<String, dynamic>> e) {
     final s = _s(e.key);
     switch (sort) {
       case 'visits':
@@ -10024,7 +10120,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       meta: meta,
       stats: _s(e.key),
       works: intOf(e.value['n']),
-      subtitle: _sub(e),
+      subtitle: _authorSub(e),
+      // 0.9.406：卡片上的明细行与格子同源（同一个 `sort` 键）。
+      cell: _cell(e),
       onTap: () => _open(e.key),
     );
   }
@@ -18354,7 +18452,10 @@ class _AuthorPageState extends State<AuthorPage> {
                       return;
                     }
                     // 服务端已生效：清掉同作者的本机覆盖，避免旧图压住新图。
-                    await AuthorAvatarStore.instance.clear(widget.name, uid: platformUid);
+                    // 用 `forget`（彻底删记录）而不是 `clearToAuto`（留清掉记号）：
+                    // 这一档现在由服务端回答，本机不该再留一条记号去压住它。
+                    await AuthorAvatarStore.instance
+                        .forget(widget.name, uid: platformUid);
                     if (!mounted) return;
                     setState(() {
                       if (r.path.isNotEmpty) av = r.path;
@@ -18450,7 +18551,7 @@ class _AuthorPageState extends State<AuthorPage> {
       return;
     }
     // 清掉本机覆盖，避免旧的手动头像继续遮住服务端新图。
-    await AuthorAvatarStore.instance.clear(widget.name, uid: platformUid);
+    await AuthorAvatarStore.instance.forget(widget.name, uid: platformUid);
     if (!mounted) return;
     authorAvatarRevision.value++;
     setState(() {
@@ -18484,7 +18585,11 @@ class _AuthorPageState extends State<AuthorPage> {
       }
     }
     if (clearLocal) {
-      await AuthorAvatarStore.instance.clear(widget.name, uid: platformUid);
+      // 0.9.406：只清本机时写「清掉记号」（`clearToAuto`），不是删键——
+      // 删键会让本机覆盖这一档与「从没设过」同权，下游立刻把旧图塞回来。
+      // 两层同时清时服务端已清空，本机记不记都一样；这里保留记号口径统一。
+      await AuthorAvatarStore.instance
+          .clearToAuto(widget.name, uid: platformUid);
     }
     if (!mounted) return;
     // 两层都清完才是「自动」；只清一层时画面仍由剩余那层决定，

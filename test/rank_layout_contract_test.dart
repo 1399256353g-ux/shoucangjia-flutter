@@ -53,7 +53,9 @@ void main() {
 
     test('指标 → 类型文字只有一个出口', () {
       expect(metric.contains('String rankMetricLabel('), isTrue);
-      expect(RegExp(r'rankMetricLabel\(').allMatches(main).length, 2);
+      // 排行榜页一处 + 排名行「没传 cell 的旧调用点」回落 getter 一处
+      // （0.9.406：作者总览与排行榜都改为显式传 cell，getter 只作兼容）。
+      expect(RegExp(r'rankMetricLabel\(').allMatches(main).length, 3);
       // 页面里不得再自己写「小水滴 / 播放量」的分支
       expect(main.contains("metric == 'drop' ? '小水滴'"), isFalse);
     });
