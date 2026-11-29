@@ -45,6 +45,10 @@ Iterable<File> _libFiles() => Directory('lib')
     .whereType<File>()
     .where((f) => f.path.endsWith('.dart'));
 
+/// 路径统一成 `/` 分隔（Windows CI 上是 `lib\multi_server.dart`）。
+/// 源码扫描断言只关心「哪个文件第几处」，不该因宿主 OS 改变结论。
+String _posixPath(String p) => p.replaceAll('\\', '/');
+
 ServerConn _s(String id, String base, {String label = '', bool enabled = true}) =>
     ServerConn(
         id: id,
@@ -73,7 +77,11 @@ void main() {
         final hits = <String>[];
         for (final f in _libFiles()) {
           final n = RegExp("'$key'").allMatches(_code(f.path)).length;
-          if (n > 0) hits.add('${f.path}:$n');
+          // 0.9.407：路径分隔符必须归一。Windows CI 上 `f.path` 是
+          // `lib\multi_server.dart`，按 `lib/...` 断言在 Android/iOS job 绿、
+          // Windows job 红——同一份代码在三种平台上给出两个结论，
+          // 正是「测试本身不可信」的那一类失败。
+          if (n > 0) hits.add('${_posixPath(f.path)}:$n');
         }
         expect(hits.length, 1,
             reason: "'$key' 只应在 ConnPrefsKeys 定义处出现，实际：$hits");
