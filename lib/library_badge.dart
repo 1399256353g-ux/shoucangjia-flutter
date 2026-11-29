@@ -818,8 +818,6 @@ class LibraryBadge {
 
   /// 单元库配色：同一单元库在主页（`node:rel`）与 LibMeta（`rel`）里 id
   /// 形式不同，这里统一归一，保证作者词条与基础库卡颜色一致。
-  /// [allowCustom] 为 false 时忽略本层自定义色（供「非末梢不下发」的基础库
-  /// 落色使用），继承链其余部分不变。
   /// 自动配色：按注册顺序取色，顺序里没有就按 id 稳定散列——同一个库任何时候
   /// 都得到同一个色（不用随机，避免每次重建换个颜色）。
   ///
@@ -841,8 +839,7 @@ class LibraryBadge {
     return autoColorAt(h);
   }
 
-  static int colorForUnit(String unitId,
-      {List<String> order = const [], bool allowCustom = true}) {
+  static int colorForUnit(String unitId, {List<String> order = const []}) {
     if (unitId.isEmpty) return gray;
     // 「secret」（无归属的库根词条）是固定灰，不参与自动配色：
     // 它有 topCustom 覆盖时用覆盖色，否则恒为 gray。
@@ -854,10 +851,11 @@ class LibraryBadge {
     // 于是这一层自己显示继承色、下级分发链（[basicColorFor] 的 [_upstreamOf]）
     // 却把它当分发源——同一条链两个说法。现在本层有值就以本层为准。
     // 0.9.398：本层有值就以本层为准——这条对**这一层与它的下级**必须是同一个
-    // 答案。此前 `allowCustom:false` 只跳过第一趟，紧接着第二趟 `if (allowCustom)`
-    // 又查了一遍同一张色表：同一个库，卡片上（allowCustom 默认 true）显示本层色，
-    // 而基础库/派生路径调 `allowCustom:false` 时显示上一层的色——两个值、都不报错。
-    // [hasOwnColor] 与 [_upstreamOf] 早就是这个口径（不看 `allowCustom`）。
+    // 答案。此前 `allowCustom` 只跳过第一趟、紧接着第二趟 `if (allowCustom)` 又查
+    // 了一遍同一张色表：同一个库在卡片上显示本层色、在派生路径上显示上一层的色
+    // ——两个值、都不报错。0.9.398 起口径收敛成「本层有值就以本层为准」，与
+    // [hasOwnColor] / [_upstreamOf] 同源，`allowCustom` 参数因此**已删除**（它
+    // 声明了却不再被读，留着只会让调用方以为调用它还能改变结果）。
     if (sourceFor(unitId) != BadgeColorSource.autoAssign) {
       final own = colorValueAt(unitId);
       if (own != null) return own;
@@ -896,7 +894,7 @@ class LibraryBadge {
     if (topId != null &&
         relOf(topId) != relOf(unitId) &&
         sourceFor(topId) != BadgeColorSource.autoAssign) {
-      return colorForUnit(topId, order: order, allowCustom: false);
+      return colorForUnit(topId, order: order);
     }
     return autoColorOf(unitId, order: order);
   }
@@ -1217,12 +1215,12 @@ class LibraryBadge {
       if (hit != null) return hit;
     }
     // 同 [colorForUnit]：全部没设色时，基础库词条与所属单元库卡片取同一色。
-    final up = colorForUnit(unitId, order: order, allowCustom: false);
+    final up = colorForUnit(unitId, order: order);
     final topId = lookupByLibId(topOfUnit, unitId);
     if (topId != null &&
         relOf(topId) != relOf(unitId) &&
         sourceFor(topId) != BadgeColorSource.autoAssign) {
-      return colorForUnit(topId, order: order, allowCustom: false);
+      return colorForUnit(topId, order: order);
     }
     return up;
   }

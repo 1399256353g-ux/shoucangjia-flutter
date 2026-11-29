@@ -92,13 +92,10 @@ void main() {
     expect(LibraryBadge.colorForUnit('MID', order: order), auto);
   });
 
-  // 0.9.398 起本条按「一个库只有一个答案」更新（不是放宽）：此前
-  // `allowCustom:false` 只跳过第一趟查色、第二趟又查同一张表，于是同一个库
-  // 在卡片上（allowCustom 默认 true）显示本层色、在派生路径上显示上一层色。
-  // 现在 `allowCustom` 只影响「来源=自定义却没有值」时是否回落自动配色，
-  // 本层有值就以本层为准——与 [hasOwnColor] / 分发链早就是这个口径。
-  test('本层有值时 allowCustom 与否同一个答案（只影响固定自定义的空值回落）',
-      () async {
+  // 0.9.398/0.9.401 起本条按「一个库只有一个答案」更新（不是放宽）：
+  // `allowCustom` 声明了却不再被读——本层有值就以本层为准，与 [hasOwnColor]
+  // / 分发链同源。该参数已整段删除，本条只钉住「同一个库只有一个色」。
+  test('本层有值时同一个库只有一个答案', () async {
     final root = buildTree();
     LibraryBadge.parentOfUnit.addAll(parentOfUnitIds(root));
     LibraryBadge.topOfUnit.addAll(topOfUnitIds(root));
@@ -106,10 +103,7 @@ void main() {
     await LibraryBadge.setTopColor('TOP', 0xFF445566);
     await LibraryBadge.setColor('MID', 0xFF112233);
 
-    expect(LibraryBadge.colorForUnit('MID', allowCustom: false), 0xFF112233,
-        reason: '本层设过色就以本层为准，派生路径不能给出另一个值');
-    expect(LibraryBadge.colorForUnit('MID', allowCustom: false),
-        LibraryBadge.colorForUnit('MID'),
-        reason: '同一个库在两处必须同色');
+    expect(LibraryBadge.colorForUnit('MID'), 0xFF112233,
+        reason: '本层设过色就以本层为准');
   });
 }

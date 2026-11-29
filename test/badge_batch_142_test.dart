@@ -200,19 +200,20 @@ void main() {
   });
 
   group('4. 一个库只有一个颜色', () {
-    test('本层设过色时 allowCustom 与否同值', () {
+    test('本层设过色时只有一个答案', () {
       final root = buildTree();
       LibraryBadge.parentOfUnit.addAll(parentOfUnitIds(root));
       LibraryBadge.topOfUnit.addAll(topOfUnitIds(root));
       LibraryBadge.topCustom['TOP'] = 0xFF445566;
       LibraryBadge.custom['MID'] = 0xFF112233;
 
-      expect(LibraryBadge.colorForUnit('MID', allowCustom: false), 0xFF112233);
       expect(LibraryBadge.colorForUnit('MID'), 0xFF112233);
     });
 
-    test('源码：colorForUnit 不再有第二趟 `if (allowCustom)` 查色', () {
+    test('源码：colorForUnit 已无 allowCustom 参数（声明即失效）', () {
       final src = File('lib/library_badge.dart').readAsStringSync();
+      expect(src.contains('bool allowCustom'), isFalse,
+          reason: '声明了却不再被读的参数 = 调用方以为能改结果；已整段删除');
       expect(RegExp(r'if \(allowCustom\) \{').hasMatch(src), isFalse,
           reason: '同一张色表查两遍、其中一遍被 allowCustom 关掉 = 两个答案');
     });
