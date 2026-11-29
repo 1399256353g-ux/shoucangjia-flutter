@@ -1525,10 +1525,19 @@ class LibraryBadge {
   /// 两个调用点此前各写一份：基础库卡片把后缀拼进文字、再把 chip 的
   /// `unitId` 置空；作者卡那排基础库词条却把 `unitId` 设成基础库 id，
   /// 于是「基础库自己设过后缀」只在后者出现，前者永远丢掉。
+  ///
+  /// 0.9.410：本库来源是「自动分配」时**不继承**上级后缀——与
+  /// [basicColorFor] 的第一条判定逐字对齐（那里 `src == autoAssign` 时
+  /// 直接返回自动色，不回落到继承链）。此前这里没有这一步：基础库在设置页
+  /// 选了「自动分配」，颜色立刻变成独立自动色，后缀却仍带着所属单元库继承
+  /// 来的那个——同一张词条上两种分发口径，「选了自动分配」只对了一半。
+  /// 这也正是 [emojiFor] 自己在单元库层要遵守的第 2 条，只是基础库这一档
+  /// 此前漏了。
   static String basicEmojiFor(String basicId, String unitId) {
     if (basicId.isNotEmpty) {
       final own = lookupByLibId(emoji, basicId);
       if (own != null && own.isNotEmpty) return own;
+      if (sourceForBasic(basicId) == BadgeColorSource.autoAssign) return '';
     }
     return emojiFor(unitId);
   }

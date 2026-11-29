@@ -111,13 +111,21 @@ void main() {
       expect(topWrites, 1, reason: '顶级表只允许一处写入口');
     });
 
-    test('基础库行不再把层级写死成 basic 以外的值', () {
+    // 0.9.410：断言方向反转。owner 的 P1 要求「基础库词条可自定义」，
+    // 而基础库行此前用 `topLevelOnly: true` 关掉了 emoji 入口——只有颜色
+    // 能改、后缀改不了，这条自定义链是半截。现在基础库行与单元库行同一形态
+    // （层级仍由 settingsRowKind 给出，只是不再限制只改颜色）。
+    test('基础库行层级由 settingsRowKind 给出，且不再关掉 emoji 入口', () {
       final src = File('lib/main.dart').readAsStringSync();
       final j = src.indexOf('settingsRowKind(b.id, basic: true)');
       expect(j, greaterThan(0));
-      final seg = src.substring(j, j + 200);
-      expect(seg.contains('topLevelOnly: true'), isTrue);
-      expect(src.contains('kind: LibEntryKind.basic, topLevelOnly: true'), isFalse);
+      // `kind:` 在被查字符串**之前**（同一调用里先写键名），窗口必须往前取。
+      final seg = src.substring(j < 200 ? 0 : j - 200, j + 60);
+      // 层级仍然只问 settingsRowKind（这一条是本组的主旨，不能回退）
+      expect(seg.contains('kind:'), isTrue);
+      // 但不再用 topLevelOnly 把基础库锁成「只有颜色」
+      expect(seg.contains('topLevelOnly: true'), isFalse,
+          reason: '基础库词条也应有 emoji 后缀入口');
     });
   });
 

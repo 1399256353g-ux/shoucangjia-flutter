@@ -3085,10 +3085,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       title: Row(children: [
         Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
         const SizedBox(width: 8),
+        // 后缀按「本库设过 → 所属单元库分发链」取（basicEmojiFor）。
+        // 此前这里传 unitId、没有 emoji，词组里基础库自己设的后缀永远不显示：
+        // 用户在弹窗设完后缀，列表上却看不到，只会以为没保存。
         LibBadgeChip(
             label: name,
             color: color,
             unitId: unitId,
+            emoji: LibraryBadge.basicEmojiFor(b.id, unitId),
             kind: LibEntryKind.basic),
       ]),
       subtitle: Text(
@@ -3102,17 +3106,26 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // 0.9.400：基础库行的层级由 [settingsRowKind] 给出，不在调用点
         // 写死——同一张表里媒体库/单元库/基础库三行必须靠各自的层级外观
         // 区分（owner 2026-11-22「基础库词条改为也可自定义颜色」）。
+        // owner 2026-11-22：「基础库词条改为也可自定义颜色」——只有颜色、
+        // 没有 emoji 入口的话，基础库词条在这条自定义链上仍是半截。
+        // emoji 与颜色走同一张词条：基础库自己设过后缀由
+        // `basicEmojiFor` 优先取本层值（见 library_badge.dart）。
         final chosen = await _showBadgeDialog(
             name, b.id, color,
-            kind: LibraryBadge.settingsRowKind(b.id, basic: true),
-            topLevelOnly: true);
+            kind: LibraryBadge.settingsRowKind(b.id, basic: true));
         if (chosen == null) return;
+        // 先写来源：setSource 在非「自定义」时会清掉本层自定义色，
+        // 顺序反了会把刚设的色删掉（与上面单元库行同一顺序）。
         await LibraryBadge.setSource(b.id, chosen.source, basic: true);
         await LibraryBadge.setBasicColor(
             b.id,
             chosen.source == BadgeColorSource.fixedCustom && !chosen.reset
                 ? chosen.color
                 : null);
+        // 本层 emoji：restore 时写空串（清掉本层后缀，回落到所属单元库的
+        // 分发链），与单元库行的写法一致。`setEmoji` 按 id 写 `emoji` 表，
+        // 基础库 id 与单元库 id 不会撞（前者是目标目录 rel）。
+        await LibraryBadge.setEmoji(b.id, chosen.reset ? null : chosen.emoji);
         if (mounted) setState(() {});
       },
     );
