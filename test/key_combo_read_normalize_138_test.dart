@@ -76,10 +76,14 @@ void main() {
       final src = File('lib/app_settings.dart').readAsStringSync();
       final read = src.substring(
           src.indexOf('static void _applyKeysJson'), src.indexOf('resetPlayback();'));
-      final normAt = read.indexOf('final norm = KeyCombo(normalizeKeyId');
+      // 0.9.399：归一之后多了一步「修饰键落在主键位就折回掩码位」
+      // （`foldModifierAsKey`）。顺序仍是**归一 → 折算 → 准入**，准入拿到的
+      // 永远是已折算的形状；这里钉住这条链的三段次序。
+      final normAt = read.indexOf('foldModifierAsKey(normalizeKeyId');
       final gateAt = read.indexOf('bindComboError(norm)');
-      expect(normAt, greaterThanOrEqualTo(0));
-      expect(gateAt, greaterThan(normAt));
+      expect(normAt, greaterThanOrEqualTo(0), reason: '读入路径应先归一');
+      expect(read.indexOf('normalizeKeyId(c.keyId)'), greaterThanOrEqualTo(0));
+      expect(gateAt, greaterThan(normAt), reason: '准入门必须在归一/折算之后');
     });
   });
 

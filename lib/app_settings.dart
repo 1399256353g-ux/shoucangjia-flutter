@@ -260,8 +260,12 @@ class AppSettings {
       // 另一种写法，不是坏数据。写路径（[bindCombo]）仍然先准入再归一，
       // 那里拦的是「要写进去一个新键」，与读旧条目不是同一件事。
       if (c == null) continue;
-      final norm = KeyCombo(normalizeKeyId(c.keyId),
-          KeyCombo.normalizeMods(c.mods));
+      // 第三件事：把「修饰键本身写成主键」的旧条目折回修饰键位。必须在
+      // 准入之前——这类条目会被 [bindComboError] 的「修饰键不能单独绑定」
+      // 拦下，但它的**掩码**是有效信息（用户想绑的就是那个修饰键组合的
+      // 前半截）。折叠后主键位为 0，下面准入会正常丢弃，不再占用绑定表。
+      final folded = foldModifierAsKey(normalizeKeyId(c.keyId), c.mods);
+      final norm = KeyCombo(folded.keyId, folded.mods);
       if (bindComboError(norm) != null) continue;
       // 去重键用归一后的组合：`{k:102,m:0}` 与 `{k:70,m:0}`（大写 F）
       // 指向同一个真实按键，配置里两条都写时必须只留一条。
@@ -490,6 +494,54 @@ class AppSettings {
     return parts.join('+');
   }
 
+  /// 把「修饰键本身被当成主键按下去」折回修饰键位。
+  ///
+  /// 真实输入链路里 Ctrl 按下时 Flutter 会给它发一个**自己的** KeyDown
+  /// （`logicalKey == controlLeft`）而 `HardwareKeyboard` 同时已把它记进
+  /// 修饰键集合。播放页 onKey 对此是 ignored（\`isModifierKeyId\` 早返回），
+  /// 但**落盘的旧绑定**里可能就有这种条目：`Ctrl` 被写成主键，于是
+  /// `actionForCombo(leftCtrl, 2)` 永远匹配不上真实按键（真实按键的主键位
+  /// 是别的键），而界面把 `m=2` 显示成「Ctrl+Ctrl」，看起来像个正经组合。
+  ///
+  /// 这里只做**读入时的折算**：主键位是某个修饰键时，把它的对应位并入
+  /// 掩码、主键位置 0（未绑定）。把「Ctrl」这种不可能单独触发的组合变成
+  /// 明确的「未绑定」，写入路径仍然拒绝它（[bindComboError] 不受影响）。
+  static ({int keyId, int mods}) foldModifierAsKey(int keyId, int mods) {
+    final m = KeyCombo.normalizeMods(mods);
+    final self = _modifierMaskOf(keyId);
+    if (self == 0) return (keyId: keyId, mods: m);
+    return (keyId: 0, mods: m | self);
+  }
+
+  /// 键码 → 它代表的修饰键位；不是修饰键返回 0。
+  ///
+  /// [isModifierKeyId] 认得左右 Ctrl/Shift/Alt 与两侧 Meta；这里必须与它
+  /// **同一组键**（左/右两侧 + 泛键），否则「准入拦下的」与「折算认得的」
+  /// 出现两个集合，`Ctrl` 条目会在一处被拒、在另一处继续占用绑定。
+  static int _modifierMaskOf(int keyId) {
+    if (keyId == LogicalKeyboardKey.shiftLeft.keyId ||
+        keyId == LogicalKeyboardKey.shiftRight.keyId ||
+        keyId == LogicalKeyboardKey.shift.keyId) {
+      return KeyCombo.modShift;
+    }
+    if (keyId == LogicalKeyboardKey.controlLeft.keyId ||
+        keyId == LogicalKeyboardKey.controlRight.keyId ||
+        keyId == LogicalKeyboardKey.control.keyId) {
+      return KeyCombo.modCtrl;
+    }
+    if (keyId == LogicalKeyboardKey.altLeft.keyId ||
+        keyId == LogicalKeyboardKey.altRight.keyId ||
+        keyId == LogicalKeyboardKey.alt.keyId) {
+      return KeyCombo.modAlt;
+    }
+    if (keyId == LogicalKeyboardKey.metaLeft.keyId ||
+        keyId == LogicalKeyboardKey.metaRight.keyId ||
+        keyId == LogicalKeyboardKey.meta.keyId) {
+      return KeyCombo.modMeta;
+    }
+    return 0;
+  }
+
   /// 修饰键显示片段，固定顺序 Ctrl → Shift → Alt → Win。
   ///
   /// 只看已知的四个位：`mods = -1` 时 `-1 & modCtrl != 0` 对**每一位**都成立，
@@ -549,8 +601,16 @@ class AppSettings {
   /// 而界面上还显示得好好的。单键与组合键在这里是同一条比较——
   /// `Ctrl+J` 的 `mods` 与单键 `J` 的 `0` 天然不等，不需要额外分支。
   static PlayerAction? actionForCombo(int keyId, int mods) {
-    final k = normalizeKeyId(keyId);
-    final m = KeyCombo.normalizeMods(mods);
+    // 两侧先把「主键位是修饰键」折回掩码位——按下与绑定用同一把尺子。
+    // 真实按键不会把修饰键放在主键位（onKey 早返回），但历史落盘条目会，
+    // 折叠后 `leftCtrl + Ctrl` 与「只按住 Ctrl」得到同一个组合（未绑定），
+    // 不会出现「按下 Ctrl 命中了某个动作」这种看不懂的结果。
+    final k0 = normalizeKeyId(keyId);
+    final m0 = KeyCombo.normalizeMods(mods);
+    final folded = k0 == 0 ? (keyId: 0, mods: m0) : foldModifierAsKey(k0, m0);
+    if (folded.keyId == 0) return null;
+    final k = folded.keyId;
+    final m = folded.mods;
     for (final e in keyBindings.entries) {
       if (normalizeKeyId(e.value.keyId) == k &&
           KeyCombo.normalizeMods(e.value.mods) == m) {
