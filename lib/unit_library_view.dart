@@ -1021,12 +1021,18 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
               ),
             ),
             // P4：左上角种类角标（形状尺寸统一，仅图案不同）。
+            //
+            // 0.9.395：这里原先按「rel 为空即媒体库根」自己判一次。那张
+            // 词条侧的结构表（`topOfUnit`）另有 `isTopSelf` 这个唯一判定，
+            // 于是同一条卡片上「词条说是单元库、角标说是媒体库」可以同时
+            // 成立（`rel` 与 `topOfUnit` 在挂载组/单节点两种来源下措辞
+            // 不完全一致）。角标种类复用同一个判定，不再自带第二条规则。
             Positioned(
               left: kCornerBadgeInset,
               top: kCornerBadgeInset,
               child: LibCornerBadge(
                 kind: LibraryCornerBadge.kindOf(
-                    isTop: unit.rel.trim().isEmpty, isUnit: true),
+                    isTop: LibraryBadge.isTopSelf(unit.id), isUnit: true),
               ),
             ),
             // 与基础库卡片一致的右上角操作区（封面 / 爬虫配置 / 星标）。
@@ -1655,7 +1661,9 @@ class _BasicLibCardState extends State<BasicLibCard> {
             ),
           ),
           // P4：基础库（末梢）角标；形状尺寸与上层一致。
-          const Positioned(
+          // 非 const：LibCornerBadge 构造时要把「调用方有没有给 key」留一份
+          // （见 library_corner_badge.dart 的 effectiveKey）。
+          Positioned(
             left: kCornerBadgeInset,
             top: kCornerBadgeInset,
             child: LibCornerBadge(kind: LibBadgeKind.basic),

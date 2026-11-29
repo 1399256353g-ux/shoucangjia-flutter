@@ -113,7 +113,9 @@ void main() {
   });
 
   testWidgets('已渲染的角标在设置变更后自行重建（无需页面 setState）', (tester) async {
-    await tester.pumpWidget(const MaterialApp(
+    // 0.9.395：LibCornerBadge 构造要留一份「调用方是否给了 key」，
+    // 因此不再是 const 构造（行为不变，只是不能 const 实例化）。
+    await tester.pumpWidget(MaterialApp(
       home: Center(child: LibCornerBadge(kind: LibBadgeKind.top)),
     ));
     int patternOnScreen() {

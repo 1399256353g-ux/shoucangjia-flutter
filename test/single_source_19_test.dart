@@ -86,7 +86,7 @@ void main() {
     testWidgets('未指定 pattern 时仍画当前选中图案（卡片上的真实角标）', (tester) async {
       await LibraryCornerBadge.setPattern(LibBadgeKind.top, 7);
       await tester.pumpWidget(
-          host(const Center(child: LibCornerBadge(kind: LibBadgeKind.top))));
+          host(Center(child: LibCornerBadge(kind: LibBadgeKind.top))));
       final w = tester.widget<LibCornerBadge>(find.byType(LibCornerBadge));
       expect(w.pattern, isNull);
       final painted = <int>[];
@@ -115,7 +115,7 @@ void main() {
       expect(keys.toSet().length, keys.length);
       // 未指定 pattern 的旧键必须保持不变（既有测试/调用点依赖）。
       await tester.pumpWidget(
-          host(const Center(child: LibCornerBadge(kind: LibBadgeKind.unit))));
+          host(Center(child: LibCornerBadge(kind: LibBadgeKind.unit))));
       expect(find.byKey(const ValueKey('lib-corner-badge-unit')), findsOneWidget);
     });
 

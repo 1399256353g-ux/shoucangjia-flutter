@@ -5466,6 +5466,17 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
   /// 上一次被拒绝的原因（按了保留键时显示，下一次按键清空）。
   String? _hint;
 
+  /// 当前按住（或刚按下）的组合还会与哪个动作互换；null = 没人占用。
+  ///
+  /// 0.9.395：互换是既定语义，但此前只在**确认之后**用 toast 报出来，
+  /// 用户按下 Ctrl+J 的那一刻看不到「这是别人的键」。冲突检测（
+  /// [AppSettings.conflictOwner]，与写路径同一处实现）在弹窗里只读展示：
+  /// 不新增第二套判定，也不改变「占用即互换」这条规则。
+  PlayerAction? _conflictWith;
+
+  /// 与 [_conflictWith] 配套的候选组合：确认按钮回传它，而不是自己拼一份。
+  KeyCombo _pendingConflictCombo = const KeyCombo(0);
+
   void _syncMods() {
     final m = AppSettings.currentMods();
     if (m != _liveMods && mounted) setState(() => _liveMods = m);
@@ -5482,8 +5493,13 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
       Navigator.of(context).pop();
       return KeyEventResult.handled;
     }
-    // 已显示过的拒绝原因只服务于上一次按键，这里先清空。
-    if (_hint != null) setState(() => _hint = null);
+    // 已显示过的拒绝原因 / 待确认的冲突只服务于上一次按键，这里先清空。
+    if (_hint != null || _conflictWith != null) {
+      setState(() {
+        _hint = null;
+        _conflictWith = null;
+      });
+    }
     // 修饰键本身只更新提示，等主键到了才确认绑定。
     // 注意：这不是第二道准入闸门——按修饰键不能算「一次绑定尝试」，
     // 所以不能落到 bindComboError（那会立刻报错）；准入只看下面的 combo。
@@ -5493,11 +5509,20 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
     }
     final combo = KeyCombo(k.keyId, AppSettings.currentMods());
     // 保留键当场提示，不关闭弹窗（与绑定层同一条准入规则）。
-    // 这里**不**把「已被占用」当错误：占用走互换（[AppSettings.bindCombo]
-    // 的既定语义），占用方由 _rebind 事后报出来。
+    // 「已被占用」不是错误：占用走互换（[AppSettings.bindCombo] 的既定语义），
+    // 这里只把占用方显示出来，确认后由 _rebind 再用 toast 报一次。
     final bad = AppSettings.bindComboError(combo);
     if (bad != null) {
       setState(() => _hint = bad);
+      return KeyEventResult.handled;
+    }
+    final conflict = AppSettings.conflictOwner(widget.action, combo);
+    if (conflict != null) {
+      // 冲突时**不**当场关闭弹窗：用户先看清「会换掉谁」，再决定是否松手。
+      setState(() {
+        _conflictWith = conflict;
+        _pendingConflictCombo = combo;
+      });
       return KeyEventResult.handled;
     }
     Navigator.of(context).pop(combo);
@@ -5524,16 +5549,27 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
             const SizedBox(height: 8),
             Text(
                 _hint ??
-                    (_liveMods == 0
-                        ? '请按下要绑定的按键…'
-                        : '${AppSettings.modsParts(_liveMods).join('+')}+ … 请按主键'),
+                    (_conflictWith != null
+                        ? '${AppSettings.keyLabel(_conflictWith!)} 已占用此键，确认后互换'
+                        : (_liveMods == 0
+                            ? '请按下要绑定的按键…'
+                            : '${AppSettings.modsParts(_liveMods).join('+')}+ … 请按主键')),
+                textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 13,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    color: _conflictWith != null
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.onSurfaceVariant)),
           ]),
         ),
       ),
       actions: [
+        // 冲突确认：把**刚按下的那一个**组合交回 _rebind，走同一条写路径
+        // （准入 → 归一 → 互换 → 落盘），不在这里自己改绑定表。
+        if (_conflictWith != null)
+          FilledButton(
+              onPressed: () => Navigator.of(context).pop(_pendingConflictCombo),
+              child: Text('替换「${actionLabels[_conflictWith!]}」的键')),
         TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('取消（Esc）')),

@@ -209,11 +209,33 @@ class LibCornerBadge extends StatelessWidget {
   /// 传 `pattern` 才能在候选格里预览各自的图案。
   final int? pattern;
 
-  const LibCornerBadge({super.key, required this.kind, this.pattern});
+  LibCornerBadge({super.key, required this.kind, this.pattern})
+      : _ownKey = key;
+
+  /// 调用方给的 key（可能为 null）。本 widget 的 `key` 字段已被框架拿走，
+  /// 构造后无法区分「没给」与「给了但相等」，所以在初始化列表里自己留一份。
+  final Key? _ownKey;
+
+  /// 自动键：调用方**没给** key 时才用它，绝不覆盖调用方的 key。
+  ///
+  /// 0.9.395：此前它被硬塞在 `_paint` 返回的 `Container` 上，而
+  /// `LibCornerBadge` 本身没有 key。Column 里有三个候选格时，
+  /// 三个 `LibCornerBadge` 都是「无 key 的同类 widget」，Flutter 按位置
+  /// 匹配后只保留一个元素，设置页预览就成了「八个候选长一样」——正是
+  /// owner 说的「角标自定义设置里的图标都是一样的」。键必须落在
+  /// 参与列表匹配的那一层（widget 本身），内层 Container 上的键管不到。
+  Key? get effectiveKey => _ownKey ??
+      ValueKey(pattern == null
+          ? 'lib-corner-badge-${kind.name}'
+          : 'lib-corner-badge-${kind.name}-$pattern');
 
   @override
   Widget build(BuildContext context) {
     // 订阅唯一变更信号：设置页改了图案/颜色，所有已渲染角标立即跟着变。
+    return _Rebadged(key: effectiveKey, child: _listened(context));
+  }
+
+  Widget _listened(BuildContext context) {
     return ValueListenableBuilder<int>(
       valueListenable: LibraryCornerBadge.revision,
       builder: (_, __, ___) => _paint(),
@@ -225,11 +247,6 @@ class LibCornerBadge extends StatelessWidget {
     final fg = foregroundArgbOn(argb);
     final shownPattern = pattern ?? LibraryCornerBadge.patternFor(kind);
     return Container(
-      // 未指定 pattern 时键保持原样（既有调用点/测试依赖这个键）；
-      // 设置页的候选预览才带上图案编号，避免多格同键。
-      key: ValueKey(pattern == null
-          ? 'lib-corner-badge-${kind.name}'
-          : 'lib-corner-badge-${kind.name}-$shownPattern'),
       width: kCornerBadgeSize,
       height: kCornerBadgeSize,
       decoration: BoxDecoration(
@@ -351,6 +368,16 @@ void paintCornerGlyph(Canvas canvas, Size size, int pattern, Color color) {
         canvas.drawPath(path, p);
         break;
   }
+}
+
+/// 只为了在 `LibCornerBadge` 外面挂一个键：键留在本 widget 上时，
+/// 同类型的多个角标在 Column/Wrap 里按位置匹配，内层键管不到列表匹配。
+class _Rebadged extends StatelessWidget {
+  final Widget child;
+  const _Rebadged({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 /// 角标本体：把 [paintCornerGlyph] 包成 painter（只负责重绘判定）。
