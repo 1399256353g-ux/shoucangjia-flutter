@@ -67,16 +67,19 @@ void main() {
           LibraryCornerBadge.kindOf(isTop: LibraryBadge.isTopSelf('A'), isUnit: true),
           LibBadgeKind.unit);
 
-      // 表里 A → A：A 自己就是媒体库根。
+      // 0.9.400：媒体库根的判定不再来自 topOfUnit 表里的自己→自己
+      // （真实结构里库根 `media:<server>` 自己**从不登记**），而是
+      // `isMediaRootId`——与 `UnitLibrary.isMediaRoot` 同源。
       LibraryBadge.topOfUnit
         ..clear()
-        ..addAll(<String, String>{'A': 'A', 'A/B': 'A'});
-      expect(LibraryBadge.isTopSelf('A'), isTrue);
+        ..addAll(<String, String>{'A': 'media:s1', 'A/B': 'A'});
+      expect(LibraryBadge.isTopSelf('media:s1'), isTrue);
       expect(
           LibraryCornerBadge.kindOf(
-              isTop: LibraryBadge.isTopSelf('A'), isUnit: true),
+              isTop: LibraryBadge.isTopSelf('media:s1'), isUnit: true),
           LibBadgeKind.top);
-      // A 的下级是单元库，不是顶级。
+      // A 与 A/B 都是单元库（表里怎么写都不再让它们冒充媒体库）。
+      expect(LibraryBadge.isTopSelf('A'), isFalse);
       expect(LibraryBadge.isTopSelf('A/B'), isFalse);
       expect(
           LibraryCornerBadge.kindOf(

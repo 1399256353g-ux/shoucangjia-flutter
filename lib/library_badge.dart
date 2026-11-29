@@ -47,6 +47,7 @@ import 'json_num.dart';
 import 'lib_id.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
+import 'unit_library.dart' show isMediaRootId;
 
 /// 词条种类：**四种**（媒体库 / 单元库 / 基础库 / 作者）。
 ///
@@ -1075,10 +1076,18 @@ class LibraryBadge {
   /// 于是「顶级切自动」清的是空的 `custom` 表，`topCustom` 里的旧色原样留着。
   static bool isTopSelf(String unitId) {
     if (unitId.isEmpty || unitId == 'secret') return false;
-    final top = lookupByLibId(topOfUnit, unitId);
-    if (top == null) return false;
-    final rel = relOf(unitId);
-    return top == unitId || top == rel || relOf(top) == rel;
+    // 「媒体库」= 连接的库根：`media:<server>`、rel 为空。这与
+    // [UnitLibrary.isMediaRoot] / [colorForUnit] 开头那一跳是同一个判定。
+    if (isMediaRootId(unitId)) return true;
+    // 0.9.400：旧实现还认「表里的父就是自己」这一种，但真实结构里
+    // [topOfUnitIds] 从 `root.children` 起走、写的是 `topOfUnit[子] = 库根`，
+    // **库根（media:) 自己从来不登记**；条目 ID 是目录名，与 rel 也不是一个
+    // 命名空间（`top == rel` / `relOf(top) == rel` 永不成立）。于是设置页
+    // 「媒体库」那一行根本没被认成媒体库：
+    //   · 设的色写进 `custom`，卡片顶级词条读 `topCustom` → 设了色不生效；
+    //   · 「恢复自动」清的是空的 `topCustom` → 点了没反应。
+    // 旧逻辑整段删除，不是叠加第二套——库根只有 [isMediaRootId] 一个答案。
+    return false;
   }
 
   /// 生成资格：只有**末梢**单元库能生成自己的单元库词条（owner 2026-11-22/27：
@@ -1121,7 +1130,10 @@ class LibraryBadge {
     // owner 2026-11-26：删掉 `other` 后，没有归属的词条按「单元库」画——
     // 它本来就是库级词条，不该单独占一档用户无法理解的层级。
     if (unitId.isEmpty || unitId == 'secret') return LibEntryKind.unit;
-    if (lookupByLibId(topOfUnit, unitId) == null) return LibEntryKind.unit;
+    // 0.9.400：这里原有的「表里查不到 = 单元库」是对 [isTopSelf] 的第二次
+    // 表态，而且与它相反——库根 `media:<server>` 在真实结构里**从不登记**
+    // （[topOfUnitIds] 从 `root.children` 起走），于是库根在这里被判成单元库，
+    // 哪怕 [isTopSelf] 已认它是媒体库。层级只问 [isTopSelf] 一处。
     return isTopSelf(unitId) ? LibEntryKind.top : LibEntryKind.unit;
   }
 
@@ -1150,6 +1162,23 @@ class LibraryBadge {
   /// 这一层「有没有设过 emoji 后缀」（只看本层，不含继承）。
   static bool hasEmojiAt(String id) =>
       id.isNotEmpty && (lookupByLibId(emoji, id) ?? '').isNotEmpty;
+
+  /// 设置页「媒体库」那一行该用哪一级的词条层级 —— **唯一判定**。
+  ///
+  /// owner 2026-11-22：「新增顶级单元库词条……基础库词条改为也可自定义颜色」。
+  /// 0.9.400：设置页此前对每个分组**无条件**传 `LibEntryKind.top`，于是同一张
+  /// 表里基础库行（`_basicTile`）也按媒体库外观渲染——颜色、后缀都对，唯独
+  /// 词条长得比它所属的媒体库还重（边框更粗、底纹更实）。「基础库词条可自定义」
+  /// 在界面上只落实了一半：值能改，视觉上它不是基础库词条。
+  ///
+  /// 判定与 [entryKindOfUnit] 同源：这一行是不是它自己的媒体库根
+  /// （结构表里 `id → id`）就是媒体库词条，否则是单元库词条；基础库行由
+  /// 调用方传 `basic: true`。结构没加载时按「不是根」处理——那正是
+  /// [isTopSelf] 的答案，不在这里另写一套猜测。
+  static LibEntryKind settingsRowKind(String id, {bool basic = false}) {
+    if (basic) return LibEntryKind.basic;
+    return isTopSelf(id) ? LibEntryKind.top : LibEntryKind.unit;
+  }
 
   /// 顶级单元库自定义色；没设过返回 null（调用方继续走自动配色/继承链）。
   static int? topColorFor(String topId) {

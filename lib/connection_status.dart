@@ -1,9 +1,13 @@
 // P5 连接语义：主页左上角的连接状态图标。
 //
-// 规则（owner 2026-11-23）：
+// 规则（owner 2026-11-23；2026-11-27 原话：「网络连接关闭单个媒体库连接后
+// 即和对应服务端断连，左上角变更为叉号，重新开启要重新输入密码」）：
 //  - 全部连接都在线 → 对钩/云图标；
-//  - 有连接被关闭（与服务器断连）→ 图标变叉号，并在 tooltip 里给出条数；
-//  - 点击图标进入「网络连接」设置。
+//  - 有连接被关闭（与服务器断连）→ 图标变**叉号**，并在 tooltip 里给出条数；
+//  - 点击图标：有断连时直接进「网络连接」（断连行就在那里，一行一个
+//    「连接」按钮；重连必须重输密码，入口只留一个）；全部在线时进设置。
+//    旧实现无条件打开设置首页，用户还要再点一次「网络连接」——图标本身
+//    写着「点此重连」，却要两步才能看到要重连的那一行。
 //
 // 状态来源只有一处：[serversFromPrefs]（与设置页同源，键名由
 // `ConnPrefsKeys.servers` 定义）。
@@ -31,14 +35,25 @@ class ConnectionStatusIcon extends StatefulWidget {
   /// 点击图标时的动作（打开网络连接设置）。
   final VoidCallback? onTap;
 
-  const ConnectionStatusIcon({super.key, this.onTap});
+  /// 点击图标时的动作，**带断连条数**。
+  ///
+  /// 主页传这个：断了就直奔「网络连接」页（重连那一行就在那里），没断才进
+  /// 设置。给了它就不再看 [onTap]——两个回调同时生效会让同一图标点一次
+  /// 推两页，与「同一问题第二个兜底」同性质。
+  final void Function(int down)? onTapWithCount;
+
+  /// 当前断连条数（页面刚拿到时可以先给一个值，避免首帧图标闪一下）。
+  final int initialDown;
+
+  const ConnectionStatusIcon(
+      {super.key, this.onTap, this.onTapWithCount, this.initialDown = 0});
 
   @override
   State<ConnectionStatusIcon> createState() => _ConnectionStatusIconState();
 }
 
 class _ConnectionStatusIconState extends State<ConnectionStatusIcon> {
-  int down = 0;
+  late int down = widget.initialDown;
 
   @override
   void initState() {
@@ -61,12 +76,16 @@ class _ConnectionStatusIconState extends State<ConnectionStatusIcon> {
   @override
   Widget build(BuildContext context) {
     final off = down > 0;
+    // 断连这一档是**叉号**（owner 2026-11-27 原话），不是断开的链环：
+    // 右上角断连行用同一个图形，同一状态在两个位置写给用户的是同一个符号。
     return IconButton(
       key: const ValueKey('connection-status'),
       tooltip: off ? '已断连 $down 条连接（点此重连）' : '连接正常（点此管理网络连接）',
-      onPressed: widget.onTap,
+      onPressed: widget.onTapWithCount != null
+          ? () => widget.onTapWithCount!(down)
+          : widget.onTap,
       icon: Icon(
-        off ? Icons.link_off : Icons.cloud_done_outlined,
+        off ? Icons.close_rounded : Icons.cloud_done_outlined,
         color: off ? kStatusBad : kStatusOk,
       ),
     );

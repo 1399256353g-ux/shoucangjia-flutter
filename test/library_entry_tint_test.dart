@@ -120,9 +120,22 @@ void main() {
   test('词条层级判定：媒体库 / 单元库 / 基础库 / 作者四档，且无 other', () {
     final root = _tree();
     LibraryBadge.topOfUnit.addAll(topOfUnitIds(root));
-    expect(LibraryBadge.entryKindOfUnit('TOP'), LibEntryKind.top);
+    // 0.9.400：「媒体库词条」只给**连接的库根**（`media:<server>`，rel 为空）。
+    // 真实结构里库根自己不登记进 topOfUnit（topOfUnitIds 从 root.children 起走），
+    // 所以旧断言「TOP 这个单元库 = 媒体库档」原本靠的是「表里查不到就当中继」
+    // 这条推断——它同时也是设置页「媒体库」行永远拿不到 topCustom 的根因。
+    // 现在判定与 UnitLibrary.isMediaRoot 同源：库根是媒体库，下面的单元库是单元库。
+    expect(UnitLibrary(
+      node: const LibNode(
+          id: 'media:s1', rel: '', name: 'MEDIA', serverId: 's1'),
+      basics: const <BasicLib>[],
+      children: const <UnitLibrary>[],
+    ).isMediaRoot, isTrue);
+    expect(LibraryBadge.entryKindOfUnit('media:s1'), LibEntryKind.top);
+    // `node:` 只剥一层，剥完是 `media:s1` —— 不构造语义不存在的 `node:media:`。
+    expect(LibraryBadge.entryKindOfUnit('TOP'), LibEntryKind.unit);
     expect(LibraryBadge.entryKindOfUnit('TOP/MID'), LibEntryKind.unit);
-    expect(LibraryBadge.entryKindOfUnit('OTHER'), LibEntryKind.top);
+    expect(LibraryBadge.entryKindOfUnit('OTHER'), LibEntryKind.unit);
     // owner 2026-11-26：删掉 `other` 档（「其它（作者卡等）」没人知道控制哪里）。
     // 无归属词条按「单元库」画，不再单列一档。
     expect(LibraryBadge.entryKindOfUnit('secret'), LibEntryKind.unit);

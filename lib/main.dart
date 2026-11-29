@@ -2082,6 +2082,26 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       return;
     }
+    // P5：「重新开启要重新输入密码」——输入框里输入的就是这条连接的凭据，
+    // 不能因为**别的**作用域把密码留在内存里就悄悄复用。这里只做一处校验：
+    // 与另一条**在线**连接同地址同账号却不同密码时，请求会恒定 401，
+    // 界面只会显示「连接失败」，查不到根因；当场说清是哪一个问题。
+    final clash = servers.firstWhere(
+      (x) =>
+          x.id != s.id &&
+          x.enabled &&
+          x.user == s.user &&
+          normalizeBase(x.base) == normalizeBase(s.base) &&
+          x.pass.isNotEmpty &&
+          x.pass != pw,
+      orElse: () => s,
+    );
+    if (clash.id != s.id) {
+      if (mounted) {
+        showToast(this, '同一地址「${clash.title}」已用另一个密码在线，请先断开那条再连');
+      }
+      return;
+    }
     final next = reconnectServer(s, pw);
     // 密码框是 await 点：关掉后这个页面可能已经不在栈上。
     if (!mounted) return;
@@ -2158,12 +2178,16 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             // P5：连接状态角标——已连接对钩 / 已断连叉号。
+            // owner 2026-11-27：「关闭单个媒体库连接后即和对应服务端断连，
+            // 左上角变更为叉号」。断连这一档必须是**叉号**（close_rounded），
+            // 与左上角连接状态图标同一图形；旧写法用 `link_off`（断开的链环），
+            // 同一个状态在设置页与主页是两个图案，用户对不上。
             Icon(
                 !live
-                    ? Icons.link_off
+                    ? Icons.close_rounded
                     : (isActive ? Icons.check_circle : Icons.dns_outlined),
                 size: 20,
-                color: !live ? Colors.grey : (isActive ? kStatusOk : null)),
+                color: !live ? kStatusBad : (isActive ? kStatusOk : null)),
             const SizedBox(width: 8),
             Expanded(
                 child: Text(s.title,
@@ -2753,10 +2777,17 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 的那层就是分发源。因此任何单元库设的色都能被下级拿到，不再区分
     // 末级与否——此前那行旧标记是已推翻规则的遗留说法，
     // 界面上写着一个与真实行为相反的结论。
-    final distributeNote = isTop ? '向下继承' : '可分发给下级';
+    // 0.9.400：本行是哪种词条只能问 [settingsRowKind]——旧写法写死
+    // `isTop ? top : unit`：凡是「某个分组的第一行」都按媒体库外观画，
+    // 于是媒体库下第一级单元库（不是库根）也按媒体库外观画——同一个库在
+    // 设置页与卡片上是两种词条。
+    final rowKind = LibraryBadge.settingsRowKind(id);
+    // 分发说明与 [rowKind] 同一判据（`isTop` 是按分组传的，会把单元库也说成
+    // 「向下继承」，而单元库分发是「可分发给下级」）。
+    final distributeNote =
+        rowKind == LibEntryKind.top ? '向下继承' : '可分发给下级';
     // P1：本库自己的外观/图案覆盖（边框/底纹/图案）。层级模板在下面的
     // 「词条外观」一节，这里只给「这个库不一样」一个入口，恢复即回模板。
-    final rowKind = isTop ? LibEntryKind.top : LibEntryKind.unit;
     final rowCustom = LibraryBadge.hasRowStyle(id);
     return ListTile(
       contentPadding: indent ? const EdgeInsets.fromLTRB(40, 0, 16, 0) : null,
@@ -2769,11 +2800,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       title: Row(children: [
         Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
         const SizedBox(width: 8),
-        LibBadgeChip(
-            label: name,
-            color: color,
-            unitId: id,
-            kind: isTop ? LibEntryKind.top : LibEntryKind.unit),
+        LibBadgeChip(label: name, color: color, unitId: id, kind: rowKind),
       ]),
       subtitle: Text(
           '${u.basicCount} 个基础库 · $distributeNote'
@@ -2831,8 +2858,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       ),
       onTap: () async {
         final chosen = await _showBadgeDialog(name, id, color,
-            kind: isTop ? LibEntryKind.top : LibEntryKind.unit,
-            note: isTop
+            kind: rowKind,
+            note: rowKind == LibEntryKind.top
                 ? '该色会向下继承给整个媒体库（单元库/基础库/作者）。'
                 : '该色会向下分发给它的基础库/作品/作者；'
                     '更近的一层（自己或上级）设过色时，以更近的那层为准。');
@@ -2840,18 +2867,17 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // 先写来源：setSource 在非「自定义」时会清掉本层自定义色，
         // 顺序反了会把刚设的色删掉。
         await LibraryBadge.setSource(id, chosen.source);
-        if (chosen.source == BadgeColorSource.fixedCustom) {
-          if (isTop) {
-            await LibraryBadge.setTopColor(id, chosen.color);
-          } else {
-            await LibraryBadge.setColor(id, chosen.color);
-          }
+        // 顶级色的读写走另一张表（[LibraryBadge.topCustom]），所以这一跳
+        // 只能按 [rowKind] 判——按分组传进来的 `isTop` 会让单元库的色写进
+        // 顶级表，卡片上读 `custom` 永远读不到它。
+        // 写哪张表与清哪张表是同一个答案：库根写 [LibraryBadge.topCustom]，
+        // 其余写 [LibraryBadge.custom]；「自定义」与「非自定义」只差值是不是 null。
+        final argb =
+            chosen.source == BadgeColorSource.fixedCustom ? chosen.color : null;
+        if (rowKind == LibEntryKind.top) {
+          await LibraryBadge.setTopColor(id, argb);
         } else {
-          if (isTop) {
-            await LibraryBadge.setTopColor(id, null);
-          } else {
-            await LibraryBadge.setColor(id, null);
-          }
+          await LibraryBadge.setColor(id, argb);
         }
         await LibraryBadge.setEmoji(id, chosen.reset ? null : chosen.emoji);
         if (mounted) setState(() {});
@@ -2988,8 +3014,13 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
               fontSize: 12,
               color: own ? Colors.lightBlueAccent : Colors.grey)),
       onTap: () async {
-        final chosen = await _showBadgeDialog(name, b.id, color,
-            kind: LibEntryKind.basic, topLevelOnly: true);
+        // 0.9.400：基础库行的层级由 [settingsRowKind] 给出，不在调用点
+        // 写死——同一张表里媒体库/单元库/基础库三行必须靠各自的层级外观
+        // 区分（owner 2026-11-22「基础库词条改为也可自定义颜色」）。
+        final chosen = await _showBadgeDialog(
+            name, b.id, color,
+            kind: LibraryBadge.settingsRowKind(b.id, basic: true),
+            topLevelOnly: true);
         if (chosen == null) return;
         await LibraryBadge.setSource(b.id, chosen.source, basic: true);
         await LibraryBadge.setBasicColor(
@@ -8314,11 +8345,14 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        // P5：左上角连接状态图标（断连即叉号，点击进网络连接设置）。
+        // P5：左上角连接状态图标（断连即叉号）。
+        // 已断连时直接进「网络连接」页——重连必须当场输密码，而输入框只
+        // 在这一页；全部在线时才进设置首页。两条去向都是同一份页面栈。
         leading: ConnectionStatusIcon(
-          onTap: () async {
-            await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsPage()));
+          onTapWithCount: (down) async {
+            await Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) =>
+                    down > 0 ? const SettingsPage() : const SettingsHubPage()));
             if (!mounted) return;
             setState(() => _libEpoch++);
           },

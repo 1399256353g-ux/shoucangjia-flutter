@@ -1,0 +1,146 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:shoucangjia/library_badge.dart';
+import 'package:shoucangjia/library_tree.dart';
+import 'package:shoucangjia/unit_library.dart';
+
+/// owner 2026-11-29 队列 P1 / P5：
+///  - 设置页每一行必须是**它自己那一级**的词条（此前凡是分组第一行都按
+///    媒体库外观画，媒体库下第一级单元库与基础库行都被拉成媒体库长相）；
+///  - 设色写哪张表（topCustom / custom）必须与「这行是不是库根」同一个答案；
+///  - 关闭单条连接＝断连，左上角与设置页用**同一个叉号**；重连只走一处。
+void main() {
+  UnitLibrary unit(String id, String rel, {List<UnitLibrary> children = const []}) =>
+      UnitLibrary(
+        node: LibNode(id: id, rel: rel, name: id),
+        basics: const <BasicLib>[],
+        children: children,
+      );
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    LibraryBadge.custom.clear();
+    LibraryBadge.topCustom.clear();
+    LibraryBadge.basicCustom.clear();
+    LibraryBadge.applySourceJson(const <String, dynamic>{});
+    LibraryBadge.applySourceJson(const <String, dynamic>{}, basic: true);
+    LibraryBadge.topOfUnit.clear();
+    LibraryBadge.parentOfUnit.clear();
+    await LibraryBadge.load();
+  });
+
+  group('settingsRowKind 单点判定', () {
+    test('结构未加载时一律按单元库（不凭空判成库根）', () {
+      expect(LibraryBadge.settingsRowKind('TOP'), LibEntryKind.unit);
+      expect(LibraryBadge.settingsRowKind('MID'), LibEntryKind.unit);
+    });
+
+    test('库根 → 媒体库词条；下级与中间层 → 单元库词条', () {
+      // 「媒体库」= 连接的库根：rel 为空、id 带 `media:`（[UnitLibrary.isMediaRoot]）。
+      // 真实树形是 `root(media:<server>) → TOP → MID → LEAF`；条目 ID 是目录名，
+      // 不是 rel —— 旧实现拿 `top == unitId || relOf(top) == rel` 比，两个命名
+      // 空间永远不等，媒体库行在设置页从来没被认成媒体库。
+      final leaf = unit('LEAF', 'TOP/MID/LEAF');
+      final mid = UnitLibrary(
+        node: const LibNode(id: 'MID', rel: 'TOP/MID', name: 'MID'),
+        basics: const <BasicLib>[],
+        children: <UnitLibrary>[leaf],
+      );
+      final top = UnitLibrary(
+        node: const LibNode(id: 'TOP', rel: 'TOP', name: 'TOP'),
+        basics: const <BasicLib>[],
+        children: <UnitLibrary>[mid],
+      );
+      final media = UnitLibrary(
+        node: const LibNode(
+            id: 'media:s1', rel: '', name: 'MEDIA', serverId: 's1'),
+        basics: const <BasicLib>[],
+        children: <UnitLibrary>[top],
+      );
+      expect(media.isMediaRoot, isTrue);
+      LibraryBadge.parentOfUnit.addAll(parentOfUnitIds(media));
+      LibraryBadge.topOfUnit.addAll(topOfUnitIds(media));
+      expect(LibraryBadge.topOfUnit.containsKey('media:s1'), isFalse);
+
+      expect(LibraryBadge.settingsRowKind('media:s1'), LibEntryKind.top);
+      expect(LibraryBadge.settingsRowKind('TOP'), LibEntryKind.unit);
+      expect(LibraryBadge.settingsRowKind('MID'), LibEntryKind.unit);
+      expect(LibraryBadge.settingsRowKind('LEAF'), LibEntryKind.unit);
+      // 顶级色的读写跟这个判定走：库根写 `topCustom`，一级单元库写 `custom`。
+      expect(LibraryBadge.isTopSelf('media:s1'), isTrue);
+      expect(LibraryBadge.isTopSelf('TOP'), isFalse);
+    });
+
+    test('不是任何行根的顶级节点（有多台服务器时）仍按单元库，与卡片同答案', () {
+      // 第二台服务器的库根不会被登记成第一棵树的 topOfUnit 键；它是**某一行的
+      // 根**（isTop 传 true）但结构上没有 `id → id` 证据，不能凭空按媒体库画。
+      final top = unit('TOP', 'TOP', children: <UnitLibrary>[unit('A', 'TOP/A')]);
+      LibraryBadge.parentOfUnit.addAll(parentOfUnitIds(top));
+      LibraryBadge.topOfUnit.addAll(topOfUnitIds(top));
+      for (final id in <String>['TOP', 'node:TOP', 'A', 'node:A', 'secret', 'OTHER']) {
+        expect(LibraryBadge.settingsRowKind(id),
+            LibraryBadge.entryKindOfUnit(id),
+            reason: id);
+      }
+    });
+
+    test('基础库行恒为基础库词条，与结构无关', () {
+      LibraryBadge.topOfUnit['B'] = 'B';
+      expect(LibraryBadge.settingsRowKind('B', basic: true), LibEntryKind.basic);
+    });
+
+    test('secret 不是库根', () {
+      expect(LibraryBadge.settingsRowKind('secret'), LibEntryKind.unit);
+    });
+  });
+
+  group('源码口径：设置页不再按「分组第一行」猜层级', () {
+    test('main.dart 里不再有 isTop 决定词条层级/写哪张表', () {
+      final src = File('lib/main.dart').readAsStringSync();
+      expect(src.contains('isTop ? LibEntryKind.top : LibEntryKind.unit'), isFalse);
+      expect(src.contains('kind: rowKind'), isTrue);
+      expect(src.contains('LibraryBadge.settingsRowKind(b.id, basic: true)'), isTrue);
+      // 顶级表的读写与「这行是不是库根」同一个判定；两张表只在这一处分流。
+      expect(src.contains('if (rowKind == LibEntryKind.top) {'), isTrue);
+      expect(src.contains('LibraryBadge.setTopColor(id, argb)'), isTrue);
+      expect(src.contains('LibraryBadge.setColor(id, argb)'), isTrue);
+      final topWrites = 'LibraryBadge.setTopColor('.allMatches(src).length;
+      expect(topWrites, 1, reason: '顶级表只允许一处写入口');
+    });
+
+    test('基础库行不再把层级写死成 basic 以外的值', () {
+      final src = File('lib/main.dart').readAsStringSync();
+      final j = src.indexOf('settingsRowKind(b.id, basic: true)');
+      expect(j, greaterThan(0));
+      final seg = src.substring(j, j + 200);
+      expect(seg.contains('topLevelOnly: true'), isTrue);
+      expect(src.contains('kind: LibEntryKind.basic, topLevelOnly: true'), isFalse);
+    });
+  });
+
+  group('P5 连接语义：叉号一处、重连一处', () {
+    test('左上角与设置页断连档都用叉号', () {
+      final status = File('lib/connection_status.dart').readAsStringSync();
+      expect(status.contains('Icons.close_rounded'), isTrue);
+      expect(status.contains('Icons.link_off'), isFalse);
+      final main = File('lib/main.dart').readAsStringSync();
+      expect(main.contains('? Icons.close_rounded'), isTrue);
+    });
+
+    test('断连条数带进点击动作，断了直奔网络连接页', () {
+      final status = File('lib/connection_status.dart').readAsStringSync();
+      expect(status.contains('onTapWithCount'), isTrue);
+      final main = File('lib/main.dart').readAsStringSync();
+      expect(main.contains('down > 0 ? const SettingsPage() : const SettingsHubPage()'),
+          isTrue);
+    });
+
+    test('重连时另一条在线连接同址不同密码被当面指出', () {
+      final main = File('lib/main.dart').readAsStringSync();
+      expect(main.contains('已用另一个密码在线'), isTrue);
+    });
+  });
+}
