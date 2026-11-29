@@ -500,7 +500,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       if (!mounted) return;
       setState(() {
         authors = list;
-        _authorShownCache = null;
+        _invalidateAuthorShown();
         loadingAuthors = false;
       });
       // 作者 tab 已在前台就直接预热首屏头像（从其它页返回/搜索后也一样）。
@@ -512,6 +512,24 @@ class _BasicLibPageState extends State<BasicLibPage>
         err = errorText(e);
       });
     }
+  }
+
+  /// 搜索词或作者源列表变化：两份缓存**一起**失效。
+  ///
+  /// 缓存有两份：_authorShownCache（卡片数据）与 _authorShownKeys
+  /// （字母分组 / 索引条 / 预热几何）。此前四处只置空前者，后者要等
+  /// `_shownAuthors` 的 getter 被读时才算——于是「谁先读」决定 keys 是哪一版：
+  ///
+  ///  1. `_loadAuthors` 刷新后若读者只走 `_prefetchAuthors`（先读 keys、
+  ///     从不读 `_shownAuthors`），预热按**上一次**的名单与字母条宽度算张数，
+  ///     网格已按新名单排好，首屏最后一行没预热到；
+  ///  2. 搜索词变化时同理，预热用的是旧搜索结果的字母条宽度（索引条可见性
+  ///     也会因此错一帧）。
+  ///
+  /// 现在两份只在 `_shownAuthors` 里一起重算、一起置空，与读取顺序无关。
+  void _invalidateAuthorShown() {
+    _authorShownCache = null;
+    _authorShownKeys = const <String>[];
   }
 
   /// 作者搜索结果（本地即时过滤，缓存到搜索词/源列表变化为止）。
@@ -536,7 +554,7 @@ class _BasicLibPageState extends State<BasicLibPage>
     if (v == _authorQuery) return;
     setState(() {
       _authorQuery = v;
-      _authorShownCache = null;
+      _invalidateAuthorShown();
     });
     if (_authorScroll.hasClients) _authorScroll.jumpTo(0);
     _scheduleAuthorPrefetch();

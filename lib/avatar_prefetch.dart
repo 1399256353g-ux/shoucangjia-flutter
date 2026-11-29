@@ -31,9 +31,14 @@ typedef AvatarPrefetchItem = ({String path, String lib});
 /// 顺序与语义：
 ///  1. 空路径（含纯空白）**先排掉**——`cfg.mediaUrl('')` 返回的是服务器根
 ///     地址而不是空串，不去就会把 `/` 当图片请求一次；
-///  2. 再按 [limit] 截断（limit 指的是「最多预热几张非空头像」）；
-///  3. 地址加 `w=`（`media_resize.kAvatarImageWidth`，与头像控件同值）；
-///  4. 鉴权头随图走，由 [headersOf] 给出。
+///  2. 按完整请求（地址 + 鉴权头）去重——**先于** [limit] 截断：同一位作者
+///     在一批结果里出现两次时，「去重后不足 limit 张」不能靠后面的项补位
+///     之外再多算一张。此前这里只截断不去重，`prefetchThumbItems` 再去重，
+///     于是「预热了 n 张」的返回值比计划数少，调用方按返回值对账时会误判
+///     为部分失败；
+///  3. 再按 [limit] 截断（limit 指的是「最多预热几张非空头像」）；
+///  4. 地址加 `w=`（`media_resize.kAvatarImageWidth`，与头像控件同值）；
+///  5. 鉴权头随图走，由 [headersOf] 给出。
 List<ThumbPrefetchItem> avatarPrefetchRequests(
   Iterable<AvatarPrefetchItem> items, {
   required int limit,
@@ -42,16 +47,42 @@ List<ThumbPrefetchItem> avatarPrefetchRequests(
 }) {
   if (limit <= 0) return const <ThumbPrefetchItem>[];
   final out = <ThumbPrefetchItem>[];
+  // 去重键与 `prefetchThumbItems` 同口径：地址 + 鉴权头。预热器自己的去重
+  // 只认地址，鉴权头不同（跨连接同路径）会被它当成同一张、留下第一份头。
+  final seen = <String>{};
   for (final it in items) {
     if (out.length >= limit) break;
     final path = it.path.trim();
     if (path.isEmpty) continue;
-    out.add((
-      url: withImageWidth(urlOf(path, it.lib), kAvatarImageWidth),
-      headers: headersOf(it.lib),
-    ));
+    final url = withImageWidth(urlOf(path, it.lib), kAvatarImageWidth);
+    final headers = headersOf(it.lib);
+    if (!seen.add(avatarRequestKey(url: url, headers: headers))) continue;
+    out.add((url: url, headers: headers));
   }
   return out;
+}
+
+/// 预热请求的去重键：地址 + 排序后的鉴权头。
+///
+/// 只按地址去重时，两个连接上同一路径的图会被合成一次请求、带上前者的
+/// 鉴权头 —— 后者那台机器看到的是 401，预热等于没做。键里带鉴权头后，
+/// 两张图各预热一次，各自命中自己的缓存条目（`CachedNetworkImageProvider`
+/// 的缓存键含头）。
+String avatarRequestKey({
+  required String url,
+  required Map<String, String> headers,
+}) {
+  if (headers.isEmpty) return url;
+  final keys = headers.keys.toList()..sort();
+  final b = StringBuffer(url);
+  for (final k in keys) {
+    b
+      ..write("|")
+      ..write(k)
+      ..write("=")
+      ..write(headers[k]);
+  }
+  return b.toString();
 }
 
 /// 预热一批作者头像，返回实际入队张数。

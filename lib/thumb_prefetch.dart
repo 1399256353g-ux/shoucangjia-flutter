@@ -132,15 +132,23 @@ int prefetchThumbItems(
 }) {
   if (limit <= 0) return 0;
   final seen = <String>{};
+  final keys = <String>[];
   final urls = <String>[];
   final headers = <String, Map<String, String>>{};
   for (final it in items) {
-    if (urls.length >= limit) break;
+    if (keys.length >= limit) break;
     final u = it.url.trim();
     if (u.isEmpty) continue;
     // 同一张图在两张卡片上重复出现（同名库、同一张自定义封面、同一作者
     // 在两个列表里）时只拉一次：以第一次出现的鉴权头为准。
-    if (!seen.add(u)) continue;
+    //
+    // 去重键 = 地址 + 解码宽度。卡片是按 `memCacheWidth` 取图的（作者网格
+    // 58dp、排行榜 42dp、播放页 38dp，同一张头像在三个位置解码宽度各不同），
+    // 只按地址去重时「排行榜先预热过」会把作者网格那次判成重复而跳过——
+    // 进作者页仍逐张二次解码。两者是缓存里的两条不同条目，必须各预热一次。
+    final k = prefetchDedupeKey(u, decodeWidth);
+    if (!seen.add(k)) continue;
+    keys.add(k);
     urls.add(u);
     headers[u] = it.headers;
   }
@@ -148,6 +156,7 @@ int prefetchThumbItems(
   ThumbPrefetch.instance.run(
     urls,
     limit: urls.length,
+    keyOf: (u) => prefetchDedupeKey(u, decodeWidth),
     provider: (u) => thumbImageProvider(
       u,
       decodeWidth: decodeWidth,
@@ -157,6 +166,18 @@ int prefetchThumbItems(
   );
   return urls.length;
 }
+
+/// 预热去重键：**地址 + 解码宽度**。
+///
+/// 解码宽度是缓存条目的组成部分（`ResizeImage` 把目标宽度算进缓存键），
+/// 它与地址共同决定「这次预热会不会让卡片直接命中」。只看地址时，同一张
+/// 图片在 42dp 处预热成功，会让 58dp 处那次判成重复跳过——正好是用户看到的
+/// 「排行榜里先看过头像，进作者页还是逐张跳图」。
+///
+/// 宽度非正（不裁切，直接按原图）时只用地址，与 `thumbImageProvider` 的
+/// 「decodeWidth <= 0 不包 ResizeImage」同一口径。
+String prefetchDedupeKey(String url, int decodeWidth) =>
+    decodeWidth <= 0 ? url : "$url|w=$decodeWidth";
 
 /// 列表（非网格）首屏需要预热的行数。
 ///
@@ -269,14 +290,19 @@ class ThumbPrefetch extends ChangeNotifier {
 
   /// 按显示尺寸预取图片。[provider] 需与卡片实际使用的 provider 同为
   /// `CachedNetworkImageProvider` + 同宽度 `ResizeImage`，否则缓存键不匹配。
+  /// [keyOf] 是去重键（默认就是地址）。同一地址在不同解码宽度下是两条
+  /// 缓存条目，调用方（`prefetchThumbItems`）必须把宽度编进键里；不给时
+  /// 行为与旧版一致。
   Future<int> run(
     Iterable<String> urls, {
     required ImageProvider Function(String url) provider,
     int limit = 24,
+    String Function(String url)? keyOf,
   }) {
     return runWith(
       urls,
       limit: limit,
+      keyOf: keyOf,
       fetch: (u) => loadImage(provider(u)),
     );
   }
@@ -286,13 +312,14 @@ class ThumbPrefetch extends ChangeNotifier {
     Iterable<String> urls, {
     required Future<bool> Function(String url) fetch,
     int limit = 24,
+    String Function(String url)? keyOf,
   }) async {
     if (limit <= 0) return 0;
     final todo = <String>[];
     for (final raw in urls) {
       final u = raw.trim();
       if (u.isEmpty) continue;
-      if (!_mark(u)) {
+      if (!_mark(keyOf == null ? u : keyOf(u))) {
         stats.skipped++;
         continue;
       }
