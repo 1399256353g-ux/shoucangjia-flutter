@@ -5008,6 +5008,12 @@ class CustomizationHubPage extends StatelessWidget {
               MaterialPageRoute(builder: (_) => const PlaybackSettingsPage())),
         ),
         ListTile(
+          leading: const Icon(Icons.visibility_off_outlined),
+          title: const Text('已隐藏的作品'),
+          subtitle: const Text('播放页「不感兴趣」存于本机，可一键恢复显示'),
+          onTap: () => _confirmClearHiddenWorks(context),
+        ),
+        ListTile(
           leading: const Icon(Icons.cleaning_services_outlined),
           title: const Text('缓存'),
           subtitle: const Text('封面缓存目录 · 上限与自动清理 · 立即清空'),
@@ -5017,6 +5023,47 @@ class CustomizationHubPage extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// 清空「不感兴趣」集合（0.9.394）。
+///
+/// 隐藏只写 `hidden_works_v1`，此前**没有任何入口能撤销**：误点一次的作品
+/// 从此在这台设备上永远不出现，用户只能清空应用数据。清理动作与写入同一个
+/// 读写入口（`readPrefStringList` / `savePrefStringList`），不直接碰 sp。
+/// 放在设置页同级的文件作用域（不在播放页 State 里），设置页才能调用。
+Future<int> clearHiddenWorks() async {
+  final list = await readPrefStringList(kHiddenWorksPrefsKey);
+  if (list.isEmpty) return 0;
+  await savePrefStringList(kHiddenWorksPrefsKey, const <String>[]);
+  return list.length;
+}
+
+/// 0.9.394：「已隐藏的作品」清空入口（本机偏好，不碰服务端）。
+///
+/// 隐藏集合只在播放页写入，此前没有任何撤销入口——误点一次的作品在这台
+/// 设备上永久消失。清理走 `clearHiddenWorks()`（与写入同一个读写入口），
+/// 播放页在下次刷新列表时自然不再过滤。
+Future<void> _confirmClearHiddenWorks(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('恢复已隐藏的作品？'),
+      content: const Text('清空本机的「不感兴趣」记录，之前被隐藏的作品会重新出现。'
+          '只影响这台设备，不改动 NAS 上的任何文件。'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消')),
+        TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('恢复')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final n = await clearHiddenWorks();
+  if (!context.mounted) return;
+  showToastIn(context, n == 0 ? '没有被隐藏的作品' : '已恢复 $n 个被隐藏的作品');
 }
 
 class ThemeSettingsPage extends StatelessWidget {
@@ -5518,7 +5565,7 @@ class _CornerBadgeSettingsPageState extends State<CornerBadgeSettingsPage> {
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
           child: Text(
-              '角标显示在库卡片左上角，表示库的种类。所有层级形状与尺寸一致，'
+              '角标显示在库卡片左上角，表示库的种类。三档角标形状与尺寸一致，'
               '只有图案与颜色不同；改完立即生效。',
               style: kHintTextStyle),
         ),
@@ -18040,14 +18087,26 @@ class _AuthorPageState extends State<AuthorPage> {
   /// 是否有任何手动来源需要「恢复自动」——本机覆盖或服务端注册。
   bool get canRestoreAvatar => manualAv.isNotEmpty || serverManualAv;
 
-  /// 爬虫/自动头像（load() 后的原始 av）；上传/恢复时用来回滚显示。
-  String _crawledAv = '';
+  /// 当前头像来源（服务端 > 本机 > 自动）。判定只有一处：
+  /// `avatar_avatar_store.dart` 的 [avatarSourceOf]，菜单只读结果。
+  AvatarSource get _avatarSource => avatarSourceOf(
+      localOverride: manualAv.isNotEmpty, serverOverride: serverManualAv);
 
   /// 真正用于展示/放大的头像：手动 > 爬虫 av > 自动兜底。
   String get effectiveAv => manualAv.isNotEmpty ? manualAv : displayAv;
 
   Future<void> _showAvatarMenu(BuildContext context) async {
-    final has = canRestoreAvatar;
+    // 0.9.394：菜单只说「现在用的是哪一种」，并让每一项只清它自己那一层。
+    // 此前四项永远全开：本机覆盖生效时点「清除自定义头像」清的是服务端，
+    // 清完画面不变；服务端覆盖生效时点它则留下本机旧图。
+    final src = _avatarSource;
+    final hasServer = src == AvatarSource.server;
+    final hasLocal = src == AvatarSource.local;
+    final sourceText = switch (src) {
+      AvatarSource.server => '当前：服务端头像（跨设备生效）',
+      AvatarSource.local => '当前：本机头像（仅本设备）',
+      AvatarSource.auto => '当前：自动头像',
+    };
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -18062,14 +18121,28 @@ class _AuthorPageState extends State<AuthorPage> {
           ListTile(
             leading: const Icon(Icons.photo_library_outlined),
             title: const Text('从作品里挑一张作头像'),
-            subtitle: const Text('库内 .avatars 头像可跨设备；普通作品图只存本机',
-                style: TextStyle(fontSize: 11)),
+            subtitle: Text('$sourceText　·　库内 .avatars 头像可跨设备；普通作品图只存本机',
+                style: const TextStyle(fontSize: 11)),
             onTap: () => Navigator.of(ctx).pop('pick'),
           ),
-          if (has)
+          if (hasServer)
+            ListTile(
+              leading: const Icon(Icons.cloud_off_outlined),
+              title: const Text('清除服务端头像（回到自动）'),
+              subtitle: const Text('删掉 LIBDIR/manual_avatars.json 里的这一条，所有设备同步',
+                  style: TextStyle(fontSize: 11)),
+              onTap: () => Navigator.of(ctx).pop('clearServer'),
+            ),
+          if (hasLocal)
             ListTile(
               leading: const Icon(Icons.restart_alt),
-              title: const Text('清除自定义头像（回到自动）'),
+              title: const Text('清除本机头像（回到自动）'),
+              onTap: () => Navigator.of(ctx).pop('clearLocal'),
+            ),
+          if (hasServer && hasLocal)
+            ListTile(
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: const Text('全部清除（本机 + 服务端）'),
               onTap: () => Navigator.of(ctx).pop('clear'),
             ),
         ]),
@@ -18078,6 +18151,10 @@ class _AuthorPageState extends State<AuthorPage> {
     if (!mounted) return;
     if (choice == 'clear') {
       await _restoreAutoAvatar();
+    } else if (choice == 'clearServer') {
+      await _restoreAutoAvatar(clearLocal: false);
+    } else if (choice == 'clearLocal') {
+      await _restoreAutoAvatar(clearServer: false);
     } else if (choice == 'pick') {
       _pickAvatarImage(context);
     } else if (choice == 'upload') {
@@ -18239,25 +18316,35 @@ class _AuthorPageState extends State<AuthorPage> {
   ///
   /// 清完立刻涨一次 [authorAvatarRevision]，作者页、播放页信息区与作品卡片
   /// 三处同时换回自动头像；本机与服务端都没有覆盖时按钮不显示。
-  Future<void> _restoreAutoAvatar() async {
+  ///
+  /// 0.9.394：两个参数各管一层，默认两层都清（菜单里单独一项时只清一层）。
+  /// 只清本机时**不**发服务端请求；只清服务端时也不动本机表——以前
+  /// 「清完本机覆盖还在」就是这个原因。
+  Future<void> _restoreAutoAvatar(
+      {bool clearServer = true, bool clearLocal = true}) async {
     // 手动头像可能来自别的基础库（`.avatars` 跨设备注册），清除时必须
     // 用头像路径里的库 id，否则会清错库、旧图依旧盖住自动结果。
     final avLib = isManualAvatarPath(av) ? libOfMediaPath(av) : '';
     final lib = avLib.isNotEmpty
         ? avLib
         : (primaryLib.isEmpty ? cfg.lib : primaryLib);
-    if (lib.isNotEmpty) {
+    if (clearServer && (lib.isNotEmpty || serverManualAv)) {
       final r = await clearAuthorAvatar(libId: lib, author: widget.name);
       if (!r.ok) {
         if (mounted) showToast(this, r.message, bad: true);
         return;
       }
     }
-    await AuthorAvatarStore.instance.clear(widget.name, uid: platformUid);
+    if (clearLocal) {
+      await AuthorAvatarStore.instance.clear(widget.name, uid: platformUid);
+    }
     if (!mounted) return;
-    setState(() => av = _crawledAv);
+    // 两层都清完才是「自动」；只清一层时画面仍由剩余那层决定，
+    // 因此只发一次通知，由订阅方按新来源取「服务端 > 本机 > 爬虫」。
+    setState(() {});
     authorAvatarRevision.value++;
-    showToast(this, '已恢复自动头像', replace: true);
+    showToast(this, clearServer && clearLocal ? '已恢复自动头像' : '已清除',
+        replace: true);
   }
 
   /// owner 2026-11-25：作者文件夹挂载入口（作者主页）。
@@ -18448,8 +18535,9 @@ class _AuthorPageState extends State<AuthorPage> {
       postStat('visit', widget.name, lib: f.lib);
     }
     works = mergeAuthorWorks(perLib);
-    // 记下爬虫/自动头像，上传自定义后仍保留，供「恢复自动」回滚显示。
-    if (!isManualAvatarPath(av)) _crawledAv = av;
+    // 0.9.394：这里原本还记一份 `_crawledAv`「供恢复自动回滚」，但恢复后
+    // 的显示由 `authorAvatarRevision` 通知 + 重新读取决定，那份副本自
+    // 0.9.38x 起就没有读者——字段已删（analyze 的 unused_field 就是它）。
     if (primaryLib.isNotEmpty) {
       try {
         meta = await LibMeta.load(primaryLib);

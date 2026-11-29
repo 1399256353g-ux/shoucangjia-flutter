@@ -191,6 +191,33 @@ String authorAvatarApiErrorText(int status) =>
       500: '服务端写入注册表失败',
     });
 
+/// 作者头像**来源**枚举：决定头像菜单里哪一项是可用的。
+///
+/// 0.9.394：此前菜单四项永远全开，用户在「本机覆盖」生效时点「清除自定义
+/// 头像（回到自动）」走的是服务端 clear，清完之后本机覆盖还在、画面毫无变化；
+/// 反之在服务端覆盖生效时点别的东西也分不清哪一层在起作用。来源判定收成
+/// 这一处（只读三个已解析好的值，不碰 IO），菜单接线只读它的结果。
+enum AvatarSource {
+  /// 本机覆盖（`AuthorAvatarStore`，只影响本设备）。
+  local,
+
+  /// 服务端注册文件（`LIBDIR/manual_avatars.json`，跨设备生效）。
+  server,
+
+  /// 自动（爬虫 / 兜底图）。没有显式覆盖时就是它。
+  auto,
+}
+
+/// 当前生效的头像来源：服务端覆盖优先于本机覆盖，两者都没有即自动。
+AvatarSource avatarSourceOf({
+  required bool localOverride,
+  required bool serverOverride,
+}) {
+  if (serverOverride) return AvatarSource.server;
+  if (localOverride) return AvatarSource.local;
+  return AvatarSource.auto;
+}
+
 /// 作者头像来源优先级：手动覆盖 > 作品自带 `av`/爬虫作者头像 > 自动兜底图。
 ///
 /// B3（owner 2026-11-19）：此前播放页先看作品自带 `av` 再看手动覆盖，

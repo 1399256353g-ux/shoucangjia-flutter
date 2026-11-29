@@ -250,11 +250,21 @@ class AppSettings {
       final c = KeyCombo.fromJson(keys[a.name]);
       // 落盘配置同样要过准入：旧版本允许把动作绑到保留键/越界掩码，
       // 读入时丢弃该条，让固定键位保持可用。
-      if (c == null || bindComboError(c) != null) continue;
-      // 去重键用归一后的组合：`{k:102,m:0}` 与 `{k:70,m:0}`（大写 F）
-      // 指向同一个真实按键，配置里两条都写时必须只留一条。
+      //
+      // 准入按**归一后的形状**判（0.9.394）。准入层（[bindComboError] 的
+      // 「键码必须真实存在」）连同 0.9.381 的归一产生了自相矛盾：历史落盘里
+      // 的大写字母码（`{"k":70}` = 'F'）先被 fromJson 归一到小写 102，
+      // 102 能查到键、于是通过；反过来若先准入再归一，70 查不到键、整条
+      // 被丢弃——同一个「F」在两条路径上得到两个答案。读入的全部意义就是
+      // 「把历史形状折算成唯一一种」，所以这里必须先归一：大写码是小写码的
+      // 另一种写法，不是坏数据。写路径（[bindCombo]）仍然先准入再归一，
+      // 那里拦的是「要写进去一个新键」，与读旧条目不是同一件事。
+      if (c == null) continue;
       final norm = KeyCombo(normalizeKeyId(c.keyId),
           KeyCombo.normalizeMods(c.mods));
+      if (bindComboError(norm) != null) continue;
+      // 去重键用归一后的组合：`{k:102,m:0}` 与 `{k:70,m:0}`（大写 F）
+      // 指向同一个真实按键，配置里两条都写时必须只留一条。
       if (!used.add(norm)) continue;
       picked[a] = norm;
     }
