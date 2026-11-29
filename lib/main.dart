@@ -5482,7 +5482,8 @@ class _KeyBindingsPageState extends State<KeyBindingsPage> {
               '点击任意一行，按下新的按键即可绑定；需要组合键时按住 Ctrl / Shift / Alt / Win '
               '再按主键（如 Ctrl+Shift+F）。冲突按「修饰键+主键」整体判断，'
               'Ctrl+J 不会与单键 J 冲突。（需硬件键盘；触屏设备可忽略）'
-              '方向键与 Esc 是固定键位，不允许绑定；已保存的旧配置里这类绑定会被丢弃。',
+              '方向键与 Esc 的裸键是固定键位，不允许绑定；加上修饰键（如 Ctrl+←）则可以。'
+              '已保存的旧配置里裸方向键/Esc 的绑定会被丢弃。',
               style: kHintTextStyle),
         ),
         const Divider(height: 1),
@@ -13945,10 +13946,18 @@ class _PlayerPageState extends State<PlayerPage>
     // 「未绑定」却仍然暂停（固定分支接住了），与「改绑生效」自相矛盾；
     // 把空格改绑给别的动作时，又有两处都声称拥有这个键。
     // 一个键只能有一条归属：空格属于绑定表，方向键/Esc 属于固定键位。
-    final navKey = k == LogicalKeyboardKey.arrowDown ||
-        k == LogicalKeyboardKey.arrowUp ||
-        k == LogicalKeyboardKey.arrowRight ||
-        k == LogicalKeyboardKey.arrowLeft;
+    // 固定键位的归属是**裸键**：带修饰键的同一主键属于绑定表（组合键）。
+    //
+    // 0.9.404 起准入允许把动作绑到「修饰键 + 方向键/Esc」上；读取层若只看
+    // 主键不看掩码，`Ctrl+←` 会在绑定命中之后仍然落到固定分支（绑定被清空时）
+    // 或者反过来——同一只手按下的键在两处分别被判成「自定义」与「固定」。
+    // 一个组合只能有一条归属：掩码非 0 时固定分支整体不参与。
+    final bareMods = AppSettings.currentMods() == 0;
+    final navKey = bareMods &&
+        (k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowRight ||
+            k == LogicalKeyboardKey.arrowLeft);
     if (navKey) {
       // 应用宝/模拟器长按方向键会发 KeyRepeatEvent（旧实现直接丢弃，必须反复点按）；
       // 这里接受重复事件并节流，长按可以连续翻页但不会一次冲过头。
@@ -13971,7 +13980,7 @@ class _PlayerPageState extends State<PlayerPage>
       return KeyEventResult.handled;
     }
     if (!down) return KeyEventResult.ignored;
-    if (k == LogicalKeyboardKey.escape) {
+    if (bareMods && k == LogicalKeyboardKey.escape) {
       if (fs) {
         toggleFs();
       } else {

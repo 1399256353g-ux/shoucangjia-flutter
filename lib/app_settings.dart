@@ -418,7 +418,17 @@ class AppSettings {
       return '这个键码无法识别，请重新按下按键';
     }
     if (isModifierKeyId(combo.keyId)) return '修饰键不能单独绑定，请再按一个主键';
-    if (isReservedKeyId(combo.keyId)) return '方向键与 Esc 是固定键位，不能绑定';
+    // 固定键位按**掩码=0**判：只有裸方向键/Esc 被保留。
+    //
+    // 此前不论带不带修饰键一律拒绝（`Ctrl+←` 也被拦），理由是「读取层会抢
+    // 翻页」——但读取层（播放页 onKey）只在自定义绑定**精确匹配**时才提前
+    // 返回，`Ctrl+←` 与裸 `←` 的掩码不同，根本撞不上固定分支（0.9.404 起
+    // onKey 的固定分支也显式要求 `currentMods() == 0`）。于是「修饰键 + 主键」
+    // 的全部组合键能力在方向键/Esc 上被白白掐掉一半，而拦截并没有换来任何
+    // 安全性。真正需要保留的只是裸键：那样固定键位才不会被自定义动作抢走。
+    if (combo.mods == 0 && isReservedKeyId(combo.keyId)) {
+      return '方向键与 Esc 是固定键位，不能绑定（加上修饰键可以）';
+    }
     // 修饰键掩码必须落在已知范围内。
     //
     // 这条与上面的「键码真实存在」是同一类准入规则，不是防御性冗余。两条真实
@@ -449,6 +459,11 @@ class AppSettings {
 
   /// 固定保留键：方向键（翻页/切图）与 Esc（退出全屏/返回）。
   /// 空格可绑，因为它本来就是自定义动作（playPause）的默认键。
+  ///
+  /// 「保留」只针对**裸键**（掩码 0）：带修饰键时与固定分支不是同一个组合，
+  /// 判定在 [bindComboError] 里（`combo.mods == 0 && isReservedKeyId(...)`）。
+  /// 本函数本身只回答「这个键码是不是固定键位的键」，不看掩码——
+  /// 读取层要用它判「裸键事件的固定分支」，那里掩码由调用方另外限定。
   static bool isReservedKeyId(int id) =>
       id == LogicalKeyboardKey.arrowUp.keyId ||
       id == LogicalKeyboardKey.arrowDown.keyId ||

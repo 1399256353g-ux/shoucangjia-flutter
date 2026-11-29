@@ -30,11 +30,33 @@ void main() {
     expect(AppSettings.actionForCombo(LogicalKeyboardKey.arrowDown.keyId, 0), isNull);
   });
 
-  test('带修饰键也不能占用保留键（Ctrl+← 同样抢翻页）', () {
+  // 0.9.404：保留只针对**裸键**。旧版连 `Ctrl+←` 一起拒，理由写的是
+  // 「同样抢翻页」——但读取层是精确匹配（修饰键掩码不同），且 0.9.404 起
+  // 固定分支显式要求掩码 0，带修饰键根本走不到那里。拦下它只让一半组合键
+  // 能力消失，并不带来任何安全性。
+  test('带修饰键的方向键/Esc 可以绑定，且不与固定键位冲突', () {
     final combo =
         KeyCombo(LogicalKeyboardKey.arrowLeft.keyId, KeyCombo.modCtrl);
-    expect(AppSettings.bindComboError(combo), isNotNull);
-    expect(AppSettings.bindCombo(PlayerAction.prev, combo), isFalse);
+    expect(AppSettings.bindComboError(combo), isNull);
+    expect(AppSettings.bindCombo(PlayerAction.prev, combo), isTrue);
+    expect(AppSettings.actionForCombo(
+            LogicalKeyboardKey.arrowLeft.keyId, KeyCombo.modCtrl),
+        PlayerAction.prev);
+    // 裸 ← 仍不归任何动作：翻页由固定分支负责。
+    expect(AppSettings.actionForCombo(LogicalKeyboardKey.arrowLeft.keyId, 0),
+        isNull);
+    // 修饰键 + Esc 同样可绑；裸 Esc 仍被拒。
+    expect(
+        AppSettings.bindComboError(
+            KeyCombo(LogicalKeyboardKey.escape.keyId, KeyCombo.modAlt)),
+        isNull);
+    expect(
+        AppSettings.bindCombo(PlayerAction.fullscreen,
+            KeyCombo(LogicalKeyboardKey.escape.keyId, KeyCombo.modAlt)),
+        isTrue);
+    expect(
+        AppSettings.bindComboError(KeyCombo(LogicalKeyboardKey.escape.keyId)),
+        isNotNull);
   });
 
   test('普通字母键与空格仍可绑定（未被误伤）', () {
