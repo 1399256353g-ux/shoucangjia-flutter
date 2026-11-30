@@ -146,8 +146,10 @@ void main() {
               .allMatches(main)
               .length,
           1);
+      // 0.9.419：第三个使用方是作者总览页（它同样按整份 meta 汇总）。
+      // 这里数的是**调用点**，实现仍然只有 `authorFilterOptionsOfMetas` 一处。
       expect('authorFilterOptionsOfMetas(metas.values.toList())'
-          .allMatches(main).length, 1);
+          .allMatches(main).length, 2);
     });
   });
 }

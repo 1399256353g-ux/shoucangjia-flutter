@@ -53,9 +53,10 @@ void main() {
       }
       expect(offenders, isEmpty, reason: '等级字面量必须收进 AuthorGrade：$offenders');
       expect(all.contains('gradesDescending'), isTrue);
-      // 两处面板 + 一处摘要都引用它。
+      // 三处面板（推荐 / 搜索 / 作者总览）+ 一处摘要都引用它。
+      // 0.9.419 起作者总览重新有了筛选入口，面板数从 2 变 3。
       expect(RegExp(r'grades:\s*AuthorGrade\.gradesDescending').allMatches(all).length,
-          2);
+          3);
       expect(all.contains('AuthorGrade.gradesDescending.where(grades.contains)'),
           isTrue);
     });
