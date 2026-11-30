@@ -291,7 +291,8 @@ void main() {
     await tester.pump();
     expect(find.textContaining('首屏缩略图：2/2 张就绪'), findsOneWidget);
     expect(find.textContaining('图片缓存'), findsOneWidget);
-    expect(find.textContaining('当前连接'), findsOneWidget);
+    // owner 2026-11-30：诊断页不再显示当前连接（地址是噪声，不是错误）。
+    expect(find.textContaining('当前连接'), findsNothing);
     p.reset();
   });
 }

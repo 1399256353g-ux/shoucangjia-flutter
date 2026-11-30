@@ -28,6 +28,7 @@ import 'color_codec.dart';
 import 'cover_admin.dart';
 import 'haptics.dart';
 import 'cover_cache.dart';
+import 'cover_revision.dart';
 import 'cover_crop_page.dart';
 import 'cover_history.dart';
 import 'cover_menu.dart';
@@ -553,7 +554,8 @@ Future<void> ensureAuthorAvatarsLoaded() async {
 final navKey = GlobalKey<NavigatorState>();
 
 /// 封面设置成功后的刷新信号：主页库卡片据此重新拉取封面索引。
-final ValueNotifier<int> coverRevision = ValueNotifier<int>(0);
+// coverRevision 已移到 cover_revision.dart（单元库页也要订阅，
+// 直接 import main.dart 会循环导入）。
 
 /// C2：卡片上的「本地选图作封面」。拼当前库连接与鉴权，成功后通知刷新。
 Future<CoverUploadResult> uploadCoverFromPicker({
@@ -2849,26 +2851,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         ),
         if (expanded) ...[
           _libTile(top, isTop: true),
-          if (subUnits.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-              child: Text(levelName(LibEntryKind.unit),
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey)),
-            ),
-          for (final u in subUnits) _libTile(u, indent: true),
-          if (subBasics.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-              child: Text('${levelName(LibEntryKind.basic)}（优先级最高）',
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey)),
-            ),
-          for (final b in subBasics) _basicTile(b, indent: true),
+          // owner 2026-11-30：「那些单元库的设置应该收纳到对应媒体库下面去」。
+          //
+          // 下面不再平铺 subUnits/subBasics：那两张表是把整棵子树压平的结果，
+          // 媒体库下第一层单元库、它的下级、再下级的基础库全排在同一层，
+          // 层级表述就是从那里开始错的。改成按树递归：每个单元库展开后
+          // 才是它自己的基础库与下级。
+          for (final b in top.basics) _basicTile(b, depth: 1),
+          for (final c in top.children) ..._unitNode(c, depth: 1),
           const SizedBox(height: 8),
         ],
       ],
@@ -2887,7 +2877,23 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
           : libEntryTitle(
               inheritedFrom, meta?.unitNameOf(inheritedFrom) ?? '');
 
-  Widget _libTile(UnitLibrary u, {bool isTop = false, bool indent = false}) {
+  /// 按树递归画一个单元库节点：本行 → 它自己的基础库 → 它的下级。
+  ///
+  /// owner 2026-11-30：「那些单元库的设置应该收纳到对应媒体库下面去」。
+  /// 缩进按层级递增，层级关系一眼可见；不再把整棵子树压平。
+  List<Widget> _unitNode(UnitLibrary u, {int depth = 1}) {
+    final out = <Widget>[_libTile(u, depth: depth)];
+    for (final b in u.basics) {
+      out.add(_basicTile(b, depth: depth + 1));
+    }
+    for (final c in u.children) {
+      out.addAll(_unitNode(c, depth: depth + 1));
+    }
+    return out;
+  }
+
+  Widget _libTile(UnitLibrary u,
+      {bool isTop = false, bool indent = false, int depth = 1}) {
     final id = u.id;
     // 0.9.353：这一行原来写 `labelOrId(id, u.name)`——只做回落、**不剥序号**，
     // 于是设置页里单元库行显示 `(1) 名称`，而同一个单元库在卡片/词条/爬虫页
@@ -2942,7 +2948,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 「词条外观」一节，这里只给「这个库不一样」一个入口，恢复即回模板。
     final rowCustom = LibraryBadge.hasRowStyle(id);
     return ListTile(
-      contentPadding: indent ? const EdgeInsets.fromLTRB(40, 0, 16, 0) : null,
+      contentPadding:
+          EdgeInsets.fromLTRB(isTop ? 16 : (16.0 + 24 * depth), 0, 16, 0),
       leading: Container(
         width: 26,
         height: 26,
@@ -3120,7 +3127,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   /// P1：基础库词条——自己设色优先，否则继承单元库/媒体库。
-  Widget _basicTile(BasicLib b, {bool indent = false}) {
+  Widget _basicTile(BasicLib b, {bool indent = false, int depth = 1}) {
     final unitId = meta?.unitOfBasic(b.id) ?? '';
     final color = LibraryBadge.basicColorFor(b.id, unitId, order: _order);
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
@@ -3141,7 +3148,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     final name = libEntryTitle(b.id, b.name);
     return ListTile(
       dense: true,
-      contentPadding: indent ? const EdgeInsets.fromLTRB(48, 0, 16, 0) : null,
+      contentPadding: EdgeInsets.fromLTRB(16.0 + 24 * depth, 0, 16, 0),
       leading: Container(
         width: 22,
         height: 22,
@@ -5115,9 +5122,10 @@ class SettingsHubPage extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.dns),
           title: const Text('网络连接'),
-          subtitle: Text(cfg.base.isEmpty
-              ? '未设置 · 可添加多个 NAS 地址并聚合库'
-              : '${cfg.base} · 可添加多个地址并聚合库'),
+          // owner 2026-11-30：「网络连接设置项下面的 IP 还没有去掉」。
+          // 地址是实现细节（换机器/换端口就变），摆在设置首页只会让人
+          // 以为「这里要填 IP」。副标题只说明这一项做什么。
+          subtitle: const Text('管理设备连接 · 可添加多个地址并聚合库'),
           onTap: () => Navigator.of(context)
               .push(MaterialPageRoute(builder: (_) => const SettingsPage())),
         ),

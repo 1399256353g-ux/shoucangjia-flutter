@@ -17,6 +17,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shoucangjia/cover_revision.dart';
 import 'package:shoucangjia/main.dart';
 
 String _readMain() => File('lib/main.dart').readAsStringSync();

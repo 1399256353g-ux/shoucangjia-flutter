@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'api_url.dart';
 import 'cover_cache.dart';
+import 'cover_revision.dart';
 import 'cover_menu.dart';
 import 'cover_upload.dart';
 import 'card_action_button.dart';
@@ -438,6 +439,20 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
   void initState() {
     super.initState();
     _schedulePrefetch();
+    // owner 2026-11-30：手动设封面后本页要立刻换图。本页拿到的是打开时
+    // 那一份 unit 快照，coverVersion 不会自己变；封面地址现在带
+    // cr=<coverRevision> 查询串，所以本页跟着重建就能穿透图片缓存。
+    coverRevision.addListener(_onCoverChanged);
+  }
+
+  void _onCoverChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    coverRevision.removeListener(_onCoverChanged);
+    super.dispose();
   }
 
   /// C2：选本地图上传封面（媒体库根/单元库/基础库），结果提示。

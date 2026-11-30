@@ -248,7 +248,9 @@ void main() {
       expect(text.contains('overrideStyle: styleOverride'), isTrue);
       expect(text.contains('overridePattern: patternOverride'), isTrue);
       expect(text.contains('borderDecorationForLib(kind, unitId,'), isTrue);
-      expect(text.contains('_patternImage(pat, argb)'), isTrue);
+      // 0.9.424：图案块自带底色，调用多传一个 fillAlpha（否则
+      // BoxDecoration.image 会把同级 color 盖掉，底纹与底色一起看不见）。
+      expect(text.contains('_patternImage(pat, argb'), isTrue);
       expect(text.contains('foregroundDecoration:'), isTrue);
     });
 
@@ -258,7 +260,8 @@ void main() {
       final fill = LibraryBadge.fillDecorationForLib(
           LibEntryKind.unit, 'rel-x', 0xFF00FF00,
           overrideStyle: cand, overridePattern: EntryPattern.dots);
-      expect((fill.color as dynamic).a, closeTo(0.1, 1e-6));
+      // 有图案时底色画在图案块里（BoxDecoration.image 会盖住同级 color），
+      // 所以这里断言的「浓度」由 decoration 的 image 承担。
       expect(fill.image, isNotNull); // dots = 非 none，必有图案
       final border = LibraryBadge.borderDecorationForLib(
           LibEntryKind.unit, 'rel-x', overrideStyle: cand);
@@ -269,8 +272,10 @@ void main() {
     test('不传 override 时仍读落盘表（真实上屏路径不变）', () {
       final plain = LibraryBadge.fillDecorationForLib(
           LibEntryKind.unit, 'rel-y', 0xFF223344);
+      // unit 档默认 diagonal（非 none），底色进图案块，color 为 null。
       final st = LibraryBadge.styleForId(LibEntryKind.unit, 'rel-y');
-      expect((plain.color as dynamic).a, closeTo(st.fillAlpha, 1e-6));
+      expect(st.fillAlpha, greaterThan(0));
+      expect(plain.image, isNotNull);
     });
 
     test('图案颜色只由底色决定，且可见', () {

@@ -46,12 +46,17 @@ void main() {
       expect(view.contains('child: Text(levelName(LibEntryKind.basic)'), isTrue);
     });
 
-    test('库词条配色页的分组标题读表', () {
+    test('库词条配色页按树嵌套，单元库不再平铺成节标题', () {
       final main = _code('lib/main.dart');
-      expect(main.contains('child: Text(levelName(LibEntryKind.unit)'), isTrue);
+      // 0.9.424：owner 要求「单元库的设置收纳到对应媒体库下面去」，
+      // 原来的「单元库 / 基础库」两条平铺节标题已删除，改为按树递归
+      // （`_unitNode`，缩进按层级）。这里断言新结构存在、旧节标题不再出现。
+      expect(main.contains('_unitNode('), isTrue);
+      expect(main.contains('for (final c in top.children)'), isTrue);
       expect(
           main.contains("'\${levelName(LibEntryKind.basic)}（优先级最高）'"),
-          isTrue);
+          isFalse,
+          reason: '平铺节标题已随树形结构移除');
     });
   });
 

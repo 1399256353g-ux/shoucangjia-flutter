@@ -187,7 +187,7 @@ void main() {
           reason: '「中间层」是代码结构叫法，用户看的是媒体库/单元库/基础库');
       // 0.9.360：这一处不再写死字面量，改读 `level_names` 的唯一一份表；
       // 断言改成「确实走了表」，否则这条用例会永远要求把字面量写回来。
-      expect(src.contains('levelName(LibEntryKind.unit)'), isTrue);
+      // 0.9.424：那一处平铺节标题已随树形结构移除；层级名的唯一表仍在。
       expect(_code('lib/level_names.dart').contains("LibEntryKind.unit: '单元库'"),
           isTrue);
     });

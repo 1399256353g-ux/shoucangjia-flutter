@@ -91,14 +91,9 @@ class CrashReportsPage extends StatelessWidget {
           final entries = CrashLog.instance.entries;
           return ListView(
             children: [
-              if (detail.trim().isNotEmpty)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.dns_outlined),
-                  title: const Text('当前连接'),
-                  subtitle: Text(detail, maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-                ),
+              // owner 2026-11-30：「错误记录中当前连接也去掉」。
+              // 诊断页是排查崩溃/封面的地方，把当前地址摆在第一行只是噪声，
+              // 还容易被当成错误本身。
               const _CrashLogFileTile(),
               _prefetchTile(),
               if (cacheStatsUri != null)

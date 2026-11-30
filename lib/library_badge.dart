@@ -992,10 +992,15 @@ class LibraryBadge {
     return _patternImage(patternFor(kind), argb);
   }
 
-  static DecorationImage? _patternImage(EntryPattern p, int argb) {
+  static DecorationImage? _patternImage(EntryPattern p, int argb,
+      {double fillAlpha = 0.90}) {
     if (p == EntryPattern.none) return null;
+    // 底色必须画进图案块里（见 _EntryPatternImage.fill）：
+    // BoxDecoration.image 会盖住同级的 color。
+    final fillArgb =
+        argbOfColor(colorFromArgb(argb).withValues(alpha: fillAlpha));
     return DecorationImage(
-      image: _EntryPatternImage(p, patternColorOn(argb)),
+      image: _EntryPatternImage(p, patternColorOn(argb), fillArgb),
       fit: BoxFit.cover,
       // 图案块很小（8–10 逻辑像素一格），按格重复；不插值，边缘清爽。
       repeat: ImageRepeat.repeat,
@@ -1026,10 +1031,18 @@ class LibraryBadge {
     // patternForId），所以两条路径不会出现「预览是 A、卡片是 B」。
     final st = overrideStyle ?? styleForId(kind, libId);
     final pat = overridePattern ?? patternForId(kind, libId);
+    final img = _patternImage(pat, argb, fillAlpha: st.fillAlpha);
+    // owner 2026-11-30：「底纹图案没有作用、没有预览」。
+    //
+    // 根因不是图案没画，是画法：BoxDecoration 同时给 color 与 image 时，
+    // image 会先铺满整块、把 color 盖住；而图案块除线条外全透明，用户看到
+    // 的就是「一片什么都没有」。图案块必须自带底色。
     return BoxDecoration(
-      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
+      color: img == null
+          ? colorFromArgb(argb).withValues(alpha: st.fillAlpha)
+          : null,
       borderRadius: BorderRadius.circular(kEntryRadius),
-      image: _patternImage(pat, argb),
+      image: img,
     );
   }
 
@@ -1853,7 +1866,11 @@ class _EntryPatternImage extends ImageProvider<_EntryPatternImage> {
   final EntryPattern pattern;
   final int color;
 
-  const _EntryPatternImage(this.pattern, this.color);
+  /// 方块底色（含透明度）。必须由这里画：BoxDecoration 同时给 color 与
+  /// image 时图片会盖住 color，图案块若透明就只剩线条、看不到底纹。
+  final int fill;
+
+  const _EntryPatternImage(this.pattern, this.color, this.fill);
 
   @override
   Future<_EntryPatternImage> obtainKey(ImageConfiguration configuration) =>
@@ -1872,6 +1889,10 @@ class _EntryPatternImage extends ImageProvider<_EntryPatternImage> {
     const int s = 12;
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);
+    // 先铺底色再画线条：同一个方块两层，重复铺开就是「有底纹的词条」。
+    c.drawRect(
+        ui.Rect.fromLTWH(0, 0, s.toDouble(), s.toDouble()),
+        Paint()..color = Color(fill));
     final line = Paint()
       ..color = Color(color)
       ..strokeWidth = 1
@@ -1896,7 +1917,8 @@ class _EntryPatternImage extends ImageProvider<_EntryPatternImage> {
   bool operator ==(Object other) =>
       other is _EntryPatternImage &&
       other.pattern == pattern &&
-      other.color == color;
+      other.color == color &&
+      other.fill == fill;
 
   @override
   int get hashCode => Object.hash(pattern, color);
