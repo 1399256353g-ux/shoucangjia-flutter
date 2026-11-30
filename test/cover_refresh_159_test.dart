@@ -22,11 +22,18 @@ import 'package:shoucangjia/main.dart';
 
 String _readMain() => File('lib/main.dart').readAsStringSync();
 
-String _uploadFnBody(String src) {
+/// 取 `uploadCoverFromPicker` 的函数体文本。
+///
+/// 必须先把换行归一：Windows CI 上检出的是 CRLF，`indexOf('\n}\n')` 找不到
+/// 终止行（实际是 `\r\n}\r\n`），截取结果是空串——于是下面每一条
+/// `indexOf` 都返回 -1，失败信息看起来像「成功分支没作废缓存」，
+/// 与真实代码毫无关系。这类「测试自身平台相关」的失败最费时间。
+String _uploadFnBody(String raw) {
+  final src = raw.replaceAll('\r\n', '\n');
   final start = src.indexOf('Future<CoverUploadResult> uploadCoverFromPicker(');
   expect(start, greaterThan(0), reason: '找不到 uploadCoverFromPicker');
   final end = src.indexOf('\n}\n', start);
-  expect(end, greaterThan(start));
+  expect(end, greaterThan(start), reason: '找不到函数结尾');
   return src.substring(start, end);
 }
 
