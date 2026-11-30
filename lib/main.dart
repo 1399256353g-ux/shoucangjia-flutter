@@ -9549,6 +9549,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   final Map<String, List<String>> authorLibs = {};
   // J9：库 -> 基础库/统计映射，用于显示基础库来源词条
   final Map<String, LibMeta> metas = {};
+
+  /// 作者 → 作品类型集合（筛选「作品类型」用）。
+  ///
+  /// 只用于筛选，不参与排序/统计。与推荐页共用 `loadAuthorTypes`
+  /// （同一份 kinds 解析与缓存键），不做第二套判断。
+  Map<String, Set<String>> authorTypes = {};
   String sort = 'plays';
 
   /// 作者网格自己的可用尺寸（0.9.300）。
@@ -9629,10 +9635,54 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   @override
   void dispose() {
+    authorFilter.removeListener(_onSharedFilter);
     syncTimer?.cancel();
     _scroll.removeListener(_maybeLoadMore);
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 全局筛选一变就重算本页列表（推荐/搜索/总览共用同一份状态）。
+  void _onSharedFilter() {
+    if (!mounted) return;
+    setState(() => _applyOrder());
+  }
+
+  /// 作者是否命中当前筛选。
+  ///
+  /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
+  /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
+  /// ——否则多库作者会在按库筛选时整片消失。
+  bool _matchesAuthor(String name, AuthorFilterState f) {
+    final m = metas[cfg.lib];
+    final libs = (authorLibs[name]?.isNotEmpty ?? false)
+        ? authorLibs[name]!
+        : <String>[cfg.lib];
+    final types = authorTypes[name] ?? const <String>{};
+    // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
+    // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
+    final row = authors.firstWhere((e) => e.key == name,
+        orElse: () => const MapEntry<String, Map<String, dynamic>>('', {}));
+    final works = intOf(row.value['n']);
+    final grade = m?.gradeFor(name, works) ?? '';
+    for (final b in libs) {
+      final unit = m?.unitOfBasic(b) ?? '';
+      final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
+      if (f.matches(
+        basicId: b,
+        // 旧 `big_id` 维度对作者行没有对应物（它属于作品的历史分组），
+        // 传空串＝这一维度不参与判断。此前传 `unitOfBasic(b)` 会把单元库 id
+        // 塞进 bigs 集合里比对，选过旧分组的人会命中不该命中的作者。
+        bigId: '',
+        unitId: unit,
+        topId: top,
+        grade: grade,
+        workTypes: types,
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// 滚动接近底部时追加一页作者；不再一次构建上千张卡片。
@@ -9887,6 +9937,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       metas[cfg.lib] = meta;
+      // 作品类型：筛选「视频/图片/合集/图文」要用，与推荐页同一个加载入口。
+      final types = await loadAuthorTypes([cfg.lib],
+          serverIdOf: cfg.serverIdFor);
       if (!mounted) return;
       // owner 2026-11-29：「变成合并了吧，但就是主页看不到作品被合并」。
       //
@@ -9980,6 +10033,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       setState(() {
         authors = entries;
         stats = stMap;
+        authorTypes = types;
         authorLibs
           ..clear()
           ..addAll(auLibs);
@@ -10102,11 +10156,44 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
+  /// 筛选面板选项：本页作用域＝全部基础库（总览读的就是 `lib=all`）。
+  AuthorFilterOptions get _options =>
+      authorFilterOptionsOfMetas(metas.values.toList());
+
+  Future<void> _openFilter() async {
+    if (metas.isEmpty) {
+      showToast(this, '库信息还没加载完，稍后再试');
+      return;
+    }
+    final opts = _options;
+    final res = await showAuthorFilterSheet(
+      context: context,
+      initial: authorFilter.value,
+      basics: opts.basics,
+      bigs: opts.bigs,
+      units: opts.units,
+      tops: opts.tops,
+      // 媒体库分组靠这张「单元库 → 媒体库」表；查不到的进「未归属」档。
+      unitTopOf: unitToTopOfOf(metas.values),
+      grades: AuthorGrade.gradesDescending,
+      count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
+    );
+    if (res == null || !mounted) return;
+    authorFilter.apply(res);
+  }
+
   void _applyOrder({bool resetShown = true}) {
     // 排序键固定为**名字**：右侧首字母索引按名字分组连续排列才有意义，
     // 播放量降序时同一字母的作者散落全表，点 A 滚到的那一格后面又是 Z。
     // 这与基础库页作者网格同一个口径（`compareAuthorNames`）。
-    _ordered = sortAuthorEntries(authors,
+    //
+    // owner 2026-11-30：筛选在这里生效——`_ordered` 就是「筛选后的可见作者」，
+    // 下游的分页、首字母索引、头像预热全都读它，不必各改一遍。
+    final f = authorFilter.value;
+    final src = f.isActive
+        ? authors.where((e) => _matchesAuthor(e.key, f)).toList()
+        : authors;
+    _ordered = sortAuthorEntries(src,
         metric: _metric,
         works: (e) => intOf(e.value['n']),
         name: (e) => e.key,
@@ -10324,7 +10411,21 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                       ],
                     ),
                   ),
-                  // owner 2026-11-19：去掉顶部筛选栏；页面只保留排序与分页。
+                  // owner 2026-11-30：筛选栏回来了。
+                  //
+                  // 2026-11-19 曾以「总览只看全部作者」为由删掉它，但推荐页与
+                  // 搜索页一直有筛选；用户按媒体库筛完再进总览，条件不见了
+                  // ——看起来就是「筛选坏了」。三页共用同一份 `authorFilter`，
+                  // 入口也必须三页都有，否则某一页永远只能看全量。
+                  AuthorFilterBar(
+                    filter: authorFilter.value,
+                    onOpen: _openFilter,
+                    onClear: authorFilter.clearAll,
+                    summary: authorFilter.value.isActive
+                        ? '${authorFilterSummary(authorFilter.value, _options)} · 命中 '
+                            '${_ordered.length}/${authors.length}'
+                        : null,
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 8, 6),
                     child: Row(children: [
@@ -17411,9 +17512,10 @@ class _RecommendPageState extends State<RecommendPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
-      // 0.9.408：推荐页手里只有一个 meta，没有整棵单元库树；
-      // 归属表留空——面板会把细分归到「未归属媒体库」，而不是丢项。
-      unitTopOf: const {},
+      // 0.9.419：这里此前写死 `const {}`，于是面板里每个单元库/基础库
+      // 都落进「未归属媒体库」——按媒体库分组等于没做。推荐页手里的 meta
+      // 本来就带整棵单元库树（`units` + `unitTree`），直接用它的归属表。
+      unitTopOf: meta?.unitToTopOf ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
       count: (f) => works.where((w) => _matches(w, f)).length,
