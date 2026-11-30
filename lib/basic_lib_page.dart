@@ -897,7 +897,8 @@ class _BasicLibPageState extends State<BasicLibPage>
                 top: 0,
                 bottom: 0,
                 width: kAuthorIndexBarWidth,
-                child: _authorIndexBar(letters, starts, cons.maxWidth),
+                child: _authorIndexBar(
+                    letters, starts, cons.maxWidth, hasIndexBar),
               ),
           ]);
         }),
@@ -949,14 +950,16 @@ class _BasicLibPageState extends State<BasicLibPage>
   }
 
   /// 右侧竖排首字母索引条；点字母或按住上下滑动滚到该字母首位作者。
-  Widget _authorIndexBar(
-      List<String> letters, Map<String, int> starts, double viewportWidth) {
+  Widget _authorIndexBar(List<String> letters, Map<String, int> starts,
+      double viewportWidth, bool hasIndexBar) {
     return AuthorLetterBar(
       keyPrefix: 'basic-author-index-',
       letters: letters,
       width: kAuthorIndexBarWidth,
-      // 条带已经只在可见时挂载（`authorIndexBarVisible`），这里不再重复判定。
-      onLetter: (l) => _jumpToAuthorLetter(l, starts, viewportWidth, true),
+      // 0.9.433：把网格用的同一个 `hasIndexBar` 传进跳转，不再写死 true——
+      // 口径与作者总览同一处（网格内边距、条带挂载、点字母跳转都读它）。
+      onLetter: (l) =>
+          _jumpToAuthorLetter(l, starts, viewportWidth, hasIndexBar),
     );
   }
 

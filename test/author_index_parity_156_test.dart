@@ -20,6 +20,7 @@ void main() {
   final mainSrc = File('lib/main.dart').readAsStringSync();
   final gridSrc = File('lib/author_grid.dart').readAsStringSync();
   final indexSrc = File('lib/author_index.dart').readAsStringSync();
+  final basicSrc = File('lib/basic_lib_page.dart').readAsStringSync();
 
   String window(String src, String marker, [int n = 1800]) {
     final i = src.indexOf(marker);
@@ -79,6 +80,22 @@ void main() {
         mainSrc.indexOf('void _jumpToLetter('),
         mainSrc.indexOf('void _jumpToLetter(') + 120);
     expect(sig.contains('bool hasIndexBar'), isTrue);
+  });
+
+  test('基础库页也把同一个 hasIndexBar 传进索引条跳转（不再写死 true）', () {
+    // 0.9.433：基础库页的 `_authorIndexBar` 此前把跳转的可见性写死 true——
+    // 与作者总览 0.9.416 已修的那一处同源。条带只在可见时挂载，行为本就对，
+    // 但口径没共用；这里钉住「条带构造参数带 hasIndexBar、跳转读它、调用点传它」。
+    final bar = window(basicSrc, 'Widget _authorIndexBar(');
+    expect(bar.contains('bool hasIndexBar'), isTrue,
+        reason: '条带构造必须接收可见性参数');
+    expect(bar.contains('viewportWidth, hasIndexBar)'), isTrue,
+        reason: '跳转要读到条带传入的可见性，不能写死 true');
+    expect(basicSrc.contains('_jumpToAuthorLetter(l, starts, viewportWidth, true)'),
+        isFalse, reason: '写死 true 的口子只能有一个');
+    expect(basicSrc.contains('_authorIndexBar(\n'), isTrue);
+    expect(basicSrc.contains('letters, starts, cons.maxWidth, hasIndexBar)'),
+        isTrue, reason: '挂载点把同一 hasIndexBar 传给条带');
   });
 
   test('内边距分档与既有常量同源', () {
