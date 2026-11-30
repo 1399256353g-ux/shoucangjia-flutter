@@ -20,7 +20,11 @@ void main() {
   final mainSrc = File('lib/main.dart').readAsStringSync();
   final gridSrc = File('lib/author_grid.dart').readAsStringSync();
   final indexSrc = File('lib/author_index.dart').readAsStringSync();
-  final basicSrc = File('lib/basic_lib_page.dart').readAsStringSync();
+  // 0.9.434：Windows 证运行器 checkout 出 CRLF，源码文本断言一律先归一到 LF——
+  // 与 other 契约测试（single_source_49 的 _code）同一口径，避免平台差异假失败。
+  final basicSrc = File('lib/basic_lib_page.dart')
+      .readAsStringSync()
+      .replaceAll('\r\n', '\n');
 
   String window(String src, String marker, [int n = 1800]) {
     final i = src.indexOf(marker);
