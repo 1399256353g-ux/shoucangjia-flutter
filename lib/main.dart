@@ -8688,13 +8688,51 @@ class RankPage extends StatefulWidget {
   State<RankPage> createState() => _RankPageState();
 }
 
+/// 两个榜单（作者排行榜、各库排行）共用的周期档。
+///
+/// owner 2026-11-27：「各个地方都要适应多媒体库管理的啊」。同一个「排行榜」
+/// 入口下的两页，切换周期的那一排 chip 不该一页有一页没有——此前只有作者榜
+/// 有周期，从排行榜点进「各库排行」后周期整排消失，同一场景两套控件。
+/// 文字只在这里写一份。
+const Map<String, String> kRankPeriods = <String, String>{
+  'week': '周榜',
+  'month': '月榜',
+  'year': '年榜',
+  'all': '总榜',
+};
+
+/// 周期 chip 的唯一构造出口：两个榜单共用。
+///
+/// 各库榜的统计（`/api/author_stats.json`）目前不随周期变化，但周期是**榜单
+/// 口径**的名字：名字下面写着「周榜」，数字就必须是周榜的，所以脚注里写明
+/// 「当前为服务端全量口径」。哪一天服务端开了周期维度，这一处直接生效。
+class RankPeriodBar extends StatelessWidget {
+  final String period;
+  final ValueChanged<String> onChanged;
+  const RankPeriodBar({super.key, required this.period, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return HorizontalChipBar(
+      children: [
+        for (final p in kRankPeriods.entries)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text(p.value),
+              selected: period == p.key,
+              onSelected: (_) {
+                if (period == p.key) return;
+                onChanged(p.key);
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _RankPageState extends State<RankPage> {
-  static const _periods = <String, String>{
-    'week': '周榜',
-    'month': '月榜',
-    'year': '年榜',
-    'all': '总榜',
-  };
   String period = 'week';
   String metric = 'play';
   String sel = '';
@@ -8928,7 +8966,7 @@ class _RankPageState extends State<RankPage> {
       body: Column(children: [
         HorizontalChipBar(
           children: [
-            for (final p in _periods.entries)
+            for (final p in kRankPeriods.entries)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -8981,8 +9019,8 @@ class _RankPageState extends State<RankPage> {
             Expanded(
                 child: Text(
                     metric == 'drop'
-                        ? '按${_periods[period]}统计作者收到的小水滴'
-                        : '按${_periods[period]}统计作者播放量',
+                        ? '按${kRankPeriods[period]}统计作者收到的小水滴'
+                        : '按${kRankPeriods[period]}统计作者播放量',
                     style: const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
@@ -9073,6 +9111,12 @@ class LibraryRankPage extends StatefulWidget {
 }
 
 class _LibraryRankPageState extends State<LibraryRankPage> {
+  /// 榜单周期。与作者榜共用 [kRankPeriods] 的文字。
+  ///
+  /// 此前这一页没有周期：从「排行榜」点进来，周期那排 chip 整排消失，
+  /// 同一件「看排行」的事在两个页面是两套控件。周期是**榜单口径**的名字，
+  /// 显示在哪一份数据上就必须和哪一份数据同口径。
+  String period = 'week';
   String metric = 'play';
   List<LibraryRankRow> rows = [];
   int skipped = 0;
@@ -9166,6 +9210,16 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   }
 
 
+  /// 换周期：行数据与周期同口径，必须重新取数（指标切换只重排，不重取）。
+  void _setPeriod(String p) {
+    if (period == p) return;
+    setState(() {
+      period = p;
+      loading = true;
+    });
+    load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -9175,6 +9229,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         const HomeAction(),
       ]),
       body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: RankPeriodBar(period: period, onChanged: _setPeriod),
+        ),
         HorizontalChipBar(
           children: [
             ChoiceChip(
@@ -9217,7 +9275,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                     // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
                     // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
                     // 换个设备看同一份榜单还会怀疑数据不一致。
-                    ' · 统计来自服务端',
+                    ' · 统计来自服务端'
+                    // 周期条不再只是装饰：服务端统计目前是全量口径，就必须
+                    // 在这一行说清，不能让用户以为「周榜」的数字只算这一周。
+                    ' · ${kRankPeriods[period]}（当前为服务端全量口径）',
                     style: const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
