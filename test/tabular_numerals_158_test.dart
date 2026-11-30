@@ -24,9 +24,13 @@ void main() {
     final offenders = <String>[];
     for (final e in Directory('lib').listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
-      if (e.path == 'lib/text_numerals.dart') continue;
+      // 路径分隔符必须归一：Windows CI 上 `e.path` 是 `lib\text_numerals.dart`，
+      // 与 `lib/text_numerals.dart` 比不中——于是出口文件自己被当成违规文件，
+      // 同一个测试在 Android/iOS 绿、Windows 红。与 0.9.407 那次同一类问题。
+      final path = e.path.replaceAll('\\', '/');
+      if (path == 'lib/text_numerals.dart') continue;
       if (e.readAsStringSync().contains('FontFeature.tabularFigures')) {
-        offenders.add(e.path);
+        offenders.add(path);
       }
     }
     expect(offenders, isEmpty,
