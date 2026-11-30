@@ -10079,8 +10079,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   ///
   /// 先按目标下标把分页扩到看得见那一项，再滚——`_shown` 只增不减，
   /// 滚到末尾再往下的字母会自然停在最后一页底部（`animateTo` 自己夹紧）。
-  void _jumpToLetter(
-      String letter, Map<String, int> starts, double viewportWidth) {
+  void _jumpToLetter(String letter, Map<String, int> starts,
+      double viewportWidth, bool hasIndexBar) {
     final idx = starts[letter];
     if (idx == null) return;
     // 目标项必须已经在渲染窗口里，滚过去才有东西可落到那一行：
@@ -10094,7 +10094,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       index: idx,
       viewportWidth: viewportWidth,
       maxScrollExtent: max,
-      paddingRight: authorGridPadRight(hasIndexBar: true),
+      paddingRight: authorGridPadRight(hasIndexBar: hasIndexBar),
     );
     if (!_scroll.hasClients) return;
     _scroll.animateTo(target,
@@ -10390,7 +10390,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                                       letters: letters,
                                       width: kAuthorIndexBarWidth,
                                       onLetter: (l) => _jumpToLetter(
-                                          l, starts, cons.maxWidth),
+                                          l, starts, cons.maxWidth, hasIndexBar),
                                     ),
                                   ),
                               ]);

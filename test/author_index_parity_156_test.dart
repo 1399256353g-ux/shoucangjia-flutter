@@ -63,7 +63,22 @@ void main() {
         reason: '网格内边距必须按索引条是否可见分档');
     final jump = window(mainSrc, 'void _jumpToLetter(');
     expect(jump.contains('authorGridOffsetForIndex'), isTrue);
-    expect(jump.contains('authorGridPadRight(hasIndexBar: true)'), isTrue);
+    // 0.9.416：跳转偏移里的右内边距必须与网格同一档，不能再写死 true——
+    // 写死时无索引条的小作者集也按「有 28dp 条带」算，滚到的行偏右一档。
+    expect(jump.contains('authorGridPadRight(hasIndexBar: hasIndexBar)'),
+        isTrue,
+        reason: '跳转偏移的右内边距必须来自同一分档参数');
+    expect(mainSrc.contains('authorGridPadRight(hasIndexBar: true)'), isFalse,
+        reason: '右内边距分档只能有一个口子');
+    expect(
+        mainSrc.contains(
+            'l, starts, cons.maxWidth, hasIndexBar)'),
+        isTrue,
+        reason: '索引条回调把可见性传进跳转');
+    final sig = mainSrc.substring(
+        mainSrc.indexOf('void _jumpToLetter('),
+        mainSrc.indexOf('void _jumpToLetter(') + 120);
+    expect(sig.contains('bool hasIndexBar'), isTrue);
   });
 
   test('内边距分档与既有常量同源', () {
