@@ -20,6 +20,7 @@ import 'loading_view.dart';
 import 'api_timeout.dart';
 import 'text_styles.dart';
 import 'ui_copy.dart';
+import 'unit_library.dart' show parseNodesPayload;
 
 /// 文件结构列表：把库里所有文件夹平铺成可折叠的树，
 /// 供 owner 指定「节点文件夹」（单元库）。
@@ -299,8 +300,10 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
       }
       topName = TopNodeName.current;
       topRel = '${top is Map ? (top['rel'] ?? '') : ''}';
-      final serverNodes =
-          [for (final e in listOf(j['nodes'])) '$e'];
+      // 归一化只有 `parseNodesPayload` 一处：此前这里用 `'$e'` 裸拼，服务端
+      // 下发 `{id,rel,name}` 对象时会被拼成 `{rel: ...}`，行上的勾选与「已保存
+      // 副本」全对不上。
+      final serverNodes = parseNodesPayload(j).rels;
       nodes
         ..clear()
         ..addAll(serverNodes);
@@ -418,11 +421,29 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
   }
 
   /// 刷新前先确认：避免把未保存的勾选一并刷掉。
+  ///
+  /// 确认之后只重读目录树，**不回滚勾选**：`_load` 用服务端返回的那份覆盖
+  /// `nodes`（以及 `saved`），用户选「放弃改动」刷新后旧勾选仍留在界面上，
+  /// 但「保存」按钮已经变灰（`dirty` 为假，磁盘上并没有这些节点）。
+  /// 取舍：刷新＝只看一遍最新目录，编辑状态由用户显式改；真正想丢弃勾选
+  /// 要重开页面（那时 `nodes` 才从服务端重建）。
   Future<void> _refresh() async {
     if (loading || saving) return;
     if (!await _confirmDiscard('刷新')) return;
     if (!mounted) return;
+    final keepNodes = Set<String>.of(nodes);
     await _load();
+    if (!mounted || loading) return;
+    if (keepNodes.length != saved.length ||
+        !keepNodes.every(saved.contains)) {
+      // 刷新途中服务端那份变了：以刚读到的为准，不再把旧勾选写回去。
+      return;
+    }
+    setState(() {
+      nodes
+        ..clear()
+        ..addAll(keepNodes);
+    });
   }
 
   void _toggleExpand(String rel) {
