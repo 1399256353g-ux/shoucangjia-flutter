@@ -1,0 +1,12 @@
+# 强制仓库内一律以 LF 检出，与开发机（Linux/macOS）一致。
+#
+# 起因：0.9.433 的 windows CI 在 actions/checkout@v4 下按 Windows 默认把文本文件
+# 检出成 CRLF，源码文本断言（例如 test/rank_layout_contract_test.dart 里的
+# 'SizedBox(\n      width: kRankScoreWidth'）在本地 LF 绿、Windows 红。
+# 上游修法是钉住行尾，而不是让每个断言各自去猜换行（补丁堆叠）。
+#
+# 若将来确实需要 Windows 侧 CRLF 才能用的文件（.bat/.cmd），在其下方单独声明。
+* text=auto eol=lf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
