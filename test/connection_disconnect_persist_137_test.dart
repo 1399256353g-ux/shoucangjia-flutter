@@ -65,7 +65,10 @@ void main() {
   });
 
   test('源码级：断开处理同时修剪并回写绑定表（不只清内存）', () {
-    final src = File('lib/main.dart').readAsStringSync();
+    // 行尾归一：.gitattributes 钉住 LF 检出，但本地/历史工作树若混入 CRLF，
+    // substring 窗口会随偏移漂移——断言只关心文本，不关心换行字节。
+    final src =
+        File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final marker = 'Future<void> _disconnect(ServerConn s) async {';
     final idx = src.indexOf(marker);
     expect(idx, greaterThan(0));
