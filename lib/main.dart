@@ -183,6 +183,7 @@ import 'unit_fraction.dart';
 import 'loading_view.dart';
 import 'status_color.dart';
 import 'text_styles.dart';
+import 'text_numerals.dart';
 
 /// `encodeMediaPath` 的唯一实现在 `media_path.dart`；main.dart 继续转发，
 /// 免得既有 import 点（含测试）全部改路径。
@@ -15481,7 +15482,8 @@ class _PlayerPageState extends State<PlayerPage>
             width: 30,
             child: Text(volumePercentShown(volume, muted: muted).toString(),
                 textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                style: withTabularNumerals(
+                    const TextStyle(fontSize: 10, color: Colors.white54))),
           ),
         ]),
       );
@@ -15714,8 +15716,8 @@ class _PlayerPageState extends State<PlayerPage>
                       '${chapterLabel(workChapters(w)[_chapter.clamp(0, chapters - 1)], _chapter)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 10.5, color: Colors.lightBlueAccent)),
+                      style: withTabularNumerals(const TextStyle(
+                          fontSize: 10.5, color: Colors.lightBlueAccent))),
                 ),
               Row(children: [
                 Text(
@@ -15726,9 +15728,12 @@ class _PlayerPageState extends State<PlayerPage>
                             ? '${(dragging && dragPic != null ? dragPic! : idx) + 1}/${pics.length}'
                             : ''),
                     // P0 §3：非全屏时间 11px tabular / 白 90%。
+                    // L14：全屏时间与下排计数用同一 11px 等宽数字，
+                    // 缩小成 10px 会让它与下面的「n / N」字宽不齐。
                     style: fs
-                        ? const TextStyle(fontSize: 10, color: Colors.white60)
-                        : kProgressTimeStyle),
+                        ? kProgressTimeStyle
+                        : kProgressTimeStyle.copyWith(
+                            color: kProgressTimeColor)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: LayoutBuilder(builder: (ctx, cons) {
@@ -15749,11 +15754,11 @@ class _PlayerPageState extends State<PlayerPage>
                 const SizedBox(width: 8),
                 Text('${cur + 1} / ${widget.works.length}',
                     style: fs
-                        ? const TextStyle(fontSize: 10, color: Colors.white54)
-                        : const TextStyle(
+                        ? const TextStyle(
                             fontSize: kProgressTimeFontSize,
-                            color: Color(0xB3FFFFFF),
-                            fontFeatures: [FontFeature.tabularFigures()])),
+                            color: Color(0xFFEEEEEE),
+                            fontFeatures: kTabularNumerals)
+                        : kProgressTimeStyle),
               ]),
             ]),
           ),
@@ -19534,10 +19539,8 @@ class _AuthorPageState extends State<AuthorPage> {
                             key: const ValueKey('author-platform-uid'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 11,
-                                color: Colors.grey,
-                                fontFeatures: [FontFeature.tabularFigures()]),
+                            style: withTabularNumerals(const TextStyle(
+                                fontSize: 11, color: Colors.grey)),
                           ),
                         ),
                         InkWell(

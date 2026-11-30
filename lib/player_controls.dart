@@ -14,6 +14,7 @@ import 'playback_prefs.dart' show clampSpeed;
 import 'media_path.dart' show stripMediaSuffix;
 import 'rel_path.dart' show lastRelName;
 import 'unit_fraction.dart';
+import 'text_numerals.dart';
 
 /// 屏幕方向（只区分竖屏/横屏，横屏两向都接受）。
 enum ScreenMode { portrait, landscape }
@@ -413,14 +414,14 @@ StageProgressMetrics stageProgressMetrics({required bool pressed}) =>
 const TextStyle kProgressTimeStyle = TextStyle(
   fontSize: kProgressTimeFontSize,
   color: kProgressTimeColor,
-  fontFeatures: [FontFeature.tabularFigures()],
+  fontFeatures: kTabularNumerals,
 );
 
 /// §3 拖动气泡：12px、#CC000000、圆角 6dp。
 const TextStyle kSeekBubbleTextStyle = TextStyle(
   fontSize: kSeekBubbleFontSize,
   color: Colors.white,
-  fontFeatures: [FontFeature.tabularFigures()],
+  fontFeatures: kTabularNumerals,
 );
 
 /// §6 左上角图标：24dp、间距 12dp、无背景圆、按压 white24 + scale 0.92/120ms。
@@ -904,11 +905,8 @@ class ScrubBar extends StatelessWidget {
                       color: kSeekBubbleColor,
                       borderRadius: BorderRadius.circular(kSeekBubbleRadius),
                     ),
-                    child: Text(timeLabel,
-                        style: kSeekBubbleTextStyle
-                            .copyWith(fontFeatures: const [
-                          FontFeature.tabularFigures()
-                        ])),
+                    // 气泡样式本身已带等宽数字，这里不再二次 copyWith。
+                    child: Text(timeLabel, style: kSeekBubbleTextStyle),
                   )),
                 ),
             ],
