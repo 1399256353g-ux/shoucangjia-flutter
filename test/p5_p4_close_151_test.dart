@@ -35,6 +35,16 @@ void main() {
       expect(DisconnectedPrefs.decode(s), <String>['srv-2', 'srv-1']);
     });
 
+    test('表的规范形只有一处：去空白、丢空串、按首次出现去重', () {
+      // 写侧此前自己手写了去重循环，读侧 decode 却原样保留重复项——
+      // 同一条连接断连两次，表里就出现两条，读到的「断连条数」与真实
+      // 连接数对不上。现在 canonical 是唯一出口，两侧都过它。
+      const raw = '["srv-1"," srv-1 ","srv-2","srv-1",""," "]';
+      expect(DisconnectedPrefs.decode(raw), <String>['srv-1', 'srv-2']);
+      expect(jsonDecode(DisconnectedPrefs.encode(<String>[' srv-1', 'srv-2', 'srv-1'])),
+          <String>['srv-1', 'srv-2']);
+    });
+
     test('有断连记录 → 旧三键一律落空；没有 → 原样保留', () {
       final cleared = DisconnectedPrefs.legacyAfterDisconnect(
         disconnectedIds: <String>['srv-1'],

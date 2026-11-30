@@ -2177,17 +2177,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// 记下一条已断连的连接，并把旧的单连接三键按 [DisconnectedPrefs] 的判定落盘。
+  ///
+  /// 去重不在这里做：表的规范形（去空白、丢空串、按首次出现去重）只有
+  /// [DisconnectedPrefs.canonical] 一处，`encode` 写盘前已经过它。
   Future<void> _rememberDisconnected(String id) async {
     final ids = <String>[
       ...DisconnectedPrefs.decode(
           await readPrefString(DisconnectedPrefs.key)),
       id,
     ];
-    final uniq = <String>[];
-    for (final x in ids) {
-      if (!uniq.contains(x)) uniq.add(x);
-    }
-    await savePrefString(DisconnectedPrefs.key, DisconnectedPrefs.encode(uniq));
+    await savePrefString(DisconnectedPrefs.key, DisconnectedPrefs.encode(ids));
   }
 
   /// P5：重新连上一条连接时把它的断连记号去掉。

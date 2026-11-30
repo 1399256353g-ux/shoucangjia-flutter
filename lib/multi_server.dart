@@ -683,19 +683,39 @@ class DisconnectedPrefs {
   static const key = 'servers_disconnected_v1';
 
   /// 解析；坏数据/空表都返回空列表（不抛异常）。
-  static List<String> decode(String? raw) {
+  ///
+  /// 表的**规范形**在这里定：去空白、丢空串、按首次出现顺序去重。
+  /// 此前只有写侧（`_rememberDisconnected`）自己手写了去重循环，而
+  /// `decode` 原样保留重复项——同一条连接断连两次就可能在表里出现两次，
+  /// 读的那一方看到的「断连条数」与真实连接数对不上。现在读/写两侧
+  /// 共用 [canonical]，任何调用点都不再各自去重。
+  static List<String> decode(String? raw) =>
+      canonical(decodeRaw(raw));
+
+  /// 同 [decode]，但不净化——只给 [canonical] 内部用。
+  static List<String> decodeRaw(String? raw) {
     final j = decodePrefJson(raw);
     if (j is! List) return const <String>[];
     return <String>[
       for (final e in j)
-        if (e is String && e.trim().isNotEmpty) e.trim(),
+        if (e is String) e,
     ];
   }
 
-  static String encode(Iterable<String> ids) => jsonEncode(<String>[
-        for (final id in ids)
-          if (id.trim().isNotEmpty) id.trim(),
-      ]);
+  /// 表的规范形：去空白、丢空串、按首次出现顺序去重（唯一实现）。
+  static List<String> canonical(Iterable<String> ids) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final id in ids) {
+      final t = id.trim();
+      if (t.isEmpty) continue;
+      if (seen.add(t)) out.add(t);
+    }
+    return out;
+  }
+
+  static String encode(Iterable<String> ids) =>
+      jsonEncode(canonical(ids));
 
   /// 断连后「旧的单连接三个键」应当落成什么：有断连记录就是全空，
   /// 否则原样返回。唯一判定——调用方不自己比 id。
