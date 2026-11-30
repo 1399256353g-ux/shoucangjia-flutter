@@ -120,7 +120,7 @@ void main() {
         // 只扫**代码行**：注释里出现 `pathFor(name)` 是在解释为什么不能那样
         // 写（本批的改动注释就提到它），不该被当成违规。
         final code = _src(f)
-            .split('\n')
+            .split(RegExp(r'\r?\n'))
             .where((l) => !l.trimLeft().startsWith('//'))
             .join('\n');
         // 允许的形态：`pathFor(widget.name, uid: platformUid)`（作者主页，
@@ -142,7 +142,7 @@ void main() {
 
     test('头像索引的读写同一条归一规则（不再一处原样、一处裸名）', () {
       final main = _src('lib/main.dart')
-          .split('\n')
+          .split(RegExp(r'\r?\n'))
           .where((l) => !l.trimLeft().startsWith('//'))
           .join('\n');
       // 读出侧只允许走 `_authorAvatarOf`，不得再出现直查。
@@ -243,7 +243,7 @@ void main() {
         'lib/rel_path.dart',
       ]) {
         final code = _src(f)
-            .split('\n')
+            .split(RegExp(r'\r?\n'))
             .where((l) => !l.trimLeft().startsWith('//'))
             .join('\n');
         expect(code.contains("lastIndexOf('/')"), isFalse,
