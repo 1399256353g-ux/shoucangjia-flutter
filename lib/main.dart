@@ -413,6 +413,23 @@ class Cfg {
       '${baseFor(lib)}${encodeMediaPath(media(p, lib: lib))}';
 }
 
+/// 给封面地址追加缓存击穿参数。
+///
+/// owner 2026-11-30：手动设置封面不立刻生效、刷新也不行，只有从「过往使用」
+/// 里选最新那张才生效。两层原因缺一不可：
+///  1. 卡片封面 URL 由 coverVersion/coverExt 拼出，这两个字段来自已加载的
+///     库树快照；上传后快照不重拉，URL 一个字都不变；
+///  2. 即便重拉了，文件名不变时 URL 相同，仍命中 Flutter 图片缓存。
+///
+/// 「过往使用」生效是因为每个版本地址都不同。这里用同一招：把全局
+/// coverRevision 拼进查询串，revision 一变地址就变。
+String withCoverRev(String url) {
+  if (url.isEmpty) return url;
+  final rev = coverRevision.value;
+  if (rev <= 0) return url;
+  return withQueryParam(url, 'cr', '$rev');
+}
+
 final cfg = Cfg();
 
 /// 应用版本（运行时读取，避免像以前那样硬编码成 0.9.0）。
@@ -561,7 +578,17 @@ Future<CoverUploadResult> uploadCoverFromPicker({
     libId: libId,
     unitRel: unitRel,
   );
-  if (r.ok) coverRevision.value++;
+  if (r.ok) {
+    // owner 2026-11-30：手动设置封面不生效。根因是**数据不重拉**，不是上传失败：
+    // 卡片封面 URL 由库树快照里的 coverVersion/coverExt 拼出，那两个字段来自
+    // 已加载的 `LibMeta` 缓存；只 bump 一个 revision，首页 `load()` 立刻命中
+    // 同一份过期快照，URL 一字不变，图片缓存原样返回 → 屏幕上没有任何变化。
+    // 而「过往使用」是直接给绝对地址的另一条链路，所以那边能生效。
+    // 顺序不能反：先作废旧数据，再通知重建。
+    DiziCache.evictLib(libId);
+    LibMeta.invalidate(libId);
+    coverRevision.value++;
+  }
   return r;
 }
 
@@ -6345,7 +6372,7 @@ class _LibraryPageState extends State<LibraryPage> {
       );
       return '';
     }
-    return cfg.mediaUrl(hit.path, lib: b.id);
+    return withCoverRev(cfg.mediaUrl(hit.path, lib: b.id));
   }
 
   /// 0.9.9 自动生成规则：单元库取整棵子树里本机播放量最高的基础库。
@@ -6819,8 +6846,8 @@ class _LibraryPageState extends State<LibraryPage> {
   String _topNodeCoverUrl(UnitLibrary u) {
     // 手动指针的解析（trim / 取库段 / 路由）只有 `lib_cover.manualCoverUrl`
     // 一处（单元库卡片与单元库页也走它）。
-    final manual = manualCoverUrl(u.node.coverUrl,
-        build: (path, libId) => cfg.mediaUrl(path, lib: libId));
+    final manual = withCoverRev(manualCoverUrl(u.node.coverUrl,
+        build: (path, libId) => cfg.mediaUrl(path, lib: libId)));
     if (manual.isNotEmpty) return manual;
     // 第二级（自定义 `_cover/`）也走同一个入口：单元库的 `_cover/` 在节点目录
     // 下（`resolveUnitCover` 包住 rel 的语义），避免这段顺序成为第三份手写链。
@@ -6830,15 +6857,15 @@ class _LibraryPageState extends State<LibraryPage> {
       ext: u.node.coverExt,
     );
     if (hit.path.isEmpty) return '';
-    return cfg.mediaUrl(hit.path, lib: u.coverLib?.id);
+    return withCoverRev(cfg.mediaUrl(hit.path, lib: u.coverLib?.id));
   }
 
   /// L5-C：单元库封面。
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
-    final manual = manualCoverUrl(u.node.coverUrl,
-        build: (path, libId) => cfg.mediaUrl(path, lib: libId));
+    final manual = withCoverRev(manualCoverUrl(u.node.coverUrl,
+        build: (path, libId) => cfg.mediaUrl(path, lib: libId)));
     if (manual.isNotEmpty) return manual;
     // owner 2026-11-21：单元库以前只传 firstThumb（服务端 `fc`，常指向视频），
     // 从没把「爬虫封面 cv」传进来 —— 而 cv 才是真正有图片的那条链路。
@@ -6860,10 +6887,10 @@ class _LibraryPageState extends State<LibraryPage> {
       // 子树第一张作品封面按所属基础库路由；自定义 `_cover/` 保持原解析。
       final custom = hit.source == CoverSource.custom;
       final fc = _firstFcOfUnit(u);
-      return custom
+      return withCoverRev(custom
           ? cfg.mediaUrl(hit.path)
           : cfg.mediaUrl(hit.path,
-              lib: fc != null && hit.path == fc.path ? fc.lib : null);
+              lib: fc != null && hit.path == fc.path ? fc.lib : null));
     }
     // 自动生成：整棵子树里本机播放量最高的基础库，走该基础库完整封面链
     // （手动 > 爬虫 > 自动），并按基础库所属连接解析媒体地址。
