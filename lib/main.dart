@@ -4004,6 +4004,9 @@ class _AuthorGradeSettingsPageState extends State<AuthorGradeSettingsPage> {
     // 先用本机只读缓存立即出图，再向服务端确认一次。
     await AuthorGrade.load();
     final ok = await syncAuthorGradeFromServer();
+    // 重建：本页数值/配色直接读 AuthorGrade 静态字段；不重建时页面停在进页
+    // 那一刻的值，点「刷新」后只有提示条变化，配置看起来没生效。
+    if (mounted) setState(() {});
     if (!mounted) return;
     setState(() {
       _ready = true;
