@@ -141,19 +141,34 @@ void main() {
           reason: '旧形态：串行 for + 两次 await');
     });
 
-    test('先到先得的四个字段仍按 _libs 顺序写', () {
+    test('uid / primaryLib 仍按 _libs 顺序先到先得', () {
       final main = _code('lib/main.dart');
       final body = _body(main, 'final perLib = <List<Map<String, dynamic>>>[];',
           'works = mergeAuthorWorks(perLib);');
-      // mapConcurrent 保序 → 顺序遍历就是把「先到先得」写清楚。
       expect(body.contains('for (final f in fetched)'), isTrue);
       expect(body.contains('if (!f.ok) continue;'), isTrue);
       expect(body.contains('if (platformUid.isEmpty) platformUid = f.uid;'),
           isTrue);
-      expect(body.contains('if (bio.isEmpty) bio = f.bio;'), isTrue);
-      expect(body.contains('if (av.isEmpty) av = f.av;'), isTrue);
       expect(body.contains('if (primaryLib.isEmpty) primaryLib = f.lib;'),
           isTrue);
+      // 0.9.430：头像与简介**不再是**先到先得。
+      expect(body.contains('if (bio.isEmpty) bio = f.bio;'), isFalse,
+          reason: '简介必须取最优最新，不能按遍历顺序取第一个');
+      expect(body.contains('if (av.isEmpty) av = f.av;'), isFalse,
+          reason: '头像必须取最优最新，实测 46 位多库作者各库头像不同');
+    });
+
+    test('头像/简介按「最优最新」合并（手动 > 爬虫，同级比时间）', () {
+      final main = _code('lib/main.dart');
+      final body = _body(main, 'final perLib = <List<Map<String, dynamic>>>[];',
+          'works = mergeAuthorWorks(perLib);');
+      // 头像：手动优先，同级比时间。
+      expect(body.contains('avManualBest'), isTrue);
+      expect(body.contains('avAtBest'), isTrue);
+      // 简介：manual > crawler，同级比时间。
+      expect(body.contains("bioSrcBest == 'manual'"), isTrue,
+          reason: '简介优先级必须显式写出来，不能靠遍历顺序');
+      expect(body.contains('bioAtBest'), isTrue);
     });
 
     test('访问上报只对真的取到作品的库发', () {

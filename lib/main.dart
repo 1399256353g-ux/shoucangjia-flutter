@@ -18599,12 +18599,28 @@ class _AuthorLibFetch {
   final String bio;
   final String av;
 
+  /// 本库头像的「最优最新」判据（服务端下发）。
+  ///
+  /// owner 2026-11-30：多库作者的头像必须取最优最新。实测 97 位多库作者里
+  /// 有 46 位的头像在各库并不相同，旧代码 `if (av.isEmpty) av = f.av` 取的是
+  /// **遍历到的第一个库**，于是用户改了另一个库的头像，作者页永远不会变。
+  final bool avManual;
+  final int avAt;
+
+  /// 简介的判据（手动 > 爬虫，同级比时间）。
+  final String bioSrc;
+  final int bioAt;
+
   const _AuthorLibFetch({
     required this.lib,
     required this.works,
     required this.uid,
     required this.bio,
     required this.av,
+    this.avManual = false,
+    this.avAt = 0,
+    this.bioSrc = '',
+    this.bioAt = 0,
   }) : ok = true;
 
   const _AuthorLibFetch.failed(this.lib)
@@ -18612,7 +18628,11 @@ class _AuthorLibFetch {
         works = const <Map<String, dynamic>>[],
         uid = '',
         bio = '',
-        av = '';
+        av = '',
+        avManual = false,
+        avAt = 0,
+        bioSrc = '',
+        bioAt = 0;
 }
 
 class AuthorPage extends StatefulWidget {
@@ -19165,6 +19185,10 @@ class _AuthorPageState extends State<AuthorPage> {
         if (d.statusCode != 200) return _AuthorLibFetch.failed(lib);
         final m = jsonOf(d);
         // 本库作品打上 `_lib` 后整批交给合并器；去重与顺序由它保证。
+        //
+        // 头像/简介的「最优最新」判据取自**本库索引**（服务端已下发）：
+        // `avManual` 表示本库是否设了手动头像，`avAt` 是它的时间；
+        // 简介用 `src`（manual/crawler）与 `srcAt`。
         return _AuthorLibFetch(
           lib: lib,
           works: [
@@ -19174,18 +19198,61 @@ class _AuthorPageState extends State<AuthorPage> {
           uid: '${info['uid'] ?? ''}'.trim(),
           bio: '${m is Map ? (m['bio'] ?? '') : ''}',
           av: '${m is Map ? (m['av'] ?? '') : ''}',
+          avManual: boolOf(info['avManual']),
+          avAt: intOf(info['avAt']),
+          bioSrc: '${info['src'] ?? ''}'.trim(),
+          bioAt: intOf(info['srcAt']),
         );
       } catch (_) {
         return _AuthorLibFetch.failed(lib);
       }
     });
     final perLib = <List<Map<String, dynamic>>>[];
+    // owner 2026-11-30：头像/简介改为「最优最新」，不再先到先得。
+    //
+    // 旧写法 `if (av.isEmpty) av = f.av` 取的是**遍历到的第一个库**。实测
+    // 97 位多库作者里有 46 位的头像在各库并不相同，于是用户改了另一个库的
+    // 头像后，作者页永远停在最早那个——看起来就是「合并了但头像没合并」。
+    //
+    // 判据由服务端下发（仅在 `?lib=<库>` 的按库索引里有）：
+    //   头像： avManual（本库是否手动） > avAt（时间）
+    //   简介： src == manual 优先 > srcAt（时间）
+    bool hasAv = false;
+    bool hasBio = false;
+    bool avManualBest = false;
+    int avAtBest = 0;
+    String bioSrcBest = '';
+    int bioAtBest = 0;
     for (final f in fetched) {
       if (!f.ok) continue;
       if (platformUid.isEmpty) platformUid = f.uid;
-      if (bio.isEmpty) bio = f.bio;
-      if (av.isEmpty) av = f.av;
       if (primaryLib.isEmpty) primaryLib = f.lib;
+      // 头像：手动优先，同级比时间，都没时间时先到先得。
+      if (f.av.trim().isNotEmpty) {
+        final better = !hasAv ||
+            (f.avManual != avManualBest
+                ? f.avManual
+                : f.avAt > avAtBest);
+        if (better) {
+          av = f.av;
+          hasAv = true;
+          avManualBest = f.avManual;
+          avAtBest = f.avAt;
+        }
+      }
+      // 简介：manual > crawler，同级比时间。
+      if (f.bio.trim().isNotEmpty) {
+        final candManual = f.bioSrc == 'manual';
+        final curManual = bioSrcBest == 'manual';
+        final better = !hasBio ||
+            (candManual != curManual ? candManual : f.bioAt > bioAtBest);
+        if (better) {
+          bio = f.bio;
+          hasBio = true;
+          bioSrcBest = f.bioSrc;
+          bioAtBest = f.bioAt;
+        }
+      }
       perLib.add(f.works);
       postStat('visit', widget.name, lib: f.lib);
     }
