@@ -46,15 +46,17 @@ void main() {
   test('契约3：封面地址带 revision 查询串', () {
     final before = coverRevision.value;
     final base = 'http://h/api/media?p=a.jpg';
-    final zero = withCoverRev(base);
-    coverRevision.value = before + 7;
+    // 不假设全局初值：别的用例可能已经把它推高（CI 上实测到过 -1）。
+    // 先归零验证「未改过时不加参数」，再设确定正值验证地址确实带 cr。
+    coverRevision.value = 0;
+    expect(withCoverRev(base), base, reason: 'revision 为 0 时不加参数');
+    expect(withCoverRev(''), '');
+    coverRevision.value = 7;
     final bumped = withCoverRev(base);
-    expect(zero, base, reason: 'revision 为 0 时不加参数，保持地址干净');
     expect(bumped, isNot(base));
-    expect(bumped.contains('cr=${before + 7}'), isTrue);
+    expect(bumped.contains('cr=7'), isTrue);
     expect(bumped.contains('p=a.jpg'), isTrue, reason: '原有参数不能丢');
     coverRevision.value = before;
-    expect(withCoverRev(''), '');
   });
 
   test('契约4：LibMeta.invalidate(lib) 可调用且不抛', () {
