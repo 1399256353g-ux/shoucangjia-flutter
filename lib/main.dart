@@ -9631,11 +9631,16 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     _loadSort();
     load();
     _scroll.addListener(_maybeLoadMore);
+    // 回调槽各占用一个：重排（_onSharedFilter）与重建（_rebuildForFilter）
+    // 必须由页面自己挂，走 `ValueListenableBuilder` 会让前者被顶掉。
+    authorFilter.addListener(_onSharedFilter);
+    authorFilter.addListener(_rebuildForFilter);
   }
 
   @override
   void dispose() {
     authorFilter.removeListener(_onSharedFilter);
+    authorFilter.removeListener(_rebuildForFilter);
     syncTimer?.cancel();
     _scroll.removeListener(_maybeLoadMore);
     _scroll.dispose();
@@ -9646,6 +9651,17 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   void _onSharedFilter() {
     if (!mounted) return;
     setState(() => _applyOrder());
+  }
+
+  /// 筛选变了，字母条要跟着可见作者重算。
+  ///
+  /// `_applyOrder` 只换 `_ordered`，不会触发重建：筛选后列表、命中计数、
+  /// 摘要文字会停在旧值——与「筛选坏了」是同一种观感，只是慢半拍。
+  /// 本页的字母条/分页都在 build 里由 `_ordered` 现算，所以这一次重建
+  /// 同时把条带宽度、索引分组、可见项数一起对齐，不必再单独同步条带。
+  void _rebuildForFilter() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   /// 作者是否命中当前筛选。
@@ -10417,14 +10433,23 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   // 搜索页一直有筛选；用户按媒体库筛完再进总览，条件不见了
                   // ——看起来就是「筛选坏了」。三页共用同一份 `authorFilter`，
                   // 入口也必须三页都有，否则某一页永远只能看全量。
-                  AuthorFilterBar(
-                    filter: authorFilter.value,
+                  //
+                  // 0.9.422：本页要挂**两个**监听器（筛选重算列表、筛选变空时
+                  // 折叠字母条），所以必须用 `addListener`/`removeListener` ——
+                  // `ValueListenableBuilder` 只给一个回调槽，第一份监听在它挂载
+                  // 的那一刻就被顶掉。这里不抽「筛选栏 + 摘要」的新组件：
+                  // 推荐页/搜索页已有同形调用，三份合成一份是另一轮的事。
+                  ValueListenableBuilder<AuthorFilterState>(
+                    valueListenable: authorFilter,
+                    builder: (_, f, __) => AuthorFilterBar(
+                    filter: f,
                     onOpen: _openFilter,
                     onClear: authorFilter.clearAll,
-                    summary: authorFilter.value.isActive
-                        ? '${authorFilterSummary(authorFilter.value, _options)} · 命中 '
+                    summary: f.isActive
+                        ? '${authorFilterSummary(f, _options)} · 命中 '
                             '${_ordered.length}/${authors.length}'
                         : null,
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 8, 6),
