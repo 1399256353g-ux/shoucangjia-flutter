@@ -164,19 +164,38 @@ class WatchProgressStore {
   static final Map<String, ValueNotifier<int>> _keyRev =
       <String, ValueNotifier<int>>{};
 
-  /// 取某条作品的变更通知；键为空时退回全局 [revision]。
+  /// 取某条作品的变更通知；该条还没有记录时退回全局 [revision]。
   ///
-  /// 通知器按作品 id 惰性创建并随会话保留（单个对象极小，数量上限即浏览过的
-  /// 作品数），卡片卸载时 AnimatedBuilder 会自行摘掉监听。
+  /// 通知器**只**在 [record] / [markDone] 首次写入那条记录时创建（与 `_items`
+  /// 的键集合同源），[remove] 与 [flush] 淘汰时一并删除。不再在这里惰性新建：
+  /// 旧实现按「浏览过」创建，而消费方长按寻址、预取列表都会调用本方法，
+  /// 键集合因此比记录表大得多，且从未回收。缺项退回全局通知不会漏刷新——
+  /// 那一刻该条没有记录，卡片本来就不画进度层；等它第一次被写入时会先建
+  /// 通知器再 `++`（见 [_keyNotifierFor]），监听它的卡片仍会收到。
   static ValueListenable<int> listenable(String lib, String id) {
     final key = watchProgressKey(lib: lib, id: id);
     if (key.isEmpty) return revision;
+    return _keyRev[key] ?? revision;
+  }
+
+  /// 写入那条记录时创建（或取用）它的通知器；键为空时返回 null。
+  static ValueNotifier<int>? _keyNotifierFor(String key) {
+    if (key.isEmpty) return null;
     return _keyRev.putIfAbsent(key, () => ValueNotifier<int>(0));
   }
 
+  /// 记录已写入才调用：此时该条必然在表里，也就该有它自己的通知器。
+  /// 不在表里的键**不建**、也**不**退回全局 [revision]（键集合与记录表同源）。
   static void _bumpKey(String key) {
+    if (key.isEmpty || !_items.containsKey(key)) return;
+    _keyNotifierFor(key)?.value++;
+  }
+
+  /// 丢掉一条记录的全部会话痕迹：通知器与节流时间戳（两者与记录表同寿命）。
+  static void _forget(String key) {
     if (key.isEmpty) return;
-    _keyRev[key]?.value++;
+    _keyRev.remove(key)?.dispose();
+    _lastWriteAt.remove(key);
   }
 
   static Map<String, WatchProgress> _items = <String, WatchProgress>{};
@@ -190,6 +209,9 @@ class WatchProgressStore {
   static Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
+    // 真正读盘之前必然没有记录：把上一轮（或测试里）残留的影子键先丢掉，
+    // 否则覆盖写入的那些键就算「键还在表里」，影子表可能反过来长过记录表。
+    _syncAuxMaps();
     // 读盘只有 `readPrefString` 一处（缺键 / 读失败都是 null，解析层退化为空表）。
     _items = pruneWatchProgress(
         parseWatchProgress(await readPrefString(kWatchProgressPrefsKey)));
@@ -222,13 +244,20 @@ class WatchProgressStore {
         (positionMs - prev.positionMs).abs() >= 3000 ||
         (durationMs > 0 && prev.durationMs == 0);
     if (!shouldWrite) return;
-    _lastWriteAt[key] = now;
     _items[key] = WatchProgress(
       positionMs: positionMs,
       durationMs: durationMs > 0 ? durationMs : (prev?.durationMs ?? 0),
       done: watchedDone(positionMs: positionMs, durationMs: durationMs),
       updatedAt: now,
     );
+    // 立即淘汰：记录表的长度上限在写入点守住，而不是等下一次落盘。
+    // 旧实现只在 flush 里 prune——播放中每 3 秒一条、连看几条新作品，
+    // 内存与每次落盘的编码量会先涨上去，退出前还可能一条都没被淘汰。
+    _items = pruneWatchProgress(_items);
+    // 两张会话表都是记录表的影子：剪掉已经不在表里的键（含刚被淘汰的老记录）。
+    _syncAuxMaps();
+    _lastWriteAt[key] = now;
+    _keyNotifierFor(key);
     // 先更新数据再发通知，监听者重建时读到的是新值。
     _bumpKey(key);
     revision.value++;
@@ -247,6 +276,9 @@ class WatchProgressStore {
       done: true,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
+    _items = pruneWatchProgress(_items);
+    _syncAuxMaps();
+    _keyNotifierFor(key);
     _bumpKey(key);
     revision.value++;
     _scheduleFlush(immediate: true);
@@ -258,6 +290,7 @@ class WatchProgressStore {
     if (key.isEmpty || !_items.containsKey(key)) return;
     _items.remove(key);
     _bumpKey(key);
+    _forget(key);
     revision.value++;
     _scheduleFlush();
   }
@@ -279,8 +312,23 @@ class WatchProgressStore {
   /// 立即落盘。
   static Future<void> flush() {
     _items = pruneWatchProgress(_items);
+    _syncAuxMaps();
     return savePrefString(
         kWatchProgressPrefsKey, encodeWatchProgress(_items));
+  }
+
+  /// 记录表被淘汰（[pruneWatchProgress]）之后，让两张会话表跟着收缩。
+  ///
+  /// 淘汰的条目永远不会再被读到；留着它的通知器意味着下一张同名卡片可能
+  /// 先接到一个已经过时的计数器，留着它的时间戳则让 [record] 误判「3 秒内
+  /// 刚写过」而丢掉一次写入。两张表都只对现存记录有意义。
+  static void _syncAuxMaps() {
+    _keyRev.removeWhere((k, notifier) {
+      if (_items.containsKey(k)) return false;
+      notifier.dispose();
+      return true;
+    });
+    _lastWriteAt.removeWhere((k, _) => !_items.containsKey(k));
   }
 
   @visibleForTesting

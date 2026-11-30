@@ -88,20 +88,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
   });
 
-  test('listenable 按作品区分，空键退回全局', () {
-    final a = WatchProgressStore.listenable('L', 'a');
-    final b = WatchProgressStore.listenable('L', 'b');
+  // 0.9.417：通知器只随「有记录的作品」存在（旧断言固化的是「浏览过就建」，
+  // 那正是无界增长的来源：长按寻址、预取都会调用 listenable）。
+  test('listenable 按作品区分，无记录与空键都退回全局', () {
     final none = WatchProgressStore.listenable('', '');
-    expect(identical(a, b), isFalse);
     expect(identical(none, WatchProgressStore.revision), isTrue);
-    expect(identical(a, WatchProgressStore.listenable('L', 'a')), isTrue);
+    // 没有记录：不建通知器，退回全局。
+    final a = WatchProgressStore.listenable('L', 'a');
+    expect(identical(a, WatchProgressStore.revision), isTrue);
+    WatchProgressStore.record(
+        lib: 'L', id: 'a', positionMs: 9000, durationMs: 30000, force: true);
+    WatchProgressStore.record(
+        lib: 'L', id: 'b', positionMs: 9000, durationMs: 30000, force: true);
+    final a2 = WatchProgressStore.listenable('L', 'a');
+    final b2 = WatchProgressStore.listenable('L', 'b');
+    expect(identical(a2, b2), isFalse);
+    expect(identical(a2, WatchProgressStore.listenable('L', 'a')), isTrue);
   });
 
   test('写入只通知对应作品的通知器', () {
     var aTicks = 0;
     var bTicks = 0;
-    WatchProgressStore.listenable('L', 'a').addListener(() => aTicks++);
-    WatchProgressStore.listenable('L', 'b').addListener(() => bTicks++);
+    // 先写入 a（创建它自己的通知器），再挂监听；b 保持无记录。
+    WatchProgressStore.record(
+        lib: 'L', id: 'a', positionMs: 5000, durationMs: 30000, force: true);
+    // b 没有记录 → listenable 退回全局 revision，直接监听会把 A 的写入也算进来；
+    // 这里按「记录是否已存在」取通知器，只为验证「只通知对应作品」这件事。
+    void watch(String id, void Function() onTick) {
+      final l = WatchProgressStore.listenable('L', id);
+      if (identical(l, WatchProgressStore.revision)) return;
+      l.addListener(onTick);
+    }
+
+    watch('a', () => aTicks++);
+    watch('b', () => bTicks++);
 
     WatchProgressStore.record(
         lib: 'L', id: 'a', positionMs: 9000, durationMs: 30000, force: true);
