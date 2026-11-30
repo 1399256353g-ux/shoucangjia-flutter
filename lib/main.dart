@@ -10557,7 +10557,10 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                               onSelected: (_) => setState(() {
                                 sort = s.key;
                                 _applyOrder();
-                                _saveSort(s.key);
+                                // 存的是**值**不是键：`_loadSort` 按 `_sorts`
+                                // 的 value 校验，存键时恢复永远失败（选择看着生效，
+                                // 下次进页面仍回到「播放量」）。
+                                _saveSort(s.value);
                               }),
                             ),
                           ),
