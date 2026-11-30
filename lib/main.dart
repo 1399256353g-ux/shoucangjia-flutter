@@ -8420,6 +8420,16 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int _libEpoch = 0;
 
+  /// 「总刷新」两条探针共用的客户端（页面内复用、`dispose` 时关闭）。
+  /// 此前它们走 `http.get` 顶层函数，每次刷新各建一条连接池再丢掉。
+  final http.Client _refreshClient = http.Client();
+
+  @override
+  void dispose() {
+    _refreshClient.close();
+    super.dispose();
+  }
+
   /// 总刷新进行中：按钮转圈并禁用重复点击（防抖由 [kTotalRefreshCooldown]
   /// 与这个标志一起保证，不新增定时器）。
   bool _refreshing = false;
@@ -8443,7 +8453,7 @@ class _HomePageState extends State<HomePage> {
     setState(() => _refreshing = true);
     TotalRefreshOutcome? out;
     try {
-      out = await performTotalRefresh();
+      out = await performTotalRefresh(client: _refreshClient);
     } catch (e) {
       out = TotalRefreshOutcome(
           servers: 0, online: 0, libraries: 0, firstError: errorText(e));
@@ -8617,7 +8627,18 @@ class _HomePageState extends State<HomePage> {
 /// 顶部任务栏「总刷新」的实际编排：连接探活 → 库列表 → 封面缓存 → 作者索引。
 ///
 /// 只做编排，不做 UI；结果交给调用方决定怎么提示。
-Future<TotalRefreshOutcome> performTotalRefresh() async {
+///
+/// [client] 可注入（与缩图缓存诊断卡、五个项目页同一口径）：不传时两条
+/// 探针各走 `http.get` 顶层函数，各自建一条连接池再丢掉；页面持有并传入
+/// 自己的客户端，则在页面上一次刷新只开一条。
+Future<TotalRefreshOutcome> performTotalRefresh({http.Client? client}) async {
+  // 不传 client 时仍走顶层函数；两条调用点各自 `.timeout(...)`，这里与
+  // 注入路径一致地只负责发请求。契约（unit_conn_and_root_name_88）要求
+  // `http.get(...)` 后必须跟 `.timeout`，故在此也挂上同一档上限。
+  Future<http.Response> get(Uri uri, {Map<String, String>? headers}) => client == null
+      ? http.get(uri, headers: headers).timeout(kTimeoutRead)
+      : client.get(uri, headers: headers);
+
   List<ServerConn> servers = const <ServerConn>[];
   try {
     servers = liveServers(await loadServersFromPrefs(
@@ -8628,7 +8649,7 @@ Future<TotalRefreshOutcome> performTotalRefresh() async {
 
   Future<int> probe(ServerConn s) async {
     try {
-      final r = await http.get(Uri.parse(joinApiUrl(s.base, '/api/auth')), headers: {
+      final r = await get(Uri.parse(joinApiUrl(s.base, '/api/auth')), headers: {
         'Authorization': basicAuthHeader(s.user, s.pass),
       }).timeout(kTimeoutProbe);
       return r.statusCode;
@@ -8638,7 +8659,7 @@ Future<TotalRefreshOutcome> performTotalRefresh() async {
   }
 
   Future<int> countLibs(ServerConn s) async {
-    final r = await http.get(
+    final r = await get(
         Uri.parse(joinApiUrl(s.base, cacheBusted('/api/libraries.json'))),
         headers: {
           'Authorization': basicAuthHeader(s.user, s.pass),
