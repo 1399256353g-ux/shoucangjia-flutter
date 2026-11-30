@@ -1936,8 +1936,16 @@ class _SettingsPageState extends State<SettingsPage> {
     // 0.9.407：只要存在断连记录，旧的单连接三键一律落空——否则
     // `migrateLegacy` 会在「连接表为空」时按旧密码把断连那条重建出来。
     // 判定与写入同源（[DisconnectedPrefs.legacyAfterDisconnect]）。
-    final disconnected =
+    //
+    // 只承认「仍然存在的连接」的记号，并把剪过的表写回盘：删除连接后
+    // 它的死记号不会再把恢复路径永久堵死，别的入口也不必各自剪一次。
+    final stored =
         DisconnectedPrefs.decode(await readPrefString(DisconnectedPrefs.key));
+    final disconnected = _liveDisconnectMarks(stored);
+    if (disconnected.length != stored.length) {
+      await savePrefString(
+          DisconnectedPrefs.key, DisconnectedPrefs.encode(disconnected));
+    }
     final legacy = DisconnectedPrefs.legacyAfterDisconnect(
       disconnectedIds: disconnected,
       base: await readPrefString(ConnPrefsKeys.legacyBase) ?? '',
@@ -2148,14 +2156,24 @@ class _SettingsPageState extends State<SettingsPage> {
     //
     // 现在：断连 id 进 `servers_disconnected_v1`；只要它非空，旧三键就写成
     // 空串（判定只有 [DisconnectedPrefs.legacyAfterDisconnect] 一处）。
+    // 断连表只保留**仍然存在**的连接 id：死记号由 `_persist` 的同一处过滤
+    // 剪掉（[_liveDisconnectMarks]），这里不再第二次剪。
     await _rememberDisconnected(s.id);
-    // 同一服务端下还有别的库/连接时，它们的 id 才是「真正在用」的：
-    // 断连表只保留存活连接的 id，避免一条已删除连接的旧记号把旧三键
-    // 一直锁成空串（历史里删过一条连接、后来又重新连上时就会撞上）。
-    await _forgetDisconnected(s.id, keepOnly: {
-      for (final x in servers) x.id,
-    });
     await _persist();
+  }
+
+  /// 断连表里「仍然存在」的那些 id：指向已删除连接的记号一律不算。
+  ///
+  /// 这张表只有两个真实状态——某条现存连接处于断连、或没有。被删掉的连接
+  /// 永远不会重新连上，它的记号留在表里只会让旧三键永久落空（恢复路径被
+  /// 死记号堵死，`migrateLegacy` 也会拒绝补位）。剪枝是**读取时统一过滤**：
+  /// `_persist` 用它写旧三键，写回盘时也用它，写入点仍只有原来两个。
+  List<String> _liveDisconnectMarks(Iterable<String> ids) {
+    final live = {for (final x in servers) x.id};
+    return <String>[
+      for (final x in ids)
+        if (live.contains(x)) x,
+    ];
   }
 
   /// 记下一条已断连的连接，并把旧的单连接三键按 [DisconnectedPrefs] 的判定落盘。
@@ -2174,16 +2192,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// P5：重新连上一条连接时把它的断连记号去掉。
   ///
-  /// [keepOnly] 给出「当前仍然存在的连接 id」时，表里指向已不存在的连接的
-  /// 死记号一并剪掉：这张表的唯一作用是「表非空 → 旧三键落空」，一个永远
-  /// 不会重新连上的 id 留在里面等于把恢复路径永久堵死。剪枝不另立规则，
-  /// 就是同一张表的一次过滤。
-  Future<void> _forgetDisconnected(String id, {Set<String>? keepOnly}) async {
+  /// 指向已删除连接的记号不在这里剪，也没有别的调用点各自剪：那是
+  /// `_persist` 里 [_liveDisconnectMarks] 的一次统一过滤。
+  Future<void> _forgetDisconnected(String id) async {
     final ids = DisconnectedPrefs.decode(
         await readPrefString(DisconnectedPrefs.key));
     final next = [
       for (final x in ids)
-        if (x != id && (keepOnly == null || keepOnly.contains(x))) x,
+        if (x != id) x,
     ];
     if (next.length == ids.length) return;
     await savePrefString(DisconnectedPrefs.key, DisconnectedPrefs.encode(next));

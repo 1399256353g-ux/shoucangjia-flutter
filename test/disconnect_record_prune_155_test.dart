@@ -13,8 +13,10 @@ import 'package:flutter_test/flutter_test.dart';
 ///    表里。此后哪怕主连接在线、旧三键完全可用，`_persist` 也一直把旧三键
 ///    写成空串，「恢复」那一刻永远不到。
 ///
-/// 修法不新增机制：删除与断连共用 `_forgetDisconnected`，断连时顺手把指向
-/// 不存在连接的死记号剪掉（同一张表的一次过滤）。
+/// 修法不新增机制：删除与断连共用 `_forgetDisconnected`；指向不存在连接的
+/// 死记号由 `_persist` 里 `_liveDisconnectMarks` 的一次统一过滤剪掉——不再
+/// 由某个调用点「顺手」剪（0.9.430 收口：原来 `_disconnect` 里那次 keepOnly
+/// 与删除/重连两处各剪一次，同一条规则有三个落点）。
 void main() {
   final src = File('lib/main.dart').readAsStringSync();
 
@@ -32,23 +34,34 @@ void main() {
         reason: '删除的连接不会再连上，记号必须在这里抹掉');
   });
 
-  test('重连与断连都走同一个抹除出口，不另写一份表操作', () {
-    // 全文件只有一处 encode(DisconnectedPrefs.key)，即 _rememberDisconnected
-    // 与 _forgetDisconnected 两个函数各自的那次写入；写入出口不增加。
+  test('重连与删除都走同一个抹除出口', () {
+    // 断连表的原始写入出口仍是两个函数：_rememberDisconnected /
+    // _forgetDisconnected；_persist 里的那次写回是同一份过滤后的值，
+    // 不另立一份表操作。
     final writes = RegExp(r"savePrefString\(\s*DisconnectedPrefs\.key")
         .allMatches(src)
         .length;
-    expect(writes, 2,
-        reason: '断连表的写入点应当只有 _rememberDisconnected / _forgetDisconnected');
-    expect(src.contains('keepOnly'), isTrue,
-        reason: '断连后按存活连接剪枝');
+    expect(writes, 3,
+        reason: '写入点 = _rememberDisconnected / _forgetDisconnected / _persist 剪枝写回');
+    expect(src.contains('keepOnly'), isFalse,
+        reason: '死记号不再由调用点各自剪，统一在 _persist');
   });
 
-  test('_forgetDisconnected 能剪掉指向不存在连接的死记号', () {
+  test('_forgetDisconnected 只做「去掉这条」，不剪别的', () {
     final f = window('Future<void> _forgetDisconnected', 700);
-    expect(f.contains('Set<String>? keepOnly'), isTrue);
-    expect(f.contains('keepOnly.contains(x)'), isTrue);
+    expect(f.contains('if (x != id) x'), isTrue);
     expect(f.contains('next.length == ids.length'), isTrue,
         reason: '没有可删的项时不写盘');
+  });
+
+  test('_persist 用存活连接过滤断连表并写回', () {
+    final p = window('Future<void> _persist() async {', 2400);
+    expect(p.contains('_liveDisconnectMarks(stored)'), isTrue,
+        reason: '旧三键的判定只看存活连接的记号');
+    expect(p.contains('DisconnectedPrefs.encode(disconnected)'), isTrue,
+        reason: '剪过的表要写回盘，否则下次启动又被死记号堵住');
+    final m = window('List<String> _liveDisconnectMarks', 400);
+    expect(m.contains('for (final x in servers) x.id'), isTrue,
+        reason: '存活集合就是当前连接表');
   });
 }
