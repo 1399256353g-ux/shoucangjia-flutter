@@ -20,7 +20,7 @@ String libRaw(String rel) => File(rel).readAsStringSync();
 
 /// 去掉整行注释后的源码：注释里**提到**某个字面量不算「又写了一份」。
 String libCode(String rel) => libRaw(rel)
-    .split('\n')
+    .split(RegExp(r'\r?\n'))
     .where((l) => !l.trimLeft().startsWith('//'))
     .join('\n');
 
