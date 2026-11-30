@@ -125,12 +125,15 @@ void main() {
   });
 
   group('2. 作者主页逐库取数改为有界并发', () {
-    test('按 _libs 4 路并发，不再是逐库 await', () {
+    test('按库清单 4 路并发，不再是逐库 await', () {
       final main = _code('lib/main.dart');
       final body = _body(main, 'Future<void> load() async {',
           'works = mergeAuthorWorks(perLib);');
+      // 0.9.422：库清单从 `_libs` 变成 `loadLibs`（入参库 + 同单元库下已挂载
+      // 到该作者的基础库，见 `_libsWithMounts`）。并发形态与顺序语义不变：
+      // 仍然是同一个 `mapConcurrent(..., 4, ...)`，仍然保序。
       expect(
-          RegExp(r'mapConcurrent<String, _AuthorLibFetch>\(_libs, 4,')
+          RegExp(r'mapConcurrent<String, _AuthorLibFetch>\((loadLibs|_libs), 4,')
               .hasMatch(body),
           isTrue,
           reason: 'N 个库各 20s 上限串行 = 白等到最慢那个库');

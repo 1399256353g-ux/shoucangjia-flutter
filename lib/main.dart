@@ -123,6 +123,8 @@ import 'unit_author_groups.dart'
     show
         authorDirForName,
         authorDirError,
+        authorMountsUrl,
+        AuthorMounts,
         unitAuthorCreateUrl,
         unitAuthorsUrl,
         UnitAuthorCard,
@@ -19030,6 +19032,42 @@ class _AuthorPageState extends State<AuthorPage> {
     super.dispose();
   }
 
+  /// 作者主页加载时需要查询的库：入参库 + 同单元库下已挂载到该作者的基础库。
+  ///
+  /// owner 反复反馈：「挂载了，主页看不到作品被合并」。根因不在服务端——
+  /// `/api/author/mounts` 会把同名作者在同一单元库里的所有基础库都列出来
+  /// （`unit-author-groups.json` 实测已有 3 个单元库 / 12 个分组），但
+  /// **作者页从不读这个接口**：从基础库页进来时只传 `libs: [b.id]`，于是
+  /// 只拉那一个库的作品，挂到其它基础库的作品一条都看不到。
+  ///
+  /// 这里只做一件服务端已经算好的事：问它「这位作者在哪些库里有目录」，
+  /// 把同一单元库内的那些库并进来。挂载不跨单元库（owner 硬规则），所以
+  /// 不会把别的媒体库的作品混进来。
+  Future<List<String>> _libsWithMounts() async {
+    final base = _libs;
+    final seen = <String>{...base};
+    final lib = primaryLib.isNotEmpty
+        ? primaryLib
+        : (base.isEmpty ? cfg.lib : base.first);
+    try {
+      final r = await http
+          .get(Uri.parse(authorMountsUrl(cfg.baseFor(lib), widget.name)),
+              headers: cfg.headersFor(lib))
+          .timeout(kTimeoutRead);
+      if (r.statusCode != 200) return base;
+      final m = AuthorMounts.fromJson(jsonOf(r));
+      // 只在「全部分布在同一个单元库」时并入：跨单元库的挂载按规则不该存在，
+      // 真出现了也不在这里替用户合并（那会掩盖服务端的数据问题）。
+      if (m.items.length < 2 || !m.sameUnitOnly) return base;
+      for (final it in m.items) {
+        if (it.lib.isNotEmpty) seen.add(it.lib);
+      }
+    } catch (_) {
+      // 挂载信息拿不到就按原样加载：宁可少合并，也不要空白页。
+    }
+    return seen.toList();
+  }
+
   Future<void> load() async {
     works = [];
     bio = '';
@@ -19053,7 +19091,10 @@ class _AuthorPageState extends State<AuthorPage> {
     // 作者被合并到 N 个单元库时就是 N 次完整往返（各 20s 上限），页面一直
     // 白等到最慢那个库，而每个库的请求彼此独立。`mapConcurrent` 保序，
     // 因此下面「先到先得」的 `bio/av/uid/primaryLib` 仍由 `_libs` 顺序决定。
-    final fetched = await mapConcurrent<String, _AuthorLibFetch>(_libs, 4,
+    // 库清单先问一次挂载：同单元库下挂到这位作者的基础库也要拉。
+    final loadLibs = await _libsWithMounts();
+    if (!mounted) return;
+    final fetched = await mapConcurrent<String, _AuthorLibFetch>(loadLibs, 4,
         (lib) async {
       try {
         final r = await http
@@ -19111,7 +19152,7 @@ class _AuthorPageState extends State<AuthorPage> {
             '';
     // K3：手动名单按库拉取并缓存，刷新后重取。同样逐库独立 → 有界并发。
     final manual = <String>{};
-    final manualLibs = _libs.toSet().toList();
+    final manualLibs = loadLibs.toSet().toList();
     final manualParts = await mapConcurrent<String, Set<String>>(
         manualLibs, 4, (l) => fetchManualWorkIds(l));
     for (final part in manualParts) {
