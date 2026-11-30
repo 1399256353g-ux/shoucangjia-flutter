@@ -7,13 +7,15 @@
 // 源码文本与合成控件，不读任何作品名/作者名/目录名。
 import 'dart:io';
 
+import 'source_lf_normalize_helper.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/confirm_dialog.dart';
 import 'package:shoucangjia/text_styles.dart';
 import 'package:shoucangjia/ui_copy.dart';
 
-String _read(String p) => File(p).readAsStringSync();
+String _read(String p) => readSourceLF(p);
 
 /// lib/ 下所有 dart 文件的 (路径, 内容)。
 List<MapEntry<String, String>> _libFiles() {

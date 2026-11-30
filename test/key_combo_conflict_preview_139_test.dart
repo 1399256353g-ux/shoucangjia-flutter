@@ -1,10 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/app_settings.dart';
 import 'package:shoucangjia/main.dart';
+
+import 'source_lf_normalize_helper.dart';
 
 void main() {
   setUp(() => AppSettings.resetDefaults());
@@ -105,7 +105,7 @@ void main() {
   });
 
   test('源码契约：冲突判定只有 conflictOwner 一处，弹窗不自己改绑定表', () {
-    final src = File('lib/main.dart').readAsStringSync();
+    final src = readSourceLF('lib/main.dart');
     final start = src.indexOf('class _KeyCaptureDialogState');
     expect(start, greaterThan(0));
     final body = src.substring(start);
