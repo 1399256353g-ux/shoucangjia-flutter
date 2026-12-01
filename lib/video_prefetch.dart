@@ -242,8 +242,11 @@ class VideoPrefetcher {
 
     run().whenComplete(() {
       _running = false;
-      // 期间若 start() 换过一批任务，接着跑最新的队列。
-      if (_queue.isNotEmpty && gen != _generation) _pump();
+      // 队列里还有没被取消的任务，接着跑；原来的条件只看「换过一批」
+      // （gen != _generation），漏掉了**同一代内**部分任务被 cancel 的情形：
+      // 剩余项全被取消会提前结束本轮循环，而未换代，下一批就没人再拉起
+      // ——预取静默停摆。这里改看队列里是否还有活任务。
+      if (_queue.any((t) => !t.canceled)) _pump();
     });
   }
 

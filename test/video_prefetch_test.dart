@@ -259,6 +259,42 @@ void main() {
       fetcher.dispose();
     });
 
+    // 同代内部分任务被 cancel：剩余队列不能被「没人拉起」卡住。
+    //
+    // 旧实现只在换代（gen != _generation）时补跑；同一批里第 2 条被取消、
+    // 第 3 条还活着时，run 循环会提前结束，_running 置回 false 却无人再
+    // _pump —— 预取从此静默停摆。这里断言活任务确实被执行、取消的不执行。
+    test('同代内取消部分任务后，剩余活任务仍继续跑', () async {
+      final gate = Completer<void>();
+      final started = <String>[];
+      final fetcher = VideoPrefetcher(
+        fetch: (t) async {
+          started.add(t.key);
+          if (t.key == '1') await gate.future;
+          return true;
+        },
+      );
+      final t2 = VideoPrefetchTask(url: 'http://nas/2.mp4', key: '2');
+      fetcher.start(<VideoPrefetchTask>[
+        VideoPrefetchTask(url: 'http://nas/1.mp4', key: '1'),
+        t2,
+        VideoPrefetchTask(url: 'http://nas/3.mp4', key: '3'),
+      ]);
+      while (started.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      // 只取消第 2 条，不换代（不调 cancel()）。
+      t2.cancel();
+      gate.complete();
+      for (var i = 0; i < 100 && fetcher.busy; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(started, <String>['1', '3']);
+      expect(fetcher.stats.loaded, 2);
+      expect(fetcher.stats.skipped, greaterThanOrEqualTo(1));
+      fetcher.dispose();
+    });
+
     test('默认实现发送 Range 与鉴权头，读完窗口后停止', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       String? range;
