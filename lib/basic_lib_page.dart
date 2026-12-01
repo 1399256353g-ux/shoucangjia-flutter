@@ -79,6 +79,43 @@ String pickAuthorAvatar({
 Map<String, dynamic> _parseWorksPayload(List<int> bytes) =>
     jsonOfBytes(bytes) as Map<String, dynamic>;
 
+/// 类型计数（**全量口径**）：把 `/api/lib/<id>/index.json` 里每个作者的
+/// `kinds`（形如 `p:album` / `v:single`，服务端按全库聚合）还原成四类作品数。
+///
+/// 为什么不能用 `workTypeCounts(works)`：`works` 只是**已载入的那几页**
+/// （每页 60 条）。lib-003 有 276 件时，类型菜单写「视频 8」、tab 写
+/// 「作品 276」——同一个筛选面板上两个自相矛盾的读数，而且往下滚还会
+/// 一路变大。这与上一轮修掉的「作品 tab 拿已载入条数冒充总数」是同一个
+/// 缺口，只是位置换到了类型菜单里。
+///
+/// `kinds` 的键是 `t:kind`，与 [workFilterType] 的判定输入同形；这里把键
+/// 还原成一个最小作品 Map 再走同一条判定，**不另建第二份类型映射表**——
+/// 否则服务端多一种形态、客户端两处映射就对不上。
+///
+/// 索引里没有任何 `kinds`（老索引/形状不对）时返回空表，调用方回退到
+/// 已载入条数的旧口径。
+Map<String, int> typeCountsFromKinds(Iterable<dynamic> authors) {
+  final out = <String, int>{for (final t in workFilterOrder) t: 0};
+  var any = false;
+  for (final a in authors) {
+    if (a is! Map) continue;
+    final kinds = a['kinds'];
+    if (kinds is! Map) continue;
+    for (final e in kinds.entries) {
+      final key = '${e.key}';
+      final cut = key.indexOf(':');
+      final t = cut < 0 ? key : key.substring(0, cut);
+      final kind = cut < 0 ? '' : key.substring(cut + 1);
+      final n = intOf(e.value);
+      if (n <= 0) continue;
+      any = true;
+      final f = workFilterType(<String, dynamic>{'t': t, 'kind': kind});
+      out[f] = (out[f] ?? 0) + n;
+    }
+  }
+  return any ? out : const <String, int>{};
+}
+
 /// 把 `/api/unit/authors.json` 的合并卡片转成和单库 `index.json` 同形的
 /// `{authors:[{id,name,works,...}]}`，且**只保留在本库有目录的那些作者**。
 ///
@@ -255,8 +292,13 @@ class _BasicLibPageState extends State<BasicLibPage>
   /// 作品类型多选筛选（空集合 = 全部）；只在本地过滤，不影响接口分页。
   final Set<String> _typeFilter = <String>{};
 
-  /// 各类型数量：作品分页更新时算一次，避免每次 build 全量重扫。
+  /// 各类型数量（**已载入条数**口径）：作品分页更新时算一次，避免每次 build
+  /// 全量重扫。只在索引拿不到全量 `kinds` 时兜底。
   Map<String, int> _typeCounts = const <String, int>{};
+
+  /// 各类型数量（**全量**口径）：来自 `/api/lib/<id>/index.json` 的
+  /// `authors[].kinds`，见 [typeCountsFromKinds]。空表表示这一层不可用。
+  Map<String, int> _typeCountsFull = const <String, int>{};
   int total = 0;
   bool loadingAuthors = true;
   bool loadingWorks = true;
@@ -462,6 +504,9 @@ class _BasicLibPageState extends State<BasicLibPage>
       if (r.statusCode != 200) throw httpErrorText(r.statusCode);
       // 解析放到 isolate：避免大 payload 在 UI 线程卡顿/掉帧。
       var j = await compute(_parseWorksPayload, r.bodyBytes);
+      // 全量类型计数必须**在换成本库作者行之前**取：kinds 只在单库索引里，
+      // `_mergedAuthorsInLib` 产出的合并行没有这个字段。
+      final fullCounts = typeCountsFromKinds(listOf(j['authors']));
       // owner 2026-11-28：「作者没有真正在 app 中合并」。
       //
       // 根因：本页读 `/api/lib/<本库>/index.json`，它只含**本库**作者，
@@ -508,6 +553,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       if (!mounted) return;
       setState(() {
         authors = list;
+        _typeCountsFull = fullCounts;
         _invalidateAuthorShown();
         loadingAuthors = false;
       });
@@ -1199,7 +1245,13 @@ class _BasicLibPageState extends State<BasicLibPage>
   List<dynamic> get filtered => _filteredCache ??=
       sortWorks(filterWorksByType(works, _typeFilter), _sortMode);
 
-  int _countOf(String type) => _typeCounts[type] ?? 0;
+  /// 类型菜单里的读数：全量口径优先，索引不可用时退回已载入条数。
+  int _countOf(String type) => _typeCountsFull.isNotEmpty
+      ? (_typeCountsFull[type] ?? 0)
+      : (_typeCounts[type] ?? 0);
+
+  /// 类型读数是否可信：索引给了全量，或者作品已经拉完（此时已载入即全量）。
+  bool get _countsReady => _typeCountsFull.isNotEmpty || !loadingWorks;
 
   void _toggleType(String type) {
     setState(() {
@@ -1258,7 +1310,12 @@ class _BasicLibPageState extends State<BasicLibPage>
                   onChanged: _countOf(type) == 0 && !_typeFilter.contains(type)
                       ? null
                       : (_) => _toggleType(type),
-                  child: Text('${_typeLabel(type)} ${_countOf(type)}',
+                  // 读数还没到手时不写数字：拿「已载入几页」冒充总数会随
+                  // 翻页一路变大（与「全部」那一项同一处理）。
+                  child: Text(
+                      _countsReady
+                          ? '${_typeLabel(type)} ${_countOf(type)}'
+                          : _typeLabel(type),
                       style: const TextStyle(fontSize: 12)),
                 ),
             ],
