@@ -3254,9 +3254,16 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       ),
       SizedBox(
         width: 40,
+        // L14 第十四个出口：词条外观弹层里「色相 / 饱和度 / 明度」三条滑杆
+        // 的读数，拖动时每帧重写（色相 0–360 整数，饱和度/明度两位小数）。
+        // 它和 `_sliderRow` 那六条不是同一个出口（那边是 12px 灰 + 无定宽），
+        // 这里是 10px 灰 + 40dp 定宽右对齐：比例字形下 `99` → `100`、
+        // `0.95` → `1.00` 位数一变，右对齐的起点就横挪，看着像滑杆在抖。
+        // 只换字体特性，10px / grey / 40dp / TextAlign.right 全部原样。
         child: Text(value.toStringAsFixed(max > 1 ? 0 : 2),
             textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 10, color: Colors.grey)),
+            style: withTabularNumerals(
+                const TextStyle(fontSize: 10, color: Colors.grey))),
       ),
     ]);
   }
