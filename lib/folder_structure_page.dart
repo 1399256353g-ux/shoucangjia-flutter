@@ -19,6 +19,7 @@ import 'toast.dart';
 import 'loading_view.dart';
 import 'api_timeout.dart';
 import 'text_styles.dart';
+import 'text_numerals.dart';
 import 'ui_copy.dart';
 import 'unit_library.dart' show parseNodesPayload;
 
@@ -695,9 +696,12 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                                 style: const TextStyle(
                                     fontSize: 12, fontWeight: FontWeight.w600)),
                           ),
+                          // L14：本页唯一的「节点数」读数——勾一个节点就变一次，
+                          // 且它就是这一行的右端（前面是会被截断的库名）。比例字形下
+                          // `9 个` → `10 个` 位数一变，右端起点就左移。字号/颜色不变。
                           Text('已选 ${nodes.length} 个节点',
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey)),
+                              style: withTabularNumerals(const TextStyle(
+                                  fontSize: 11, color: Colors.grey))),
                         ]),
                       ),
                       const Padding(
@@ -728,9 +732,11 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                           ),
                           if (basicRels.isNotEmpty) ...[
                             const SizedBox(width: 8),
+                            // L14：与上面「已选 N 个节点」同一屏并列的第二个计数，
+                            // 同一规格走同一出口（一处跳、一处不跳会更明显）。
                             Text('基础库 ${basicRels.length} 个',
-                                style: const TextStyle(
-                                    fontSize: 11, color: Colors.grey)),
+                                style: withTabularNumerals(const TextStyle(
+                                    fontSize: 11, color: Colors.grey))),
                           ],
                         ]),
                       ),
