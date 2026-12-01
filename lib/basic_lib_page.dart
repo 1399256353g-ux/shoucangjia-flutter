@@ -2,6 +2,7 @@
 import 'count_label.dart';
 import 'dart:convert';
 import 'json_num.dart';
+import 'text_numerals.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -1317,7 +1318,10 @@ class _BasicLibPageState extends State<BasicLibPage>
                 filtered: _typeFilter.isNotEmpty,
               ),
               key: const ValueKey('basic-works-count'),
-              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              // L14：这是计数读数（「共 300 件」「已载入 60 / 共 300 件」），
+              // 逐位变化；比例字形下 1 比 0 窄，数字部分会左右跳。字号/颜色不变。
+              style: withTabularNumerals(
+                  const TextStyle(fontSize: 11, color: Colors.grey))),
         ]),
       ),
     );
