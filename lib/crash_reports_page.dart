@@ -10,6 +10,7 @@ import 'crash_guard.dart';
 import 'byte_size.dart';
 import 'count_label.dart';
 import 'resize_cache_api.dart';
+import 'text_numerals.dart';
 import 'thumb_prefetch.dart';
 import 'toast.dart';
 import 'confirm_dialog.dart';
@@ -184,16 +185,24 @@ class CrashReportsPage extends StatelessWidget {
                   height: 20,
                   child: InlineSpinner())
               : const Icon(Icons.bolt_outlined),
-          title: Text(s.requested == 0
-              ? '首屏缩略图：尚未预热'
-              : '首屏缩略图：${s.loaded}/${s.requested} 张就绪'),
+          // L14 第九个出口：这一行是**预热进行中每批都会重写**的读数
+          // （`2/2` → `10/40` → `40/40`）。比例字形下 1 比 0 窄，位数一换
+          // 整行宽度就跳，而它下面一行（失败/跳过/进行中）随时在变，两行
+          // 同一个卡片里左右不对齐。走 text_numerals 的唯一出口，字号/行高
+          // /颜色一字未改（style 留空，仍从 ListTile 主题继承）。
+          title: Text(
+              s.requested == 0
+                  ? '首屏缩略图：尚未预热'
+                  : '首屏缩略图：${s.loaded}/${s.requested} 张就绪',
+              style: withTabularNumerals(const TextStyle())),
           subtitle: Text(
             '失败 ${s.failed} · 跳过 ${s.skipped}'
             '${pending > 0 ? ' · 进行中 $pending' : ''}'
             ' · 最近 ${s.lastRunText}\n'
             '图片缓存 ${formatCount(cache.currentSize)} 张 / $used'
             '（上限 $cap）',
-            style: const TextStyle(fontSize: 11, height: 1.35),
+            style: withTabularNumerals(
+                const TextStyle(fontSize: 11, height: 1.35)),
           ),
         );
       },
