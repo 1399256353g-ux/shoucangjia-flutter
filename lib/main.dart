@@ -15620,8 +15620,13 @@ class _PlayerPageState extends State<PlayerPage>
                 Text('选集（${chs.length}）',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 const Spacer(),
+                // L14 第七个出口：选集弹层右上角的 `第几/共几集` 读数，每切
+                // 一集就变一次；右对齐在 `Spacer()` 之后，比例字形下 `9/12` →
+                // `10/12` 位数一变整行起点就左移。走 text_numerals 唯一出口，
+                // 12px / onSurfaceVariant 原样保留。
                 Text('${_chapter + 1} / ${chs.length}',
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                    style: withTabularNumerals(
+                        TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
               ]),
             ),
             Flexible(
