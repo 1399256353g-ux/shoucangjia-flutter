@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'author_filter.dart';
 import 'level_names.dart';
 import 'library_badge.dart' show LibEntryKind;
+import 'text_numerals.dart';
 import 'work_forms.dart';
 
 /// 打开筛选面板；返回 null 表示取消（保持原筛选）。
@@ -212,9 +213,9 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                 ),
                 if (selected > 0)
                   Text('已选 $selected',
-                      style: TextStyle(
+                      style: withTabularNumerals(TextStyle(
                           fontSize: 12,
-                          color: Theme.of(context).colorScheme.primary)),
+                          color: Theme.of(context).colorScheme.primary))),
               ]),
             ),
           ),
@@ -380,7 +381,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
               Expanded(
                 child: Text(
                   f.isActive ? '命中 $matched 项' : '共 $matched 项',
-                  style: const TextStyle(fontSize: 13),
+                  style: withTabularNumerals(const TextStyle(fontSize: 13)),
                 ),
               ),
               TextButton(
