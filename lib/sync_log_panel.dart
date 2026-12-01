@@ -16,6 +16,7 @@ import 'http_json.dart';
 
 import 'sync_ledger.dart';
 import 'error_text.dart';
+import 'text_numerals.dart';
 import 'toast.dart';
 import 'loading_view.dart';
 import 'api_timeout.dart';
@@ -268,7 +269,10 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                 ),
                 SizedBox(
                     width: 32,
-                    child: Text('$days', textAlign: TextAlign.end)),
+                    child: Text('$days',
+                        textAlign: TextAlign.end,
+                        style: withTabularNumerals(
+                            const TextStyle(fontSize: 14)))),
               ]),
             ]),
             actions: [
@@ -342,7 +346,10 @@ class SyncLogPanelState extends State<SyncLogPanel> {
           title: Text(r.summary,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              // 摘要里「成功 N · 失败 N · 删除 N · 2.4s」每轮同步都会换位数，
+              // 后面的分段跟着左右挪，同样走等宽数字唯一出口。
+              style: withTabularNumerals(
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
@@ -366,7 +373,8 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                   padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
                   child: Text(
                     r.hasFail ? '本轮失败 $r.fail 条（无逐条明细）' : '本轮无逐条明细',
-                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    style: withTabularNumerals(
+                        TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
                   ),
                 ),
               )
@@ -407,8 +415,8 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                 Padding(
                   padding: const EdgeInsets.only(left: 10, bottom: 2),
                   child: Text('仅显示前 ${r.items.length} 条（共 ${r.itemsTotal}）',
-                      style:
-                          TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
+                      style: withTabularNumerals(
+                          TextStyle(fontSize: 10, color: cs.onSurfaceVariant))),
                 ),
               if (r.hasFail)
                 Align(
