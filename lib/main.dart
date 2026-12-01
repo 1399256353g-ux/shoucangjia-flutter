@@ -17212,8 +17212,12 @@ class _PlayerPageState extends State<PlayerPage>
                           child: Text(
                             '${volumePercentShown(volume, muted: muted)}%',
                             textAlign: TextAlign.right,
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.white70),
+                            // L14：同一个音量百分比在任务栏模块里已经是等宽数字
+                            // （`withTabularNumerals`），这里是第二处读数。比例
+                            // 字形下 100% → 9% → 100% 会让数字左右跳，与旁边
+                            // 固定 84dp 的滑杆对不齐；两处共用同一个出口。
+                            style: withTabularNumerals(const TextStyle(
+                                fontSize: 11, color: Colors.white70)),
                           ),
                         ),
                       ]),
