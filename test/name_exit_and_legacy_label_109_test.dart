@@ -138,7 +138,11 @@ void main() {
       expect(src.contains('LibraryBadge.stripIndex(_topLabel('), isFalse,
           reason: '`_topLabel` 已经经 `libEntryTitle` 去一次，外面再套一次会在'
               '「开关关」时把序号重新剥掉');
-      expect(src.contains("'\${_topLabel(o.key)} \${o.value}'"), isTrue);
+      // 0.9.458：计数改走 formatCount（唯一单位出口），名字部分仍是 _topLabel 直接拼，
+      // 断言只盯着「名字没被二次 strip」，不锁死数字的写法。
+      expect(src.contains(r"'${_topLabel(o.key)} ${formatCount(o.value)}'"),
+          isTrue);
+      expect(src.contains(r"'${stripIndex(_topLabel(o.key))} "), isFalse);
     });
   });
 

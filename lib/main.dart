@@ -4854,8 +4854,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                            '共 ${scopeItems.length} 条'
-                            '${report.items.length == report.total ? '' : '（服务端共 ${report.total}）'}'
+                            '共 ${formatCount(scopeItems.length)} 条'
+                            '${report.items.length == report.total ? '' : '（服务端共 ${formatCount(report.total)}）'}'
                             ' · ${stats.label}'
                             '${report.updatedLabel.isEmpty ? '' : ' · 日志更新 ${report.updatedLabel}'}'
                             '${report.lastDiscoveryLabel.isEmpty ? '' : ' · 最近同步发现 ${report.lastDiscoveryLabel}'}'
@@ -4875,7 +4875,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                       children: [
                         Center(
                           child: FilterChip(
-                              label: Text('全部媒体库 ${scopeItems.length}',
+                              label: Text(
+                                  '全部媒体库 ${formatCount(scopeItems.length)}',
                                   style: const TextStyle(fontSize: 12)),
                               selected: topFilter.isEmpty,
                               showCheckmark: false,
@@ -4888,7 +4889,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                               child: FilterChip(
                                   key: ValueKey('deleted-top-${o.key}'),
                                   label: Text(
-                                      '${_topLabel(o.key)} ${o.value}',
+                                      '${_topLabel(o.key)} ${formatCount(o.value)}',
                                       style: const TextStyle(fontSize: 12)),
                                   selected: topFilter == o.key,
                                   showCheckmark: false,
@@ -19248,11 +19249,26 @@ class _AuthorPageState extends State<AuthorPage> {
       // 正确顺序：先看作者是否落在某个**组**里。是 → 只加载该组的库；
       // 不是（还没归组的同名目录）→ 才按同单元库自动合并。
       final entryLib = base.isEmpty ? '' : base.first;
-      AuthorMountGroup? hit;
-      for (final g in m.groups) {
-        if (g.files.any((f) => f.lib == entryLib)) {
-          hit = g;
+      // 这个作者在入口库里的目录名：分组匹配必须同时比对「库 + 目录」。
+      //
+      // 此前只比 `f.lib == entryLib`——同一基础库里往往还有**别的作者**的分组
+      // （服务端 `/api/author/mounts` 返回的是该单元库里所有涉及本作者的组，
+      // 但只要某个组包含入口库就会被选中），于是会拿别人的组当作自己的，
+      // 打开后作品集变成另一组的内容。实测症状就是「各处作者卡显示的作品不一样」。
+      String entryDir = '';
+      for (final it in m.items) {
+        if (it.lib == entryLib && it.authorDir.isNotEmpty) {
+          entryDir = it.authorDir;
           break;
+        }
+      }
+      AuthorMountGroup? hit;
+      if (entryDir.isNotEmpty) {
+        for (final g in m.groups) {
+          if (g.files.any((f) => f.lib == entryLib && f.authorDir == entryDir)) {
+            hit = g;
+            break;
+          }
         }
       }
       if (hit != null) {
@@ -19728,9 +19744,12 @@ class _AuthorPageState extends State<AuthorPage> {
 
   /// 目录词条文案：`[库名 · ]@目录 条数`。
   String _dirLabel(AuthorDirOption o, int count, {required bool showLib}) {
-    if (!showLib) return '${o.authorDir} $count';
+    // 词条读数与同一排的「全部库」同一单位：`formatCount` 是计数文案的唯一出口，
+    // 原始数字在这里会和隔壁的 `1.2万` 并排出现，读成两份不同的数据。
+    final n = formatCount(count);
+    if (!showLib) return '${o.authorDir} $n';
     final lib = o.lib.isEmpty ? '未知库' : libLabel(o.lib);
-    return '$lib · ${o.authorDir} $count';
+    return '$lib · ${o.authorDir} $n';
   }
 
   /// 作品 → 所属顶级单元库 id；拿不到返回空串（不猜）。
@@ -20098,7 +20117,8 @@ class _AuthorPageState extends State<AuthorPage> {
                   children: [
                     Center(
                       child: FilterChip(
-                          label: Text('全部媒体库 ${works.length}',
+                          label: Text(
+                              '全部媒体库 ${formatCount(works.length)}',
                               style: const TextStyle(fontSize: 12)),
                           selected: topFilter.isEmpty,
                           showCheckmark: false,
@@ -20111,7 +20131,7 @@ class _AuthorPageState extends State<AuthorPage> {
                           child: FilterChip(
                               key: ValueKey('author-top-${o.key}'),
                               label: Text(
-                                  '${_topLabel(o.key)} ${o.value}',
+                                  '${_topLabel(o.key)} ${formatCount(o.value)}',
                                   style: const TextStyle(fontSize: 12)),
                               selected: topFilter == o.key,
                               showCheckmark: false,
@@ -20132,7 +20152,8 @@ class _AuthorPageState extends State<AuthorPage> {
                   children: [
                     Center(
                       child: FilterChip(
-                          label: Text('全部文件夹 ${works.length}',
+                          label: Text(
+                              '全部文件夹 ${formatCount(works.length)}',
                               style: const TextStyle(fontSize: 12)),
                           selected: _dirFilterOption == null,
                           showCheckmark: false,
@@ -20180,7 +20201,8 @@ class _AuthorPageState extends State<AuthorPage> {
                         child: Center(
                           child: FilterChip(
                               key: ValueKey('author-lib-${o.key}'),
-                              label: Text('${libLabel(o.key)} ${o.value}',
+                              label: Text(
+                                  '${libLabel(o.key)} ${formatCount(o.value)}',
                                   style: const TextStyle(fontSize: 12)),
                               selected: libFilter == o.key,
                               showCheckmark: false,
@@ -20196,7 +20218,7 @@ class _AuthorPageState extends State<AuthorPage> {
                   children: [
                     Center(
                       child: FilterChip(
-                          label: Text('全部 ${works.length}',
+                          label: Text('全部 ${formatCount(works.length)}',
                               style: const TextStyle(fontSize: 12)),
                           selected: typeFilter.isEmpty,
                           showCheckmark: false,
@@ -20208,7 +20230,8 @@ class _AuthorPageState extends State<AuthorPage> {
                         child: Center(
                           child: FilterChip(
                               label: Text(
-                                  '${workFilterLabel(type)} ${typeCounts[type] ?? 0}',
+                                  '${workFilterLabel(type)} '
+                                  '${formatCount(typeCounts[type] ?? 0)}',
                                   style: const TextStyle(fontSize: 12)),
                               selected: typeFilter.contains(type),
                               showCheckmark: false,
@@ -20239,14 +20262,14 @@ class _AuthorPageState extends State<AuthorPage> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       child: Row(children: [
-                        Text('已选 ${selectedWorks.length}',
+                        Text('已选 ${formatCount(selectedWorks.length)}',
                             style: const TextStyle(fontSize: 12)),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             _visibleIds.isEmpty
                                 ? ''
-                                : '共 ${_visibleIds.length} 个',
+                                : '共 ${formatCount(_visibleIds.length)} 个',
                             style: const TextStyle(
                                 fontSize: 11, color: Colors.grey),
                           ),
