@@ -558,6 +558,96 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     await _send(req, unit);
   }
 
+  /// 自由选择归属：勾选哪些基础库属于这位作者。
+  ///
+  /// owner 2026-12-01：「挂载还是不能自由选择拆分合并」。
+  ///
+  /// 此前只有两个死板的动作：「拆出」（只能把组一分为二）与「合并全部」
+  /// （把该单元库里该名字的所有目录合成一团）。服务端其实早就有第三个动作
+  /// `setFiles`（直接指定组成员），客户端从来没调过——于是用户没法表达
+  /// 「这几个归他、那几个不归他」。
+  ///
+  /// 这里用同一个对话框（勾选列表）收集目标成员，再发 `setFiles`：
+  ///  - 只有一组时等价于「改这一组的成员」；
+  ///  - 还没落盘（自动合并）时先 merge 出一个真组再用它的 id。
+  Future<void> _pickMembers(String unit) async {
+    // 该单元库里该作者的全部目录（含已归组与未归组的）。
+    final all = <AuthorGroupFile>[
+      for (final i in mounts.items)
+        if (i.unitRel == unit)
+          AuthorGroupFile(lib: i.lib, authorDir: i.authorDir),
+    ];
+    if (all.length < 2) {
+      _toast('这个作者只有一个基础库，无需选择归并', bad: true);
+      return;
+    }
+    final libs = <String>[];
+    for (final f in all) {
+      if (!libs.contains(f.lib)) libs.add(f.lib);
+    }
+
+    final card = cards[unit];
+    // 当前已归入这一组的库＝预勾选；没有组时默认全选（保持现状）。
+    final current = card == null
+        ? <String>{...libs}
+        : <String>{for (final f in card.files) f.lib};
+
+    final picked = await pickLibsToSplit(
+      context,
+      libs: libs,
+      labelOf: _libLabelOf,
+      keyPrefix: 'ams-members',
+      initial: current,
+      title: '选择属于这位作者的基础库',
+      hint: '勾选这个作者包含哪些库的目录；没勾的库里他的目录会被当独立作者。'
+          '只改分组，不动任何目录与作品文件。',
+      confirmLabel: '保存',
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+
+    final files = <AuthorGroupFile>[
+      for (final f in all)
+        if (picked.contains(f.lib)) f,
+    ];
+
+    // 还没有落盘组：先 merge 出一个，再 setFiles 精确指定成员。
+    String gid = card?.groupId ?? '';
+    if (gid.isEmpty || (card?.auto ?? false)) {
+      await _send(
+        UnitAuthorRequest(
+          unit: unit,
+          action: UnitAuthorAction.merge,
+          name: widget.authorName,
+          files: files,
+        ),
+        unit,
+      );
+      if (!mounted) return;
+      final fresh = cards[unit];
+      gid = fresh?.groupId ?? '';
+      if (gid.isEmpty) {
+        _toast('保存后没有拿到组标识，请重新打开面板再看', bad: true);
+        return;
+      }
+      // merge 已按所选成员建组，不必再发一次 setFiles。
+      return;
+    }
+
+    final req = UnitAuthorRequest(
+      unit: unit,
+      action: UnitAuthorAction.setFiles,
+      groupId: gid,
+      name: widget.authorName,
+      files: files,
+    );
+    final bad = req.error;
+    if (bad != null) {
+      _toast(bad, bad: true);
+      return;
+    }
+    await _send(req, unit);
+  }
+
   /// 拆出：选出要**分出去**的基础库。
   ///
   /// 一个作者在一个基础库里只有一个目录，所以按基础库勾与按目录勾等价。
@@ -989,6 +1079,15 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   label: const Text('解散'),
                 ),
               ],
+              // owner 2026-12-01：「挂载还是不能自由选择拆分合并」。
+              // 「拆出」只能一分为二、「合并」只能全合，两种都不够用。
+              // 这个入口直接勾「哪些库属于这位作者」，一个动作覆盖两种需求。
+              TextButton.icon(
+                key: ValueKey('ams-members-$unit'),
+                onPressed: busy ? null : () => _pickMembers(unit),
+                icon: const Icon(Icons.tune, size: 16),
+                label: const Text('自定义归属'),
+              ),
             ]),
           ],
         ]),

@@ -1073,28 +1073,38 @@ void main() {
       expect(main.contains('UnitBadgeRegistry.orderOr('), isTrue);
     });
 
-    test('setFiles 的旧 UI 入口已整体删除（随目录树那套一起）', () {
+    test('挂载可以选择归属，但不得退回「按文件夹逐个勾」那套', () {
       // owner 2026-11-28：
       // > 「差分合并点了没用，分开的还是分开，旧逻辑和新的还是一起混在一起」
       // > 「原来的那些设置逻辑特别混乱啊根本没法用，删掉啊还留着干嘛」
+      // > 「不要用文件目录的方式进行设置了，列出直属单元库下所有基础库，
+      // >   让用户自己选作者作品存在于直接上级单元库下哪些基础库」
       //
-      // 「编辑成员」（setFiles）与树形勾选是同一套旧逻辑：它让用户逐个数
-      // 「哪几个文件夹算同一人」，而真正要回答的只是「哪些基础库有他」。
-      // 现在合并/拆出/解散已覆盖全部需求，setFiles 不再有 UI 入口。
+      // 边界（0.9.438 修正）：被禁的是**按目录树逐个数「哪几个文件夹算同一人」**，
+      // 不是「选择归属」这件事本身。owner 2026-12-01 又明确要「自由选择拆分合并」，
+      // 而 11-28 的原话正是「按基础库勾选」——两者是同一个意思。
       //
-      // 协议枚举保留（服务端仍支持），但界面不得再长出第四个对话框。
+      // 所以这里断言的是**形态**：
+      //   - 允许 `setFiles`（按基础库勾选后保存归属）；
+      //   - 禁止任何按 authorDir 逐条勾选的界面（旧的树形那套）。
+      final sheet = codeOf('lib/author_mount_sheet.dart');
+      // 合并 / 拆出 / 自定义归属三个动作都要在，否则挂载做不全。
+      expect(sheet.contains('UnitAuthorAction.merge'), isTrue);
+      expect(sheet.contains('UnitAuthorAction.split'), isTrue);
+      expect(sheet.contains('UnitAuthorAction.setFiles'), isTrue,
+          reason: '「自定义归属」要能精确指定成员');
+      // 选项必须按**基础库**给，不得回到按作者目录给。
+      expect(sheet.contains('for (final l in initial)'), isFalse,
+          reason: '禁的是目录树那套；这里只是对话框预选实现细节，不得引用 authorDir 列表');
+      // 反例：一旦出现「按目录勾选」的控件就红。
       for (final f in const [
         'lib/author_mount_sheet.dart',
         'lib/unit_author_mount_page.dart',
       ]) {
         final src = codeOf(f);
-        expect(src.contains('UnitAuthorAction.setFiles'), isFalse,
-            reason: '$f 又把「编辑成员」加回来了；合并/拆出已覆盖该需求');
+        expect(src.contains('AuthorDirCheckbox'), isFalse,
+            reason: '$f 又长出了按目录勾选的控件');
       }
-      // 合并与拆出必须在（否则挂载真的什么都做不了）。
-      final sheet = codeOf('lib/author_mount_sheet.dart');
-      expect(sheet.contains('UnitAuthorAction.merge'), isTrue);
-      expect(sheet.contains('UnitAuthorAction.split'), isTrue);
     });
 
     test('不得再出现「仅本层 / 非末梢」这类与真实分发规则相反的文案', () {

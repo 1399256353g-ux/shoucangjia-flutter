@@ -30,22 +30,39 @@ Future<Set<String>?> pickLibsToSplit(
   required List<String> libs,
   required String Function(String lib) labelOf,
   required String keyPrefix,
+  /// 打开时已勾选的库。默认为空（「拆出」语义：什么都不预选）。
+  ///
+  /// owner 2026-12-01：「挂载还是不能自由选择拆分合并」——同一个勾选列表
+  /// 也被「选择属于这位作者的基础库」复用，那里必须预勾当前成员，否则
+  /// 用户得从零重选一遍，等于每次都在重新拼装。
+  Set<String> initial = const <String>{},
+  /// 对话框标题与提示、确认键文案。默认是「拆出」那一套，保持原行为。
+  String title = '拆出基础库',
+  String hint =
+      '勾选要分出去的基础库（至少 1 个，不能全选——全部分开请用「解散」）。'
+          '只改分组，不动任何作者目录与作品文件。',
+  String confirmLabel = '拆出',
 }) async {
-  final picked = <String>{};
+  // 预选只收 libs 里真实存在的项：调用方手里的旧集合可能引用了已被移出
+  // 本单元库的库，直接塞进去会勾出一个列表里看不见的项。
+  final picked = <String>{
+    for (final l in initial)
+      if (libs.contains(l)) l,
+  };
+  // 「拆出」语义下确认键要求「非空且非全集」；「选择成员」语义下全集是合法的
+  // （等于全归这位作者），所以按是否预选过来区分两种校验。
+  final membersMode = initial.isNotEmpty;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setD) => AlertDialog(
-        title: const Text('拆出基础库'),
+        title: Text(title),
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Align(
+            Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                  '勾选要分出去的基础库（至少 1 个，不能全选——全部分开请用「解散」）。'
-                  '只改分组，不动任何作者目录与作品文件。',
-                  style: kHintTextStyle),
+              child: Text(hint, style: kHintTextStyle),
             ),
             const SizedBox(height: 8),
             Flexible(
@@ -78,10 +95,12 @@ Future<Set<String>?> pickLibsToSplit(
               child: const Text('取消')),
           FilledButton(
             key: ValueKey('$keyPrefix-split-ok'),
-            onPressed: (picked.isEmpty || picked.length >= libs.length)
-                ? null
-                : () => Navigator.pop(ctx, true),
-            child: const Text('拆出'),
+            onPressed: membersMode
+                ? (picked.isEmpty ? null : () => Navigator.pop(ctx, true))
+                : (picked.isEmpty || picked.length >= libs.length)
+                    ? null
+                    : () => Navigator.pop(ctx, true),
+            child: Text(confirmLabel),
           ),
         ],
       ),

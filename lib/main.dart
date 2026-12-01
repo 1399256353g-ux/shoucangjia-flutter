@@ -126,6 +126,7 @@ import 'unit_author_groups.dart'
         authorDirError,
         authorMountsUrl,
         AuthorMounts,
+        AuthorMountGroup,
         unitAuthorCreateUrl,
         unitAuthorsUrl,
         UnitAuthorCard,
@@ -19215,8 +19216,32 @@ class _AuthorPageState extends State<AuthorPage> {
           .timeout(kTimeoutRead);
       if (r.statusCode != 200) return base;
       final m = AuthorMounts.fromJson(jsonOf(r));
-      // 只在「全部分布在同一个单元库」时并入：跨单元库的挂载按规则不该存在，
-      // 真出现了也不在这里替用户合并（那会掩盖服务端的数据问题）。
+
+      // owner 2026-12-01：「挂载还是不能自由选择拆分合并，改动后不能即时生效」。
+      //
+      // 根因就在这里：此前只读 `m.items`（该作者的**全部**目录），完全不看
+      // `m.groups`。于是拆分只是把组拆成两组，条目集合没变 → 这一页照样
+      // 把所有库并进来，用户看到的就是「拆了也不生效」。
+      //
+      // 正确顺序：先看作者是否落在某个**组**里。是 → 只加载该组的库；
+      // 不是（还没归组的同名目录）→ 才按同单元库自动合并。
+      final entryLib = base.isEmpty ? '' : base.first;
+      AuthorMountGroup? hit;
+      for (final g in m.groups) {
+        if (g.files.any((f) => f.lib == entryLib)) {
+          hit = g;
+          break;
+        }
+      }
+      if (hit != null) {
+        // 组内成员可能把入口库拆出去了：此时入口库不属于这一组，
+        // 不能拿组里的库覆盖掉入口库本身，否则会「页面变成另一组的内容」。
+        final out = <String>{...{for (final f in hit.files) f.lib}};
+        out.add(entryLib);
+        return out.toList();
+      }
+
+      // 没有任何组：同名作者按同单元库自动合并（旧行为，保持不变）。
       if (m.items.length < 2 || !m.sameUnitOnly) return base;
       for (final it in m.items) {
         if (it.lib.isNotEmpty) seen.add(it.lib);
