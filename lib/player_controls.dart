@@ -158,9 +158,13 @@ class TaskbarEpisodeButton extends StatelessWidget {
                 const Icon(Icons.video_library_outlined,
                     size: kTaskbarIconSize - 4, color: Colors.white70),
                 const SizedBox(height: 1),
+                // L14 第五个出口：`1/12` → `10/12` → `100/120` 每位数宽不同，
+                // 比例字形下这行文字自己会左右变宽，在固定 44dp 的触达区里
+                // 与上面的图标对不齐。走 text_numerals 的唯一出口，字号/
+                // 行高/颜色原样保留。
                 Text('$cur/$total',
-                    style: const TextStyle(
-                        fontSize: 9, height: 1.0, color: Colors.white54)),
+                    style: withTabularNumerals(const TextStyle(
+                        fontSize: 9, height: 1.0, color: Colors.white54))),
               ],
             ),
           ),
