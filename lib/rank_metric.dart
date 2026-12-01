@@ -14,6 +14,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'text_numerals.dart';
+
 /// 排行榜数值格子的固定宽度（作者榜/各库榜共用）。
 ///
 /// 固定宽度是这条规则的核心：分数位数在 3–7 位之间变化（`999` / `1234567`），
@@ -77,8 +79,12 @@ class RankScoreCell extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.clip,
               textAlign: TextAlign.right,
-              style: TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.bold, color: color)),
+              // L14：这一列是**互相比较的读数**（3 位到 7 位都出现过）。
+              // 格子宽度固定只解决了格子本身不左右挪；比例字形下同一列里
+              // `999` 与 `1234567` 的每位数宽不同，右对齐后仍会逐行参差。
+              // 与播放页时间、卡片时长角标共用同一个等宽出口。
+              style: withTabularNumerals(TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.bold, color: color))),
         ],
       ),
     );
