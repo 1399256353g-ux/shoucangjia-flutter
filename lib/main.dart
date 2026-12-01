@@ -5548,8 +5548,14 @@ class _PlaybackSettingsPageState extends State<PlaybackSettingsPage> {
           const Expanded(
               child: Text('图文自动切换间隔',
                   style: TextStyle(fontWeight: FontWeight.bold))),
+          // L14 第十五个出口：播放设置页三行滑杆读数（间隔 Ns / 隐藏 Ns /
+          // 前后各 N 条）都在拖动时每帧重写，且都紧贴右侧、前面是加粗标签。
+          // 比例字形下 `9s` → `10s`、`前后各 9 条` → `前后各 10 条` 位数一变，
+          // 右端起点与左侧标签的间隙就左右挪；三行同规格，一处跳一处不跳更显眼。
+          // 只换字体特性，amber / 默认字号全部原样。
           Text('${AppSettings.imageIntervalSec}s',
-              style: const TextStyle(color: Colors.amber)),
+              style: withTabularNumerals(
+                  const TextStyle(color: Colors.amber))),
         ]),
         Slider(
           // 区间与夹紧读同一份常量（`AppSettings.imageIntervalMinSec/MaxSec`）：
@@ -5573,7 +5579,8 @@ class _PlaybackSettingsPageState extends State<PlaybackSettingsPage> {
               child: Text('全屏隐藏控制栏时间',
                   style: TextStyle(fontWeight: FontWeight.bold))),
           Text('${AppSettings.hideUiSec}s',
-              style: const TextStyle(color: Colors.amber)),
+              style: withTabularNumerals(
+                  const TextStyle(color: Colors.amber))),
         ]),
         Slider(
           value: AppSettings.clampHideUi(AppSettings.hideUiSec).toDouble(),
@@ -5597,7 +5604,8 @@ class _PlaybackSettingsPageState extends State<PlaybackSettingsPage> {
               AppSettings.preloadPerSide == 0
                   ? '关闭'
                   : '前后各 ${AppSettings.preloadPerSide} 条',
-              style: const TextStyle(color: Colors.amber)),
+              style: withTabularNumerals(
+                  const TextStyle(color: Colors.amber))),
         ]),
         Slider(
           value: AppSettings.preloadPerSide.toDouble(),
