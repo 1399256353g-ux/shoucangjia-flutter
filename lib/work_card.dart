@@ -3,6 +3,7 @@ import 'cover_cache.dart';
 import 'decode_plan.dart';
 import 'grid_spec.dart';
 import 'media_resize.dart';
+import 'text_numerals.dart';
 import 'watch_progress.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -152,9 +153,13 @@ class _WorkCardState extends State<WorkCard> {
             Positioned(
               right: 4,
               bottom: 4,
+              // L14：角标是时长读数（`3:07`），每秒/每档都在变；比例字形下
+              // 1 比 0 窄，同一张卡切换作品时右对齐的角标会左右横跳。
               child: Text(w.badge!,
                   style: const TextStyle(
-                      fontSize: 10, color: Colors.white70)),
+                      fontSize: 10,
+                      color: Colors.white70,
+                      fontFeatures: kTabularNumerals)),
             ),
           // G10：进度角标/进度条单独监听观看记录，只重建这一小块。
           if (w.watchId != null && w.watchId!.isNotEmpty)
