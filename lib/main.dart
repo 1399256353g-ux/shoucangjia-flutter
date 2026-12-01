@@ -20262,16 +20262,23 @@ class _AuthorPageState extends State<AuthorPage> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       child: Row(children: [
+                        // L14 第十一个出口：这条批量操作条上的两个计数（已选 /
+                        // 共 N 个）每点一次卡片就重写一次，且右边的「全选 /
+                        // 取消全选」文案会随状态换字。比例字形下 `9` → `10`
+                        // 位数一变，「已选 N」的右端与「共 N 个」的左端一起
+                        // 横向挪动，按键还停在原处读数却在蹭。两处共用
+                        // text_numerals 唯一出口，12px / 11px grey 一字未改。
                         Text('已选 ${formatCount(selectedWorks.length)}',
-                            style: const TextStyle(fontSize: 12)),
+                            style: withTabularNumerals(
+                                const TextStyle(fontSize: 12))),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             _visibleIds.isEmpty
                                 ? ''
                                 : '共 ${formatCount(_visibleIds.length)} 个',
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.grey),
+                            style: withTabularNumerals(const TextStyle(
+                                fontSize: 11, color: Colors.grey)),
                           ),
                         ),
                         TextButton.icon(
