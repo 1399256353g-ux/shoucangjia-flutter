@@ -78,6 +78,7 @@ String worksCountLabel({
   required int loaded,
   int total = 0,
   bool filtered = false,
+  bool loading = false,
 }) {
   final s = shown > 0 ? shown : 0;
   final l = loaded > 0 ? loaded : 0;
@@ -86,7 +87,10 @@ String worksCountLabel({
   // total 不可信（服务端没给/给了负数/比已载入还小）时以已载入为准：
   // 「共 60 件」下面却摆着 120 张卡片，是比缺总数更难解释的读数。
   final full = t > 0 ? (t > l ? t : l) : l;
-  if (l >= full) {
+  // 还在加载、且总数还没拉到时「full」就等于已载入数——此时写「共 60 件」
+  // 是在拿「拉了几条」冒充总数，随后会一路变大。按未载完处理。
+  final partial = l < full || (loading && t <= l);
+  if (!partial) {
     if (filtered) return head;
     return '共 ${formatCount(full)} 件';
   }

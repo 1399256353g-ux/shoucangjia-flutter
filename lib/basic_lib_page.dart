@@ -1241,8 +1241,13 @@ class _BasicLibPageState extends State<BasicLibPage>
                 ),
                 // 「全部」是**该基础库的作品总数**，不是当前内存里的条数：
                 // 旧写法插 `works.length`，分页只拉到 60 条时这里写「全部 60」，
-                // 与上面 tab 的「作品 300」自相矛盾。total 不可用时退回已载入数。
-                child: Text('全部 ${formatCount(total > 0 ? total : works.length)}',
+                // 与上面 tab 的「作品 300」自相矛盾。total 不可用时退回已载入数；
+                // 还在加载时不给读数——此时 works.length 只是已拉到的条数，
+                // 写出来会随翻页一路变大。
+                child: Text(
+                    loadingWorks
+                        ? '全部'
+                        : '全部 ${formatCount(total > 0 ? total : works.length)}',
                     style: const TextStyle(fontSize: 12)),
               ),
               for (final type in _typeOrder)
@@ -1316,6 +1321,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                 loaded: works.length,
                 total: total,
                 filtered: _typeFilter.isNotEmpty,
+                loading: loadingWorks,
               ),
               key: const ValueKey('basic-works-count'),
               // L14：这是计数读数（「共 300 件」「已载入 60 / 共 300 件」），

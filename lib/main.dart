@@ -18117,7 +18117,8 @@ class _SearchPageState extends State<SearchPage> {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '已载入 $_loadedBasics/$_totalBasics 个基础库',
+                  '已载入 ${formatCount(_loadedBasics)} / '
+                  '共 ${formatCount(_totalBasics)} 个基础库',
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
               ),
@@ -20119,7 +20120,7 @@ class _AuthorPageState extends State<AuthorPage> {
                   children: [
                     Center(
                       child: FilterChip(
-                          label: Text('全部库 ${works.length}',
+                          label: Text('全部库 ${formatCount(works.length)}',
                               style: const TextStyle(fontSize: 12)),
                           selected: libFilter.isEmpty,
                           showCheckmark: false,
