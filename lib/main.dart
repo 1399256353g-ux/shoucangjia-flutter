@@ -2769,7 +2769,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text(label, style: const TextStyle(fontSize: 12))),
-        Text(shown, style: kHintTextStyle),
+        // L14 第八个出口：词条外观弹层里 6 个滑杆（边框粗细/边框深浅/底纹浓度，
+        // 层级页与单库页各一套）的读数就在滑杆右侧，拖动时每帧重写。
+        // 读数形如 `1.5dp`、`45%`，位数随时变化：比例字形下 `9%` → `10%`
+        // 会让文字块左右喘一口，手指正在拖的那条滑杆看起来在抖。
+        // 走 text_numerals 唯一出口，12px / grey 由 kHintTextStyle 原样保留。
+        Text(shown, style: withTabularNumerals(kHintTextStyle)),
       ]),
       Slider(
           value: value.clamp(min, max).toDouble(),
