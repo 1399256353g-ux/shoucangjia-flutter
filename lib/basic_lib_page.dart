@@ -1,4 +1,3 @@
-
 import 'count_label.dart';
 import 'dart:convert';
 import 'json_num.dart';
@@ -238,18 +237,24 @@ class _BasicLibPageState extends State<BasicLibPage>
 
   List<Map<String, dynamic>> authors = [];
   List<dynamic> works = [];
+
   /// 作者搜索词：仅本地过滤当前基础库的作者，不发请求（owner 2026-11-22）。
   String _authorQuery = '';
   List<Map<String, dynamic>>? _authorShownCache;
   List<String> _authorShownKeys = const <String>[];
+
   /// 作者 → `av` 头像路径（`/api/authors.json` 下发；空表示无头像）。
   final Map<String, String> _authorAv = <String, String>{};
+
   /// 作者 → 兜底头像（该作者第一件作品的缩略图）。
   final Map<String, String> _authorFallback = <String, String>{};
+
   /// 作者 → `/api/author_stats.json` 统计（用于等级词条）。
   final Map<String, dynamic> _authorStats = <String, dynamic>{};
+
   /// 作品类型多选筛选（空集合 = 全部）；只在本地过滤，不影响接口分页。
   final Set<String> _typeFilter = <String>{};
+
   /// 各类型数量：作品分页更新时算一次，避免每次 build 全量重扫。
   Map<String, int> _typeCounts = const <String, int>{};
   int total = 0;
@@ -363,8 +368,7 @@ class _BasicLibPageState extends State<BasicLibPage>
               const SizedBox(height: 12),
               const Align(
                 alignment: Alignment.centerLeft,
-                child: Text('哪些基础库有他的作品（可多选）',
-                    style: kHintTextStyle),
+                child: Text('哪些基础库有他的作品（可多选）', style: kHintTextStyle),
               ),
               const SizedBox(height: 4),
               ConstrainedBox(
@@ -447,10 +451,12 @@ class _BasicLibPageState extends State<BasicLibPage>
 
   void _snack(String msg) => showToast(this, msg, replace: true);
 
-  Future<void> _loadAuthors() async {    try {
+  Future<void> _loadAuthors() async {
+    try {
       final r = await http
-          .get(widget.urlOf('/api/lib/${widget.basic.id}/index.json',
-              lib: widget.basic.id),
+          .get(
+              widget.urlOf('/api/lib/${widget.basic.id}/index.json',
+                  lib: widget.basic.id),
               headers: widget.headersOf(widget.basic.id))
           .timeout(kTimeoutRead);
       if (r.statusCode != 200) throw httpErrorText(r.statusCode);
@@ -470,7 +476,8 @@ class _BasicLibPageState extends State<BasicLibPage>
         try {
           final ur = await http
               .get(
-                  Uri.parse(unitAuthorsUrl(widget.urlOf('').toString(), unitRel)),
+                  Uri.parse(
+                      unitAuthorsUrl(widget.urlOf('').toString(), unitRel)),
                   headers: widget.headersOf(widget.basic.id))
               .timeout(kTimeoutReadSlow);
           if (ur.statusCode == 200) {
@@ -493,8 +500,8 @@ class _BasicLibPageState extends State<BasicLibPage>
       // 用稳定排序保持服务端下发顺序：结果可复现，且不会因为多一条无关
       // 作者而把整段顺序重排。
       stableSort(list, (x, y) {
-        final c = compareAuthorNames(
-            '${x['name'] ?? x['name_raw'] ?? ''}', '${y['name'] ?? y['name_raw'] ?? ''}');
+        final c = compareAuthorNames('${x['name'] ?? x['name_raw'] ?? ''}',
+            '${y['name'] ?? y['name_raw'] ?? ''}');
         if (c != 0) return c;
         return intOf(y['works']).compareTo(intOf(x['works']));
       });
@@ -541,8 +548,8 @@ class _BasicLibPageState extends State<BasicLibPage>
     final list = q.trim().isEmpty
         ? List<Map<String, dynamic>>.from(authors)
         : authors
-            .where((a) => authorMatchesQuery(
-                '${a['name'] ?? a['name_raw'] ?? ''}', q))
+            .where((a) =>
+                authorMatchesQuery('${a['name'] ?? a['name_raw'] ?? ''}', q))
             .toList(growable: false);
     _authorShownCache = list;
     _authorShownKeys = [
@@ -669,7 +676,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     }
   }
 
-
   static String _kindsLabel(Map<String, dynamic> a) {
     final k = a['kinds'];
     if (k is! Map || k.isEmpty) return '';
@@ -739,7 +745,8 @@ class _BasicLibPageState extends State<BasicLibPage>
           tabs: [
             Tab(
                 key: const ValueKey('basic-tab-works'),
-                text: '作品 ${formatCount(total > 0 ? total : b.works)}'),
+                text:
+                    '作品 ${worksCountTabLabel(total: total, fallback: intOf(b.works), loading: loadingWorks)}'),
             Tab(
                 key: const ValueKey('basic-tab-authors'),
                 text:
@@ -762,9 +769,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       return const LoadingView();
     }
     if (authors.isEmpty) {
-      return Center(
-          child: Text(err ?? '该基础库下没有作者',
-              style: kHintTextStyle));
+      return Center(child: Text(err ?? '该基础库下没有作者', style: kHintTextStyle));
     }
     final shown = _shownAuthors;
     final letters = authorIndexLetters(_authorShownKeys);
@@ -785,8 +790,7 @@ class _BasicLibPageState extends State<BasicLibPage>
           if (shown.isEmpty) {
             return Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text('无匹配作者',
-                    style: kHintTextStyle),
+                const Text('无匹配作者', style: kHintTextStyle),
                 const SizedBox(height: 8),
                 TextButton(
                     key: const ValueKey('basic-author-empty-clear'),
@@ -796,102 +800,104 @@ class _BasicLibPageState extends State<BasicLibPage>
             );
           }
           return Stack(children: [
-        GridView.builder(
-          controller: _authorScroll,
-          // 右侧让出索引条宽度（≥28dp）：字母条只占右边缘条带，
-          // 但卡片不能被它压住，否则最后一列点击会被抢。
-          padding: basicAuthorGridPadding(hasIndexBar: hasIndexBar),
-          gridDelegate: kBasicAuthorGrid.delegate,
-          itemCount: shown.length,
-          itemBuilder: (c, i) {
-        final a = shown[i];
-        final name = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
-        final sub = _kindsLabel(a);
-        final scheme = Theme.of(c).colorScheme;
-        return Material(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
-          // 与作者总览卡同一个圆角（`card_metrics.kCardRadius`），
-          // 此前这里是第三份字面量 12。
-          borderRadius: BorderRadius.circular(kCardRadius),
-          child: InkWell(
-            key: ValueKey('basic-author-${a['id'] ?? i}'),
-            borderRadius: BorderRadius.circular(kCardRadius),
-            onTap: () => widget.onOpenAuthor(name),
-            child: Padding(
-              padding: kBasicAuthorCardPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  _authorAvatar(
-                    key: ValueKey('basic-author-avatar-${a['id'] ?? i}'),
-                    context: c,
-                    name: name,
-                  ),
-                  const SizedBox(height: 6),
-                  // 词条：媒体库（若有）→ 单元库（去序号）→ 作者等级，与作者总览卡
-                  // **同一套渲染**（0.9.291：此前这里是两个手写 Container—圆角 4、
-                  // 无 emoji、无层级边框、等级字重不同，于是同一作者在两页词条长得不一样）。
-                  // 数据来源仍是本页自己的 `sourceLabel` 与 `_authorStats`；
-                  // 可以统一的是渲染，不是每个作者属于哪个库。
-                  //
-                  // owner 2026-11-27：媒体库这一级由调用方按单元库树注入
-                  // （本页只有基础库，拿不到父级）。
-                  AuthorBadgeRow(
-                    unitLabel: widget.sourceLabel,
-                    unitColor: widget.sourceColor,
-                    unitId: widget.sourceUnitId,
-                    extraChips: <BadgeChipSpec>[
-                      if (widget.sourceMediaId.isNotEmpty &&
-                          widget.sourceMediaLabel.isNotEmpty)
-                        BadgeChipSpec(
-                          label: widget.sourceMediaLabel,
-                          color: widget.sourceMediaColor,
-                          unitId: widget.sourceMediaId,
-                          kind: LibEntryKind.top,
-                        ),
-                      // 基础库词条夹在单元库与媒体库之间（三级都要贴到作者卡上，
-                      // owner 2026-11-27：「基础库词条啊！！！」）。此前本页作者卡
-                      // 只有媒体库与单元库两级，基础库这一级根本没贴。颜色取自
-                      // 本页唯一取值处（调用方给的或 basicColorFor），与卡片同一条链。
-                      if (widget.basic.name.trim().isNotEmpty)
-                        BadgeChipSpec(
-                          label: widget.basic.name,
-                          color: widget.effectiveBasicColor,
-                          unitId: widget.basic.id,
-                          kind: LibEntryKind.basic,
-                        ),
-                    ],
-                    grade: AuthorGrade.fromStats(
-                        _authorStats[name],
-                        works: intOf(a['works'])),
-                  ),
-                  const SizedBox(height: 4),
-                  Expanded(
-                    child: Center(
-                      child: Text(name,
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w600)),
+            GridView.builder(
+              controller: _authorScroll,
+              // 右侧让出索引条宽度（≥28dp）：字母条只占右边缘条带，
+              // 但卡片不能被它压住，否则最后一列点击会被抢。
+              padding: basicAuthorGridPadding(hasIndexBar: hasIndexBar),
+              gridDelegate: kBasicAuthorGrid.delegate,
+              itemCount: shown.length,
+              itemBuilder: (c, i) {
+                final a = shown[i];
+                final name = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
+                final sub = _kindsLabel(a);
+                final scheme = Theme.of(c).colorScheme;
+                return Material(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                  // 与作者总览卡同一个圆角（`card_metrics.kCardRadius`），
+                  // 此前这里是第三份字面量 12。
+                  borderRadius: BorderRadius.circular(kCardRadius),
+                  child: InkWell(
+                    key: ValueKey('basic-author-${a['id'] ?? i}'),
+                    borderRadius: BorderRadius.circular(kCardRadius),
+                    onTap: () => widget.onOpenAuthor(name),
+                    child: Padding(
+                      padding: kBasicAuthorCardPadding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          _authorAvatar(
+                            key:
+                                ValueKey('basic-author-avatar-${a['id'] ?? i}'),
+                            context: c,
+                            name: name,
+                          ),
+                          const SizedBox(height: 6),
+                          // 词条：媒体库（若有）→ 单元库（去序号）→ 作者等级，与作者总览卡
+                          // **同一套渲染**（0.9.291：此前这里是两个手写 Container—圆角 4、
+                          // 无 emoji、无层级边框、等级字重不同，于是同一作者在两页词条长得不一样）。
+                          // 数据来源仍是本页自己的 `sourceLabel` 与 `_authorStats`；
+                          // 可以统一的是渲染，不是每个作者属于哪个库。
+                          //
+                          // owner 2026-11-27：媒体库这一级由调用方按单元库树注入
+                          // （本页只有基础库，拿不到父级）。
+                          AuthorBadgeRow(
+                            unitLabel: widget.sourceLabel,
+                            unitColor: widget.sourceColor,
+                            unitId: widget.sourceUnitId,
+                            extraChips: <BadgeChipSpec>[
+                              if (widget.sourceMediaId.isNotEmpty &&
+                                  widget.sourceMediaLabel.isNotEmpty)
+                                BadgeChipSpec(
+                                  label: widget.sourceMediaLabel,
+                                  color: widget.sourceMediaColor,
+                                  unitId: widget.sourceMediaId,
+                                  kind: LibEntryKind.top,
+                                ),
+                              // 基础库词条夹在单元库与媒体库之间（三级都要贴到作者卡上，
+                              // owner 2026-11-27：「基础库词条啊！！！」）。此前本页作者卡
+                              // 只有媒体库与单元库两级，基础库这一级根本没贴。颜色取自
+                              // 本页唯一取值处（调用方给的或 basicColorFor），与卡片同一条链。
+                              if (widget.basic.name.trim().isNotEmpty)
+                                BadgeChipSpec(
+                                  label: widget.basic.name,
+                                  color: widget.effectiveBasicColor,
+                                  unitId: widget.basic.id,
+                                  kind: LibEntryKind.basic,
+                                ),
+                            ],
+                            grade: AuthorGrade.fromStats(_authorStats[name],
+                                works: intOf(a['works'])),
+                          ),
+                          const SizedBox(height: 4),
+                          Expanded(
+                            child: Center(
+                              child: Text(name,
+                                  maxLines: 1,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                          Text('${formatCount(intOf(a['works']))} 作品',
+                              style: const TextStyle(
+                                  fontSize: 9.5, color: Colors.grey)),
+                          if (sub.isNotEmpty)
+                            Text(sub,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontSize: 9.5, color: Colors.grey)),
+                        ],
+                      ),
                     ),
                   ),
-                  Text('${formatCount(intOf(a['works']))} 作品',
-                      style: const TextStyle(fontSize: 9.5, color: Colors.grey)),
-                  if (sub.isNotEmpty)
-                    Text(sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 9.5, color: Colors.grey)),
-                ],
-              ),
+                );
+              },
             ),
-          ),
-        );
-          },
-        ),
             if (hasIndexBar)
               Positioned(
                 right: 0,
@@ -968,9 +974,8 @@ class _BasicLibPageState extends State<BasicLibPage>
       double viewportWidth, bool hasIndexBar) {
     final idx = starts[letter];
     if (idx == null) return;
-    final max = _authorScroll.hasClients
-        ? _authorScroll.position.maxScrollExtent
-        : 0.0;
+    final max =
+        _authorScroll.hasClients ? _authorScroll.position.maxScrollExtent : 0.0;
     final target = authorGridOffsetForIndex(
       index: idx,
       viewportWidth: viewportWidth,
@@ -1036,7 +1041,8 @@ class _BasicLibPageState extends State<BasicLibPage>
     final viewport = _authorsViewport;
     if (viewport == null) return;
     final mq = MediaQuery.of(context);
-    final hasIndexBar = authorIndexBarVisible(authorIndexLetters(_authorShownKeys));
+    final hasIndexBar =
+        authorIndexBarVisible(authorIndexLetters(_authorShownKeys));
     // 几何与 `_authorsView` 的 delegate / padding 同源：只读
     // `kBasicAuthorGrid` 与 `basicAuthorGridPadding`，不自己挑数字。
     final n = kBasicAuthorGrid.prefetchCount(
@@ -1051,8 +1057,10 @@ class _BasicLibPageState extends State<BasicLibPage>
     prefetchAvatarItems(
       [
         for (final a in shown.take(n))
-          (path: pickAuthorAvatar(av: avOf(a), fallback: fbOf(a)),
-              lib: widget.basic.id),
+          (
+            path: pickAuthorAvatar(av: avOf(a), fallback: fbOf(a)),
+            lib: widget.basic.id
+          ),
       ],
       limit: n,
       displaySize: kAvatarBasicAuthorSize,
@@ -1067,9 +1075,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       return const LoadingView();
     }
     if (works.isEmpty) {
-      return Center(
-          child: Text(err ?? '该基础库下没有作品',
-              style: kHintTextStyle));
+      return Center(child: Text(err ?? '该基础库下没有作品', style: kHintTextStyle));
     }
     final shown = filtered;
     return Column(children: [
@@ -1078,8 +1084,7 @@ class _BasicLibPageState extends State<BasicLibPage>
         Expanded(
           child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('该类型下暂无作品',
-                  style: kHintTextStyle),
+              const Text('该类型下暂无作品', style: kHintTextStyle),
               const SizedBox(height: 8),
               TextButton(
                   onPressed: _typeFilter.isEmpty ? null : _clearTypeFilter,
@@ -1112,10 +1117,8 @@ class _BasicLibPageState extends State<BasicLibPage>
           itemBuilder: (c, i) {
             if (i >= filtered.length) {
               return const Center(
-                  child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: InlineSpinner()));
+                  child:
+                      SizedBox(width: 18, height: 18, child: InlineSpinner()));
             }
             final w = filtered[i];
             final cover = _coverOf(w);
@@ -1218,9 +1221,7 @@ class _BasicLibPageState extends State<BasicLibPage>
   /// owner 2026-11-22：类型筛选、排序、总数压成一行（约 40dp），
   /// 把竖向空间让给作品网格。类型仍是多选，排序仍保留三项。
   Widget _worksTopBar(List<dynamic> shown) {
-    final typeLabel = _typeFilter.isEmpty
-        ? '类型筛选'
-        : '类型 ${_typeFilter.length}';
+    final typeLabel = _typeFilter.isEmpty ? '类型筛选' : '类型 ${_typeFilter.length}';
     return SizedBox(
       height: 40,
       child: Padding(

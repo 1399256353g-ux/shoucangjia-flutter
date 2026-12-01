@@ -61,6 +61,26 @@ String _scaledCount(int n, int unit, String suffix) {
   return frac == 0 ? '$whole$suffix' : '$whole.$frac$suffix';
 }
 
+/// 作品 tab 计数（**唯一出口**）：顶部 tab 上的「作品 N」。
+///
+/// 底部行用 [worksCountLabel] 时会把「已载入/共」写明；tab 只有几个字的宽度，
+/// 放不下那句话，但**不能**因此退回 `total > 0 ? total : works.length`——
+/// total 没到之前那样写就是在拿「拉了几条」冒充总数（同 [worksCountLabel]
+/// 修掉的同一个缺口，只是从底部行搬到了 tab 上）。规则：
+///  - 总数已知 → 「N」；
+///  - 还在加载、总数未知 → 「已载入 X」，与底部行的口径一致；
+///  - 加载完但服务端没给 total → 「N」（此时 fallback 就是全量）。
+String worksCountTabLabel({
+  required int total,
+  required int fallback,
+  bool loading = false,
+}) {
+  final f = fallback > 0 ? fallback : 0;
+  if (total > 0) return formatCount(total > f ? total : f);
+  if (loading && f > 0) return '已载入 ${formatCount(f)}';
+  return formatCount(f);
+}
+
 /// 作品计数行（**唯一出口**）：底部那一行「共 N 件」。
 ///
 /// 这里原先直接插 `shown.length`——那是**已经拉到内存里的条数**，而作品列表
