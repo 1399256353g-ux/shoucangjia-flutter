@@ -308,9 +308,10 @@ class _ResizeCacheTileState extends State<_ResizeCacheTile> {
               height: 20,
               child: InlineSpinner())
           : const Icon(Icons.photo_size_select_small_outlined),
-      title: Text(title),
+      title: Text(title, style: withTabularNumerals(const TextStyle())),
       subtitle: Text(subtitle,
-          style: const TextStyle(fontSize: 11, height: 1.35)),
+          style: withTabularNumerals(
+              const TextStyle(fontSize: 11, height: 1.35))),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
