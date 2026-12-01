@@ -9330,10 +9330,15 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                                 width: 34,
                                 child: Text('${r.rank}',
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(
+                                    // L14：名次是 1→10→100 会变位数的读数，
+                                    // 却塞在固定 34dp 的格子里居中。比例字形下
+                                    // `1` 与 `10` 宽度不同，换页后上一页末名与
+                                    // 下一页首名就错开一点；与排行榜分数格子、
+                                    // 播放页时间共用同一个等宽出口。
+                                    style: withTabularNumerals(TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.bold,
-                                        color: rankColorFor(context, i))),
+                                        color: rankColorFor(context, i)))),
                               ),
                               title: Row(children: [
                                 Flexible(
@@ -9607,10 +9612,13 @@ class AuthorRankTile extends StatelessWidget {
             width: 30,
             child: Text('$rank',
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                // L14：作者榜名次与各库榜同一处缺口——固定 30dp 格子里居中，
+                // 位数从 1 位涨到 2–3 位时比例字形让每一行名次略有位移；
+                // 走唯一出口，字号/字重/颜色一字未改。
+                style: withTabularNumerals(TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
-                    color: rankColor))),
+                    color: rankColor)))),
         AuthorAvatar(
           name: name,
           mediaPath: avatar,
