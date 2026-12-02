@@ -7927,10 +7927,16 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 12.5, fontWeight: FontWeight.w700)),
+                // L14 第二十三出口：分节副标题是**每个媒体库一份**的三计数
+                // 读数（库 / 单元库 / 有脚本），与页头那行（第二十二出口）
+                // 同一条规则。上一次只改到页头，分节标题仍留比例字形：
+                // 同一页里页头数字等宽、分节数字跳动，两条抄写走成了两套。
+                // 只换字体特性，11px / grey 原样。
                 Text(subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                    style: withTabularNumerals(
+                        const TextStyle(fontSize: 11, color: Colors.grey))),
               ],
             ),
           ),
