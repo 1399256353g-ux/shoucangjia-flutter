@@ -10631,9 +10631,14 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                           child: Text(
                               // 播放/访问/水滴都由服务端 `/api/author_stats.json`
                               // 汇总（多设备共用一份），不是「本机」。
+                              //
+                              // L14 第十六出口：这行读数随分页追加而变
+                              // （`60/300` → `120/300`），后面紧跟着一句固定
+                              // 说明。比例字形下两位/三位数字宽度不同，整句的
+                              // 起点会随滚动一路横挪。只换字体特性，字号/颜色原样。
                               '$_shownLen/${_ordered.length} 位作者 · 播放/访问/水滴来自服务端',
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey))),
+                              style: withTabularNumerals(const TextStyle(
+                                  fontSize: 11, color: Colors.grey)))),
                     ]),
                   ),
                   Expanded(
