@@ -893,6 +893,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                                 ValueKey('basic-author-avatar-${a['id'] ?? i}'),
                             context: c,
                             name: name,
+                            av: '${a['av'] ?? ''}'.trim(),
                           ),
                           const SizedBox(height: 6),
                           // 词条：媒体库（若有）→ 单元库（去序号）→ 作者等级，与作者总览卡
@@ -1060,6 +1061,15 @@ class _BasicLibPageState extends State<BasicLibPage>
     required BuildContext context,
     required String name,
     double size = kAvatarBasicAuthorSize,
+    /// 合并卡给出的头像（服务端已按「手动 > 爬虫，同级比时间」选优）。
+    ///
+    /// owner 2026-12-02：「每个地方作者卡头像也不一样」。
+    ///
+    /// 根因：合并行的 `av` 我们一直没读——渲染只查 `_authorAv[name]`，
+    /// 而那张表来自 **本库自己的** `/api/authors.json`。同一作者在 A 库和
+    /// B 库各有一张自己的头像，于是「同一张合并卡，在两个库页显示两张脸」。
+    /// 现在优先用合并卡那张（全单元库范围择优），本库值只作回落。
+    String av = '',
   }) {
     // 本页不是 `main.AuthorAvatar`，手动头像的变更信号要自己接。
     return AnimatedBuilder(
@@ -1073,7 +1083,8 @@ class _BasicLibPageState extends State<BasicLibPage>
           manual: manualRaw ?? '',
           manualCleared: manualRaw == '',
           fallback: pickAuthorAvatar(
-              av: _authorAv[name] ?? '', fallback: _authorFallback[name] ?? ''),
+              av: av.isNotEmpty ? av : (_authorAv[name] ?? ''),
+              fallback: _authorFallback[name] ?? ''),
           fallbackLib: widget.basic.id,
         );
         return AuthorAvatarView(
@@ -1112,8 +1123,12 @@ class _BasicLibPageState extends State<BasicLibPage>
       padding: basicAuthorGridPadding(hasIndexBar: hasIndexBar),
     );
     if (n <= 0) return;
-    String avOf(Map<String, dynamic> a) =>
-        _authorAv['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
+    String avOf(Map<String, dynamic> a) {
+      // 与卡片同一条优先序：合并卡的 av 优先，本库值回落。
+      final rowAv = '${a['av'] ?? ''}'.trim();
+      if (rowAv.isNotEmpty) return rowAv;
+      return _authorAv['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
+    }
     String fbOf(Map<String, dynamic> a) =>
         _authorFallback['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
     prefetchAvatarItems(

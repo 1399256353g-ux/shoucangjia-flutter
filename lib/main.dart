@@ -2915,7 +2915,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   Widget _libTile(UnitLibrary u,
-      {bool isTop = false, bool indent = false, int depth = 1}) {
+      {bool isTop = false, int depth = 1}) {
     final id = u.id;
     // 0.9.353：这一行原来写 `labelOrId(id, u.name)`——只做回落、**不剥序号**，
     // 于是设置页里单元库行显示 `(1) 名称`，而同一个单元库在卡片/词条/爬虫页
@@ -3149,7 +3149,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   /// P1：基础库词条——自己设色优先，否则继承单元库/媒体库。
-  Widget _basicTile(BasicLib b, {bool indent = false, int depth = 1}) {
+  Widget _basicTile(BasicLib b, {int depth = 1}) {
     final unitId = meta?.unitOfBasic(b.id) ?? '';
     final color = LibraryBadge.basicColorFor(b.id, unitId, order: _order);
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
@@ -19317,12 +19317,24 @@ class _AuthorPageState extends State<AuthorPage> {
           }
         }
       }
-      if (hit != null) {
-        // 组内成员可能把入口库拆出去了：此时入口库不属于这一组，
-        // 不能拿组里的库覆盖掉入口库本身，否则会「页面变成另一组的内容」。
-        final out = <String>{...{for (final f in hit.files) f.lib}};
-        out.add(entryLib);
-        return out.toList();
+      // owner 2026-12-02：「每个库自己的文件夹不能取消挂载，这样就导致好像
+      // 各处还是分离的」。
+      //
+      // 根因就在下面这段的回退顺序：以前只看「有没有组包含入口库」，
+      // 没有就落到「自动合并」——而用户**刚把入口库取消勾选**，分组里自然
+      // 不含它，于是每次都走自动合并把所有库又拉回来。
+      // 表现为：取消勾选、提示已保存、回到作者页——还是合并的。
+      //
+      // 正确语义：只要这位作者在本单元库里**已经有显式分组记录**，就完全
+      // 按分组说话，不再自动合并：
+      //   入口库在某个组里 → 只加载该组的库；
+      //   入口库不在任何组里 → 它就是独立的一份，只加载它自己。
+      // 只有**一个组都没有**时（从未被人为分过组）才回落到同名自动合并。
+      if (m.groups.isNotEmpty) {
+        if (hit != null) {
+          return <String>{for (final f in hit.files) f.lib}.toList();
+        }
+        return base;
       }
 
       // 没有任何组：同名作者按同单元库自动合并（旧行为，保持不变）。

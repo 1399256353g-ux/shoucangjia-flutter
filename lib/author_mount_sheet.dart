@@ -37,7 +37,6 @@ import 'main.dart' show cfg;
 import 'rel_path.dart' show lastRelName, normalizeRelPath;
 import 'text_numerals.dart';
 import 'text_styles.dart';
-import 'toast.dart';
 import 'ui_copy.dart';
 import 'author_avatar_store.dart'
     show
@@ -48,7 +47,6 @@ import 'author_avatar_store.dart'
         kAuthorAvatarSetPath,
         serverAvatarFileFromPath;
 import 'author_uid_index.dart' show authorNameForms;
-import 'confirm_dialog.dart';
 import 'unit_author_groups.dart';
 import 'unit_author_post.dart';
 
