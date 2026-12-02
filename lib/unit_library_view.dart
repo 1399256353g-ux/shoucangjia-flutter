@@ -25,6 +25,7 @@ import 'scroll_decode.dart';
 import 'scroll_viewport.dart';
 import 'star_store.dart';
 import 'text_clip.dart';
+import 'text_numerals.dart';
 import 'unit_cover_store.dart';
 import 'unit_library.dart';
 import 'work_plays.dart';
@@ -535,8 +536,13 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
                 style: const TextStyle(
                     fontSize: 13, fontWeight: FontWeight.w600)),
             const Spacer(),
+            // L14 第二十二个出口：这一行右端是媒体库个数，注册/移除一个库就变一次。
+            // 它排在 `Spacer()` 之后、贴着行尾：比例字形下 `9 个` → `10 个` 位数一变，
+            // 整段读数连左端起点一起横挪，同一屏下面的星标计数却在原处。
+            // 只换字体特性，11px / grey 原样。
             Text('${units.length} 个${levelName(LibEntryKind.top)}',
-                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                style: withTabularNumerals(
+                    const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
         StarredEntryCard(count: liveStars.length, onTap: widget.onOpenStars),
@@ -635,8 +641,12 @@ class StarredEntryCard extends StatelessWidget {
                     style:
                         TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               ),
+              // L14：星标入口的计数与上一行「N 个媒体库」同规格（11px / grey），
+              // 每点一次星标就重写；后面紧跟的箭头会随位数一起左右挪。
+              // 同一屏两处计数走同一出口，一处跳一处不跳更显眼。
               Text(count == 0 ? '未标记' : '$count 个',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  style: withTabularNumerals(
+                      const TextStyle(fontSize: 11, color: Colors.grey))),
               const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
             ]),
           ),
