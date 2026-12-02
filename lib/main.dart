@@ -18170,10 +18170,16 @@ class _SearchPageState extends State<SearchPage> {
             if (_totalBasics > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
+                // L14 第二十一出口：搜索页并行拉取的进度读数。这一行在
+                // 6 路并发每完成一个基础库就重写一次（`n/39` 一路涨到
+                // `39/39`），加载条下方紧贴不动；比例字形下 `9/39` →
+                // `10/39` 位数一变，后面「个基础库」的起点就横挪。只换字体
+                // 特性，11px / grey 一字未改。
                 child: Text(
                   '已载入 ${formatCount(_loadedBasics)} / '
                   '共 ${formatCount(_totalBasics)} 个基础库',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  style: withTabularNumerals(
+                      const TextStyle(fontSize: 11, color: Colors.grey)),
                 ),
               ),
           ]),
