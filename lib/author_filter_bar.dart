@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
 import 'loading_view.dart';
+import 'text_numerals.dart';
 
 class AuthorFilterBar extends StatelessWidget {
   final AuthorFilterState filter;
@@ -51,7 +52,13 @@ class AuthorFilterBar extends StatelessWidget {
             filter.isActive ? (summary ?? filter.summary()) : hint,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            // L14 第十八出口：摘要里的「命中 12/300」由三页（作者总览 /
+            // 推荐 / 搜索）各拼一段传进来，`visible.length` 随筛选与分页
+            // 变化，`9/300` → `12/300` 位数一变，整行右端就横挪。放在
+            // 本组件统一收口，三个调用点不必各抄一次；字号 11 与
+            // `scheme.onSurfaceVariant` 是已认可现状，只换字体特性。
+            style: withTabularNumerals(
+                TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
           ),
         ),
         if (filter.isActive)
