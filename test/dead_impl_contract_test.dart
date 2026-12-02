@@ -1088,11 +1088,24 @@ void main() {
       //   - 允许 `setFiles`（按基础库勾选后保存归属）；
       //   - 禁止任何按 authorDir 逐条勾选的界面（旧的树形那套）。
       final sheet = codeOf('lib/author_mount_sheet.dart');
-      // 合并 / 拆出 / 自定义归属三个动作都要在，否则挂载做不全。
-      expect(sheet.contains('UnitAuthorAction.merge'), isTrue);
-      expect(sheet.contains('UnitAuthorAction.split'), isTrue);
+      // owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
+      //
+      // 现在只有一个动作：每个基础库一行勾选框。勾上即归属，取消即拆出。
+      // 协议层仍需要 merge（建组）与 setFiles（改成员），但**不出现 split 按钮**
+      // ——「拆出」不再是独立动作，它就是「取消勾选」。
+      expect(sheet.contains('UnitAuthorAction.merge'), isTrue,
+          reason: '还没有组时要能建组');
       expect(sheet.contains('UnitAuthorAction.setFiles'), isTrue,
-          reason: '「自定义归属」要能精确指定成员');
+          reason: '已有组时按勾选精确改写成员');
+      expect(sheet.contains('UnitAuthorAction.split'), isFalse,
+          reason: '拆出＝取消勾选，不再单独提供一个「拆出」按钮');
+      // 界面必须真的是勾选框，而不是一排动作按钮。
+      expect(sheet.contains('CheckboxListTile'), isTrue,
+          reason: '每个基础库一行勾选框是唯一交互');
+      expect(sheet.contains("ams-merge-"), isFalse);
+      expect(sheet.contains("ams-split-"), isFalse);
+      expect(sheet.contains("ams-dissolve-"), isFalse);
+      expect(sheet.contains("ams-members-"), isFalse);
       // 选项必须按**基础库**给，不得回到按作者目录给。
       expect(sheet.contains('for (final l in initial)'), isFalse,
           reason: '禁的是目录树那套；这里只是对话框预选实现细节，不得引用 authorDir 列表');

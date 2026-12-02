@@ -24,19 +24,24 @@ String _code(String path) => File(path)
 
 void main() {
   group('拆出基础库对话框：唯一实现', () {
-    test('两个入口都转发 pickLibsToSplit，不再自己 showDialog', () {
-      for (final f in const [
-        'lib/author_mount_sheet.dart',
-        'lib/unit_author_mount_page.dart',
-      ]) {
-        final src = _code(f);
-        expect(src.contains('pickLibsToSplit('), isTrue,
-            reason: '$f 没有走共用的拆出对话框');
-        // 「拆出基础库」这句标题只能出现在共用实现里。
-        expect(src.contains("'拆出基础库'"), isFalse,
-            reason: '$f 又自己写了一份拆出对话框');
-        expect(src.contains('split_libs_dialog.dart'), isTrue);
-      }
+    test('拆出对话框只有一处实现，且不再被作者页使用', () {
+      // owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
+      //
+      // 作者页面板改成了「每个基础库一行勾选框」，不再弹拆出对话框；
+      // 单元库挂载页仍走这个共用对话框。所以这里只断言：
+      //   1. 另一个入口仍转发它（没被复制成第二份）；
+      //   2. 谁都不许自己写一份「拆出基础库」标题的对话框。
+      final page = _code('lib/unit_author_mount_page.dart');
+      expect(page.contains('pickLibsToSplit('), isTrue,
+          reason: '单元库挂载页仍要走共用对话框');
+      expect(page.contains("'拆出基础库'"), isFalse,
+          reason: '不得自己写一份拆出对话框');
+      expect(page.contains('split_libs_dialog.dart'), isTrue);
+
+      final sheet = _code('lib/author_mount_sheet.dart');
+      expect(sheet.contains('pickLibsToSplit('), isFalse,
+          reason: '作者页已改成勾选框，不再弹对话框');
+      expect(sheet.contains("'拆出基础库'"), isFalse);
     });
 
     test('共用实现里「不能全选」的禁用条件只有一处', () {
@@ -52,14 +57,14 @@ void main() {
       expect(dlg.contains(r"'$keyPrefix-split-ok'"), isTrue);
     });
 
-    test('作者页的解散合并走 confirmAction，不再手拼对话框', () {
+    test('作者页不再有「解散」动作（并入勾选框）', () {
+      // 0.9.459：解散等于「所有勾选框都取消」，不再是独立按钮，
+      // 也就不需要确认框。这里断言它确实消失了，避免旧按钮复活。
       final sheet = _code('lib/author_mount_sheet.dart');
-      expect(sheet.contains('confirmAction('), isTrue,
-          reason: '纯文本确认框有唯一实现，不该再手写一份');
-      expect(sheet.contains("const Text('解散合并')"), isFalse,
-          reason: '标题应作为 confirmAction 参数传入，而不是自己画一个 AlertDialog');
-      // 确认键仍保留（测试/自动化靠它定位）。
-      expect(sheet.contains("ValueKey('ams-dissolve-ok')"), isTrue);
+      expect(sheet.contains("const Text('解散合并')"), isFalse);
+      expect(sheet.contains("ams-dissolve-ok"), isFalse);
+      expect(sheet.contains('UnitAuthorAction.delete'), isFalse,
+          reason: '解散＝取消全部勾选，不再单独发 delete');
     });
   });
 

@@ -73,8 +73,12 @@ void main() {
       expect(page.contains("keyPrefix: 'uag'"), isTrue);
 
       final sheet = _code('lib/author_mount_sheet.dart');
-      expect(sheet.contains("keyPrefix: 'ams'"), isTrue,
-          reason: '作者页拆出也必须按基础库勾选（走共用对话框，只换 Key 前缀）');
+      // 0.9.459：作者页面板不再弹对话框，改成「每个基础库一行勾选框」。
+      // 判定改为断言这个形态本身（仍必须按基础库，不是按目录）。
+      expect(sheet.contains("ams-member-"), isTrue,
+          reason: '作者页按基础库逐行勾选');
+      expect(sheet.contains('pickLibsToSplit'), isFalse,
+          reason: '面板里不再弹「拆出」对话框（动作已并入勾选框）');
     });
   });
 

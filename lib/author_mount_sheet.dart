@@ -46,7 +46,6 @@ import 'author_avatar_store.dart'
         serverAvatarFileFromPath;
 import 'author_uid_index.dart' show authorNameForms;
 import 'confirm_dialog.dart';
-import 'split_libs_dialog.dart';
 import 'unit_author_groups.dart';
 import 'unit_author_post.dart';
 
@@ -535,227 +534,58 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     }
   }
 
-  /// 把该单元库里的这几处合并成一位作者。
+  /// 改这一位作者包含哪些基础库（**唯一入口**）。
   ///
-  /// 服务端 `merge` 需要一个**落盘的组**；合并后 `/api/unit/authors.json`
-  /// 才会显示成一张卡——所以这里合并完必须重新 load。
-  Future<void> _mergeUnit(String unit) async {
+  /// owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
+  ///
+  /// 之前这里有四个按钮：合并 / 拆出 / 解散 / 自定义归属。它们其实在回答
+  /// 同一个问题——「这位作者包含哪些基础库的目录」——却给了四种说法：
+  ///   「合并这 N 处」是「全选」，「拆出」是「选出一部分」，
+  ///   「解散」是「一个都不选」，「自定义归属」又是「随便选」。
+  /// 用户要先想清楚自己在做哪种操作，才能选对按钮；而四种操作的边界
+  /// （拆两次会怎样、解散后还能不能合并回来）没有任何地方说明。
+  ///
+  /// 现在只留一个动作：**每个基础库一行勾选框**。
+  ///   勾上 = 这个库的目录属于这位作者（作品合并显示）
+  ///   取消 = 这个库的目录不属于他（单独成卡）
+  /// 勾选结果直接换算成「成员集合」发给服务端，不需要用户理解
+  /// merge / split / delete 的区别——那三个协议动作由我们按结果挑选。
+  Future<void> _applyMembers(String unit, Set<String> selectedLibs) async {
+    if (selectedLibs.isEmpty) return;
     final files = <AuthorGroupFile>[
       for (final i in mounts.items)
-        if (i.unitRel == unit) AuthorGroupFile(lib: i.lib, authorDir: i.authorDir),
-    ];
-    if (files.length < 2) return;
-    final req = UnitAuthorRequest(
-      unit: unit,
-      action: UnitAuthorAction.merge,
-      name: widget.authorName,
-      files: files,
-    );
-    final bad = req.error;
-    if (bad != null) {
-      _toast(bad, bad: true);
-      return;
-    }
-    await _send(req, unit);
-  }
-
-  /// 自由选择归属：勾选哪些基础库属于这位作者。
-  ///
-  /// owner 2026-12-01：「挂载还是不能自由选择拆分合并」。
-  ///
-  /// 此前只有两个死板的动作：「拆出」（只能把组一分为二）与「合并全部」
-  /// （把该单元库里该名字的所有目录合成一团）。服务端其实早就有第三个动作
-  /// `setFiles`（直接指定组成员），客户端从来没调过——于是用户没法表达
-  /// 「这几个归他、那几个不归他」。
-  ///
-  /// 这里用同一个对话框（勾选列表）收集目标成员，再发 `setFiles`：
-  ///  - 只有一组时等价于「改这一组的成员」；
-  ///  - 还没落盘（自动合并）时先 merge 出一个真组再用它的 id。
-  Future<void> _pickMembers(String unit) async {
-    // 该单元库里该作者的全部目录（含已归组与未归组的）。
-    final all = <AuthorGroupFile>[
-      for (final i in mounts.items)
-        if (i.unitRel == unit)
+        if (i.unitRel == unit && selectedLibs.contains(i.lib))
           AuthorGroupFile(lib: i.lib, authorDir: i.authorDir),
     ];
-    if (all.length < 2) {
-      _toast('这个作者只有一个基础库，无需选择归并', bad: true);
-      return;
-    }
-    final libs = <String>[];
-    for (final f in all) {
-      if (!libs.contains(f.lib)) libs.add(f.lib);
-    }
+    if (files.isEmpty) return;
 
     final card = cards[unit];
-    // 当前已归入这一组的库＝预勾选；没有组时默认全选（保持现状）。
-    final current = card == null
-        ? <String>{...libs}
-        : <String>{for (final f in card.files) f.lib};
-
-    final picked = await pickLibsToSplit(
-      context,
-      libs: libs,
-      labelOf: _libLabelOf,
-      keyPrefix: 'ams-members',
-      initial: current,
-      title: '选择属于这位作者的基础库',
-      hint: '勾选这个作者包含哪些库的目录；没勾的库里他的目录会被当独立作者。'
-          '只改分组，不动任何目录与作品文件。',
-      confirmLabel: '保存',
-    );
-    if (picked == null || picked.isEmpty || !mounted) return;
-
-    final files = <AuthorGroupFile>[
-      for (final f in all)
-        if (picked.contains(f.lib)) f,
-    ];
-
-    // 还没有落盘组：先 merge 出一个，再 setFiles 精确指定成员。
-    String gid = card?.groupId ?? '';
-    if (gid.isEmpty || (card?.auto ?? false)) {
-      await _send(
-        UnitAuthorRequest(
-          unit: unit,
-          action: UnitAuthorAction.merge,
-          name: widget.authorName,
-          files: files,
-        ),
-        unit,
-      );
-      if (!mounted) return;
-      final fresh = cards[unit];
-      gid = fresh?.groupId ?? '';
-      if (gid.isEmpty) {
-        _toast('保存后没有拿到组标识，请重新打开面板再看', bad: true);
-        return;
-      }
-      // merge 已按所选成员建组，不必再发一次 setFiles。
-      return;
-    }
-
-    final req = UnitAuthorRequest(
-      unit: unit,
-      action: UnitAuthorAction.setFiles,
-      groupId: gid,
-      name: widget.authorName,
-      files: files,
-    );
+    // 服务端只有「有组」与「没组」两种形态：
+    //  - 已经有手动组：直接 setFiles 改写成员（多退少补，一步到位）；
+    //  - 没有组（单库 / 自动合并）：merge 一次建组，成员就是勾选的那些。
+    // 只有一个库时同样走 merge：建一个「只含它」的组，其余同名目录
+    // 便不会被自动合并进来——这正是「拆出去」想要的结果。
+    final hasGroup = card != null && card.groupId.isNotEmpty && !card.auto;
+    final req = hasGroup
+        ? UnitAuthorRequest(
+            unit: unit,
+            action: UnitAuthorAction.setFiles,
+            groupId: card.groupId,
+            name: widget.authorName,
+            files: files,
+          )
+        : UnitAuthorRequest(
+            unit: unit,
+            action: UnitAuthorAction.merge,
+            name: widget.authorName,
+            files: files,
+          );
     final bad = req.error;
     if (bad != null) {
       _toast(bad, bad: true);
       return;
     }
     await _send(req, unit);
-  }
-
-  /// 拆出：选出要**分出去**的基础库。
-  ///
-  /// 一个作者在一个基础库里只有一个目录，所以按基础库勾与按目录勾等价。
-  /// 自动合并的卡没有落盘组，先 `merge` 固定成组再 `split`。
-  Future<void> _splitCard(_UnitCard c) async {
-    final libs = c.libs;
-    if (libs.length < 2) {
-      _toast('这个作者只有一个基础库，无需拆分', bad: true);
-      return;
-    }
-    final picked = await pickLibsToSplit(
-      context,
-      libs: libs,
-      labelOf: _libLabelOf,
-      keyPrefix: 'ams',
-    );
-    if (picked == null || !mounted) return;
-
-    // 服务端 split 的语义：`files` 是要搬进新组的那一份，原组留其余。
-    final moveOut = <AuthorGroupFile>[
-      for (final f in c.files)
-        if (picked.contains(f.lib)) f,
-    ];
-    final keep = <AuthorGroupFile>[
-      for (final f in c.files)
-        if (!picked.contains(f.lib)) f,
-    ];
-    if (moveOut.isEmpty || keep.isEmpty) return;
-
-    // 还没落盘的手动组（自动合并 / 无 groupId）：先 merge 出一个真组。
-    if (c.groupId.isEmpty || c.auto) {
-      final before = c.groupId;
-      await _send(
-        UnitAuthorRequest(
-          unit: c.unit,
-          action: UnitAuthorAction.merge,
-          name: c.name.isEmpty ? widget.authorName : c.name,
-          files: c.files,
-        ),
-        c.unit,
-      );
-      if (!mounted) return;
-      // merge 建的是新组：重新读一次拿到它的 id，再拆分。
-      final fresh = cards[c.unit];
-      final gid = (fresh != null && fresh.groupId.isNotEmpty)
-          ? fresh.groupId
-          : before;
-      if (gid.isEmpty) {
-        _toast('合并后没有拿到组标识，请重新打开面板再拆', bad: true);
-        return;
-      }
-      // 用新组成员重新拆：搬走 moveOut，其余留原组。
-      await _send(
-        UnitAuthorRequest(
-          unit: c.unit,
-          action: UnitAuthorAction.split,
-          groupId: gid,
-          name: widget.authorName,
-          files: moveOut,
-          groupFiles: c.files,
-        ),
-        c.unit,
-      );
-      return;
-    }
-
-    final req = UnitAuthorRequest(
-      unit: c.unit,
-      action: UnitAuthorAction.split,
-      groupId: c.groupId,
-      name: widget.authorName,
-      files: moveOut,
-      groupFiles: c.files,
-    );
-    final bad = req.error;
-    if (bad != null) {
-      _toast(bad, bad: true);
-      return;
-    }
-    await _send(req, c.unit);
-  }
-
-  Future<void> _dissolve(_UnitCard c) async {
-    if (c.groupId.isEmpty) {
-      _toast('这个作者还没合并成分组，无需解散', bad: true);
-      return;
-    }
-    // 纯文本确认框走 `confirmAction`（唯一实现）：这个文件此前自己拼了一份，
-    // 与另外十几处只差按钮颜色与「取消在左」的约定靠手抄。
-    final ok = await confirmAction(
-      context,
-      title: '解散合并',
-      message: '把「${c.name.isEmpty ? widget.authorName : c.name}」'
-          '在 ${c.libs.length} 个基础库的目录拆回各自独立？'
-          '只删分组记录，不动任何作者目录与作品文件。',
-      confirmLabel: '解散',
-      confirmKey: const ValueKey('ams-dissolve-ok'),
-    );
-    if (!ok) return;
-    await _send(
-      UnitAuthorRequest(
-        unit: c.unit,
-        action: UnitAuthorAction.delete,
-        groupId: c.groupId,
-      ),
-      c.unit,
-    );
   }
 
   @override
@@ -1007,16 +837,14 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       if (!libs.contains(i.lib)) libs.add(i.lib);
     }
     final card = cards[unit];
-    // 「已合并」= 这张卡里包含 ≥2 个基础库。单库没有可合并的东西。
-    final merged = card != null && card.libs.length >= 2;
-    // 未合并但分布在多个基础库：可以合并。
-    final splittable = libs.length >= 2;
     final unitLabel = unit.isEmpty ? '无归属' : lastRelName(unit);
+    // 当前这张卡包含哪些库（勾选状态）。
+    final member = <String>{...?card?.libs};
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Icon(Icons.layers_outlined, size: 15, color: cs.primary),
@@ -1028,73 +856,49 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   style: const TextStyle(
                       fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: (merged ? cs.primary : Colors.grey).withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(merged ? '已合并' : '分开 ${libs.length} 处',
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: merged ? cs.primary : Colors.grey)),
+          ]),
+          const SizedBox(height: 2),
+          // owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
+          //
+          // 这里不再有任何按钮。每一行就是一个基础库 + 一个勾选框：
+          //   勾上 = 这个库里的目录算同一位作者（作品合并显示）
+          //   取消 = 从他身上拆出去（单独成卡）
+          // 勾完立即保存，没有「应用」也没有第二种操作。
+          for (final lib in libs)
+            CheckboxListTile(
+              key: ValueKey('ams-member-$unit-$lib'),
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: member.contains(lib),
+              title: Text(_libLabelOf(lib),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5)),
+              onChanged: busy
+                  ? null
+                  : (v) {
+                      final next = <String>{...member};
+                      if (v == true) {
+                        next.add(lib);
+                      } else {
+                        next.remove(lib);
+                      }
+                      // 全取消没有意义（等于让这张卡消失），保持至少一个。
+                      if (next.isEmpty) {
+                        _toast('至少要保留一个基础库', bad: true);
+                        return;
+                      }
+                      _applyMembers(unit, next);
+                    },
             ),
-          ]),
-          const SizedBox(height: 6),
-          Wrap(spacing: 4, runSpacing: 4, children: [
-            for (final lib in (merged ? card.libs : libs))
-              Chip(
-                label: Text(_libLabelOf(lib),
-                    style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-          ]),
-          if (card != null && card.files.length > (merged ? 0 : 1))
+          if (card != null && card.works > 0)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${card.files.length} 个目录 · '
-                '${card.name.isEmpty ? widget.authorName : card.name}'
-                '${card.works > 0 ? ' · ${formatCount(card.works)} 作品' : ''}',
-                style: const TextStyle(fontSize: 10.5, color: Colors.grey),
-              ),
+              padding: const EdgeInsets.only(left: 2, bottom: 8),
+              child: Text('合计 ${formatCount(card.works)} 作品',
+                  style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
             ),
-          if (splittable) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 4, children: [
-              if (!merged)
-                FilledButton.tonalIcon(
-                  key: ValueKey('ams-merge-$unit'),
-                  onPressed: busy ? null : () => _mergeUnit(unit),
-                  icon: const Icon(Icons.merge_type, size: 16),
-                  label: Text('合并这 ${libs.length} 处'),
-                )
-              else ...[
-                TextButton.icon(
-                  key: ValueKey('ams-split-$unit'),
-                  onPressed: busy ? null : () => _splitCard(card),
-                  icon: const Icon(Icons.call_split, size: 16),
-                  label: const Text('拆出'),
-                ),
-                TextButton.icon(
-                  key: ValueKey('ams-dissolve-$unit'),
-                  onPressed: busy ? null : () => _dissolve(card),
-                  icon: const Icon(Icons.link_off, size: 16),
-                  label: const Text('解散'),
-                ),
-              ],
-              // owner 2026-12-01：「挂载还是不能自由选择拆分合并」。
-              // 「拆出」只能一分为二、「合并」只能全合，两种都不够用。
-              // 这个入口直接勾「哪些库属于这位作者」，一个动作覆盖两种需求。
-              TextButton.icon(
-                key: ValueKey('ams-members-$unit'),
-                onPressed: busy ? null : () => _pickMembers(unit),
-                icon: const Icon(Icons.tune, size: 16),
-                label: const Text('自定义归属'),
-              ),
-            ]),
-          ],
         ]),
       ),
     );
