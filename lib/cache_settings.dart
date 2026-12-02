@@ -8,6 +8,7 @@ import 'cover_cache.dart';
 import 'home_action.dart';
 import 'toast.dart';
 import 'confirm_dialog.dart';
+import 'text_numerals.dart';
 import 'text_styles.dart';
 
 class CacheSettingsPage extends StatefulWidget {
@@ -73,9 +74,13 @@ class _CacheSettingsPageState extends State<CacheSettingsPage> {
         ListTile(
           leading: const Icon(Icons.data_usage),
           title: const Text('当前占用'),
+          // L14：这一行每次「重新统计」都重写——文件数 `999 → 1000`、占用
+          // `9.9 MB → 10.0 MB` 位数一变，紧跟着的「个文件」「上限」与末尾
+          // 容量单位一起横挪。走唯一出口，字号/颜色仍由 ListTile 主题给。
           subtitle: Text(loading
               ? '统计中…'
-              : '${usage.human} · ${usage.files} 个文件 · 上限 ${DiziCache.maxMb} MB'),
+              : '${usage.human} · ${usage.files} 个文件 · 上限 ${DiziCache.maxMb} MB',
+              style: withTabularNumerals(const TextStyle())),
           trailing: IconButton(
             tooltip: '重新统计',
             onPressed: _refresh,
