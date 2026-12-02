@@ -4,6 +4,7 @@ import 'json_num.dart';
 import 'text_numerals.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'mount_revision.dart';
 import 'package:http/http.dart' as http;
 import 'http_json.dart';
 import 'http_error_text.dart';
@@ -335,6 +336,10 @@ class _BasicLibPageState extends State<BasicLibPage>
     _worksScroll.addListener(_onScroll);
     _tabs.addListener(_onTabChanged);
     LibDataRevision.listenable(widget.basic.id).addListener(_onLibDataChanged);
+    // owner 2026-12-02：「其他库没有同步啊，各自显示自己的，卡片也是」。
+    // 挂载分组在别的页面被改过时，本页握着的作者列表就是旧的——
+    // 订阅全局信号，一响就重新取作者（分组决定「谁和谁算一个人」）。
+    mountRevision.addListener(_onMountChanged);
     _libRev.value = LibDataRevision.revisionOf(widget.basic.id);
     _loadAuthors();
     _loadAvatars();
@@ -344,6 +349,7 @@ class _BasicLibPageState extends State<BasicLibPage>
 
   @override
   void dispose() {
+    mountRevision.removeListener(_onMountChanged);
     LibDataRevision.listenable(widget.basic.id)
         .removeListener(_onLibDataChanged);
     _tabs.removeListener(_onTabChanged);
@@ -354,6 +360,16 @@ class _BasicLibPageState extends State<BasicLibPage>
     _authorSearch.dispose();
     _tabs.dispose();
     super.dispose();
+  }
+
+  /// 挂载分组变了（别的页面刚改过）：重取作者列表与头像。
+  ///
+  /// 只重取、不做增量：「谁和谁算一个人」是全局事实，增量合并迟早漏。
+  void _onMountChanged() {
+    if (!mounted) return;
+    _loadAuthors();
+    _loadAvatars();
+    _loadAuthorStats();
   }
 
   /// 作者 tab 切进来时才预热：停在作品页时不必先占解码额度。

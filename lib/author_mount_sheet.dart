@@ -17,7 +17,10 @@
 /// 合并结果从 `/api/unit/authors.json?unit=` 读（那是唯一会变的地方）。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'mount_revision.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert' show jsonEncode;
 
@@ -126,6 +129,19 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   bool busy = false;
   String? err;
 
+  /// 面板内的操作回执（**不用 SnackBar**）。
+  ///
+  /// owner 2026-12-02：「提示延迟很大而且放在底下的界面，设置的时候根本看不见」。
+  ///
+  /// 本面板是 72% 屏高的 modal bottom sheet，SnackBar 由 ScaffoldMessenger
+  /// 画在**页面底部**——正好被这块面板盖住，用户勾完什么都看不到，只能靠
+  /// 「有没有变化」猜。这里改成面板顶部的一行回执：一定在视野内，
+  /// 也不用等 SnackBar 的入场动画。
+  String _status = '';
+  bool _statusBad = false;
+
+  Timer? _statusTimer;
+
   /// 头像设置卡的状态（批 A 客户端接线的唯一入口）。
   ///
   /// 为什么放在这里而不是作者主页：服务端把头像登记在
@@ -178,6 +194,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _ownClient?.close();
     super.dispose();
   }
@@ -282,6 +299,10 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
         req: req,
       );
       await load();
+      // 广播：其他页面（基础库页/作者页/作者总览）据此重新取数。
+      // 不做增量同步——分组是「谁和谁算一个人」的全局事实，
+      // 增量必然漏，重新取一次最省事也最不会错。
+      bumpMountRevision();
       if (!mounted) return;
       _toast('已保存');
     } catch (e) {
@@ -292,8 +313,20 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     }
   }
 
-  void _toast(String msg, {bool bad = false}) =>
-      showToast(this, msg, bad: bad);
+  /// 面板内回执：显示在顶部，3 秒后自动消失。
+  ///
+  /// 不再用 SnackBar——它画在页面底部，被这块 72% 高的面板整块盖住。
+  void _toast(String msg, {bool bad = false}) {
+    if (!mounted) return;
+    setState(() {
+      _status = msg;
+      _statusBad = bad;
+    });
+    _statusTimer?.cancel();
+    _statusTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _status = '');
+    });
+  }
 
   // ── 批 A：服务端头像 set / clear（唯一一处写 `manual_avatars.json` 的客户端入口）
 
@@ -609,11 +642,37 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                 const SizedBox(width: 16, height: 16, child: InlineSpinner()),
             ]),
           ),
+          // 操作回执：放在**标题下方**，一定在视野内。
+          // 旧实现用 SnackBar，被这块 72% 高的面板整块盖住，用户看不到。
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(children: [
+                Icon(
+                  _statusBad ? Icons.error_outline : Icons.check_circle_outline,
+                  size: 15,
+                  color: _statusBad ? cs.error : cs.primary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: _statusBad ? cs.error : cs.primary,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
-              '同一单元库里同名的作者目录默认就是同一位作者。这里按基础库列出他的分布：'
-              '要分开某几个库，点「拆出」；要合回去，点「合并」。',
+              '下面每个基础库一行：勾上＝他在这里的目录算同一位作者'
+              '（作品合并显示）；取消＝单独成一张卡。改完立即保存。',
               style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
             ),
           ),

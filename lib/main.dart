@@ -29,6 +29,7 @@ import 'cover_admin.dart';
 import 'haptics.dart';
 import 'cover_cache.dart';
 import 'cover_revision.dart';
+import 'mount_revision.dart';
 import 'cover_crop_page.dart';
 import 'cover_history.dart';
 import 'cover_menu.dart';
@@ -19234,14 +19235,24 @@ class _AuthorPageState extends State<AuthorPage> {
   @override
   void initState() {
     super.initState();
+    // owner 2026-12-02：「其他库没有同步啊，各自显示自己的，卡片也是，
+    // 头像没有同步」。挂载分组在别处改过时，本页手里的 `libs` 与作品集
+    // 都可能是旧的——分组决定的正是「哪些库算同一位作者」。
+    mountRevision.addListener(_onMountChanged);
     load();
   }
 
   @override
   void dispose() {
+    mountRevision.removeListener(_onMountChanged);
     _headerCollapsed.dispose();
     _authorScroll.dispose();
     super.dispose();
+  }
+
+  /// 挂载分组变了：整页重载（`load()` 会重新问 `/api/author/mounts`）。
+  void _onMountChanged() {
+    if (mounted) load();
   }
 
   /// 作者主页加载时需要查询的库：入参库 + 同单元库下已挂载到该作者的基础库。
