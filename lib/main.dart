@@ -4712,10 +4712,10 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                 child: Text(
                     '本次同步 · ${g.label.isEmpty ? '时间未知' : g.label}'
                     ' · ${g.items.length} 条',
-                    style: TextStyle(
+                    style: withTabularNumerals(TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: cs.primary)),
+                        color: cs.primary))),
               ),
             ]),
           ),
@@ -4811,7 +4811,11 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                 icon: const Icon(Icons.expand_more, size: 18),
                 label: Text(
                     '再显示 ${g.items.length - (_shownPerGroup[g.key] ?? kDeletedPageSize)} 条'
-                    '（已显示 ${_shownPerGroup[g.key] ?? kDeletedPageSize}/${g.items.length}）'),
+                    '（已显示 ${_shownPerGroup[g.key] ?? kDeletedPageSize}/${g.items.length}）',
+                    // 同一个读数每点一次就少一批、已显示数同时变大，
+                    // 比例字形下按钮里这行字会左右蹭；只补字体特性，
+                    // 不指定字号/颜色（仍继承按钮主题）。
+                    style: withTabularNumerals(const TextStyle())),
               ),
             ),
         ],
@@ -4860,6 +4864,11 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                           size: 14, color: Colors.grey),
                       const SizedBox(width: 6),
                       Expanded(
+                        // L14 第十七出口：删除监测页的计数读数。页头这行是
+                        // `共 3200 条 · 服务端共 ……`，每次同步/换作用域都重写；
+                        // 比例字形下 9→10、999→1000 位数一变，后面「只读记录」
+                        // 等固定文案的起点就横挪。同页三处读数（页头、分组标题、
+                        // 「再显示」按钮）同一配方，只换字体特性，字号/颜色原样。
                         child: Text(
                             '共 ${formatCount(scopeItems.length)} 条'
                             '${report.items.length == report.total ? '' : '（服务端共 ${formatCount(report.total)}）'}'
@@ -4867,8 +4876,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                             '${report.updatedLabel.isEmpty ? '' : ' · 日志更新 ${report.updatedLabel}'}'
                             '${report.lastDiscoveryLabel.isEmpty ? '' : ' · 最近同步发现 ${report.lastDiscoveryLabel}'}'
                             ' · 只读记录，不删除媒体',
-                            style: TextStyle(
-                                fontSize: 11, color: cs.onSurfaceVariant)),
+                            style: withTabularNumerals(TextStyle(
+                                fontSize: 11, color: cs.onSurfaceVariant))),
                       ),
                     ]),
                   ),
