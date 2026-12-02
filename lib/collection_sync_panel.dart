@@ -11,6 +11,7 @@ import 'collection_sync.dart';
 import 'error_text.dart';
 import 'toast.dart';
 import 'loading_view.dart';
+import 'text_numerals.dart';
 import 'api_timeout.dart';
 
 /// 单元库爬虫设置里的「同步源」区块（owner 2026-11-21 要求）。
@@ -225,7 +226,11 @@ class _CollectionSyncPanelState extends State<CollectionSyncPanel> {
                       ? '未找到与「${syncUnitLabel(widget.unitName, widget.unitRel)}」'
                           '同名的同步源'
                       : '该单元库对应 ${rows.length} 个同步源 · $enabled 个参与同步',
-          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+          // L14 第二十出口：每勾/取消一个同步源就重写一次，`9→10` 位数一变
+          // 后面「个同步源 · … 个参与同步」的起点就横挪。走 text_numerals
+          // 唯一出口，11px / onSurfaceVariant 原样保留。
+          style: withTabularNumerals(
+              TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
         ),
         if (err != null)
           Align(
