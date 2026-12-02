@@ -30,6 +30,7 @@ import 'http_json.dart';
 import 'label_fallback.dart';
 import 'load_error_view.dart';
 import 'loading_view.dart';
+import 'text_numerals.dart';
 import 'text_styles.dart';
 import 'toast.dart';
 import 'ui_copy.dart';
@@ -177,8 +178,10 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
           content: SizedBox(
             width: 420,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
+              // L14 第十八批出口：勾一个基础库这里就重写一次，比例字形下
+              // `9→10 个基础库` 位数一变，后面「下建 @作者 目录」的起点就横挪。
               Text('将在选中的 ${_pickedBasics.length} 个基础库下建 @作者 目录',
-                  style: kHintTextStyle),
+                  style: withTabularNumerals(kHintTextStyle)),
               const SizedBox(height: 8),
               TextField(
                 key: const ValueKey('uag-create-dir-name'),
@@ -341,7 +344,9 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
               key: const ValueKey('uag-create-dirs'),
               onPressed: busy ? null : _createAuthorDirs,
               icon: const Icon(Icons.create_new_folder_outlined),
-              label: Text('建作者目录（${_pickedBasics.length}）'),
+              // 勾选变化时这个数字跟着变，FAB 是居中的，宽度一变整块就左右挪。
+              label: Text('建作者目录（${_pickedBasics.length}）',
+                  style: withTabularNumerals(const TextStyle())),
             ),
       body: _body(),
     );
@@ -420,10 +425,13 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
     );
   }
 
+  // L14：分组标题带计数（「跨基础库合并 N」「同名自动合并 N」），
+  // 拆出一组就少一个、钉住一个就少一个，位数一变标题右端就跟着动。
   Widget _sectionTitle(String text) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
         child: Text(text,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            style: withTabularNumerals(
+                const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
       );
 
   Widget _groupTile(UnitAuthorGroup g) {
@@ -494,7 +502,7 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
       title: Text(g.name.isEmpty ? '未命名' : g.name,
           overflow: TextOverflow.ellipsis),
       subtitle: Text('${_libsOf(g).length} 个基础库 · 同名自动合并',
-          style: const TextStyle(fontSize: 11)),
+          style: withTabularNumerals(const TextStyle(fontSize: 11))),
       trailing: TextButton(
         key: ValueKey('uag-pin-${g.id}'),
         onPressed: busy ? null : () => _pinAsManual(g),
