@@ -166,7 +166,11 @@ class SyncLogPanelState extends State<SyncLogPanel> {
               child: Text(
                 '保留 ${log.keptDays} 天 · 最近 ${log.runs.length} 次同步'
                 '${log.total > log.runs.length ? '（共 ${log.total}）' : ''}',
-                style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+                // 三个读数（保留天数 / 本地轮次 / 服务端总数）每刷新一次就重写：
+                // 轮次 `9→10`、总数 `99→100` 位数一变，紧跟的「次同步」与
+                // 「（共 …）」起点就横挪，整行左右蹭。走等宽数字唯一出口。
+                style: withTabularNumerals(
+                    TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
               ),
             ),
             // owner 2026-11-25：保留天数可自己设置；过期的同步日志自动清除。
@@ -226,7 +230,9 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                       ? '收起（只看最近 $kCollapsedRuns 条）'
                       : '展开全部 ${log.runs.length} 条'
                           '${log.total > log.runs.length ? '（服务端共 ${log.total}）' : ''}',
-                  style: const TextStyle(fontSize: 11.5),
+                  // 同一条读数规则：每轮同步后按钮文案变长，两个计数位数一变
+                  // 字距就跳；11.5px 原样，只换字形。
+                  style: withTabularNumerals(const TextStyle(fontSize: 11.5)),
                 ),
               ),
             ),
