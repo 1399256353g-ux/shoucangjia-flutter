@@ -8082,10 +8082,14 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
               : ListView(children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                    // L14 第二十二出口：这行摘要是本页三个计数的唯一读数
+                    // （库 / 单元库 / 有脚本的单元库），加载完成或换连接后重写。
+                    // 比例字形下 `9→10`、`99→100` 位数一变，后面「个单元库」
+                    // 「个有爬虫脚本」的起点就横挪；三个数字同屏并列更要等宽。
+                    // 只换字体特性，12px / grey 由 kHintTextStyle 原样保留。
                     child: Text('$libCount 个库 · $unitCount 个单元库'
                         ' · $withScripts 个有爬虫脚本',
-                        style:
-                            kHintTextStyle),
+                        style: withTabularNumerals(kHintTextStyle)),
                   ),
                   // owner 2026-11-25：「设置里也按各个媒体库分类好，哪个媒体库
                   // 的设置就归到对应的下面去」。
