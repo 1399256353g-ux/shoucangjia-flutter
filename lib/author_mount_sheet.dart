@@ -32,6 +32,7 @@ import 'label_fallback.dart';
 import 'loading_view.dart';
 import 'main.dart' show cfg;
 import 'rel_path.dart' show lastRelName, normalizeRelPath;
+import 'text_numerals.dart';
 import 'text_styles.dart';
 import 'toast.dart';
 import 'ui_copy.dart';
@@ -825,7 +826,11 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
           child: Text(
             '共 ${mounts.libCount} 个基础库 · ${mounts.dirCount} 个文件夹'
             '${mounts.sameUnitOnly ? ' · 同一单元库内' : ' · 跨 ${units.length} 个单元库'}',
-            style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+            // L14：三个计数都会随作者目录变化，比例字形下 9→10、999→1000
+            // 位数一变，后面的「个基础库/个文件夹」起点就横挪。走唯一出口，
+            // 11.5px / grey 原样保留。
+            style: withTabularNumerals(
+                const TextStyle(fontSize: 11.5, color: Colors.grey)),
           ),
         ),
         for (final u in units) _unitSection(u, cs),
