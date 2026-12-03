@@ -2362,15 +2362,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 padding: EdgeInsets.only(right: 6),
                 child: Text('已断连',
                     style: TextStyle(fontSize: 11, color: Colors.grey)),
-              )
-            else if (isActive)
-              const Padding(
-                padding: EdgeInsets.only(right: 6),
-                // owner 2026-11-27：「主页多库并列，没有『当前』」——
-                // 这里指服务端注册表里的默认库，措辞统一为「默认」。
-                child: Text('默认',
-                    style: TextStyle(fontSize: 11, color: kStatusOk)),
               ),
+            // owner 2026-12-02：「网络连接设置里没有默认这一说哦，
+            // 滑块旁边默认字样去掉」。
+            //
+            // 这条连接是不是「当前在用」由图标（对钩/圆点）与按钮表达，
+            // 滑块右侧再挂一个「默认」既重复又与事实不符——多条连接可以
+            // 同时参与聚合，本就没有哪一条是「默认」。
             Switch(
                 value: live,
                 onChanged: (v) =>
@@ -2852,7 +2850,18 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('媒体库 · ${libEntryTitle(top.id, top.name)}',
+                    // owner 2026-12-02：「词条设置页还没修，把媒体库下面
+                    // 的一堆单元库写成媒体库了」。
+                    //
+                    // 根因：`tops` 直接取 `root.children`。在单连接/旧结构下
+                    // 根的直属子节点**就是单元库**（没有 `media:` 这一层），
+                    // 这里却一律冠上「媒体库 ·」——一整排单元库全被叫成媒体库。
+                    //
+                    // 用法改成按结构判定层级：只有真的是媒体库根才写「媒体库」，
+                    // 其余按单元库称呼。文案与 `settingsRowKind` 同一个答案。
+                    Text(
+                        '${levelName(LibraryBadge.isTopSelf(top.id) ? LibEntryKind.top : LibEntryKind.unit)}'
+                        ' · ${libEntryTitle(top.id, top.name)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -8589,13 +8598,16 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         titleSpacing: 12,
         // P5：左上角连接状态图标（断连即叉号）。
-        // 已断连时直接进「网络连接」页——重连必须当场输密码，而输入框只
-        // 在这一页；全部在线时才进设置首页。两条去向都是同一份页面栈。
+        // owner 2026-12-02：「主页左上角的云图标本来点进去是网络连接，
+        // 你怎么改成设置了，瞎改干嘛」。
+        //
+        // 这个图标代表的就是「连接」本身，点它任何时候都该进**网络连接页**。
+        // 此前被改成「断连进网络连接、全在线进设置首页」——把「看连接」
+        // 和「改其它设置」混成一个入口，用户点云图标找不到连接管理。
         leading: ConnectionStatusIcon(
           onTapWithCount: (down) async {
             await Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) =>
-                    down > 0 ? const SettingsPage() : const SettingsHubPage()));
+                builder: (_) => const SettingsPage()));
             if (!mounted) return;
             setState(() => _libEpoch++);
           },
@@ -8963,6 +8975,35 @@ class _RankPageState extends State<RankPage> {
   Map<String, dynamic> _rowMap(dynamic e) =>
       e is Map ? Map<String, dynamic>.from(e) : <String, dynamic>{};
 
+  /// 排行榜的筛选面板选项（作用域＝已装载的全部 meta）。
+  AuthorFilterOptions get _options =>
+      authorFilterOptionsOfMetas(metas.values.toList());
+
+  /// 打开筛选面板。与推荐/搜索/作者总览同一份实现与同一份状态。
+  Future<void> _openFilter() async {
+    // 榜单行的归属要靠 meta 算（哪个基础库属于哪个单元库/媒体库），
+    // 没有 meta 时先补当前库那一份，避免面板里全是「未归属」。
+    if (metas.isEmpty) {
+      await _ensureMeta(sel == 'all' || sel.isEmpty ? cfg.lib : sel);
+    }
+    if (!mounted) return;
+    final opts = _options;
+    final res = await showAuthorFilterSheet(
+      context: context,
+      initial: authorFilter.value,
+      basics: opts.basics,
+      bigs: opts.bigs,
+      units: opts.units,
+      tops: opts.tops,
+      unitTopOf: unitToTopOfOf(metas.values),
+      grades: AuthorGrade.gradesDescending,
+      count: (f) =>
+          rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
+    );
+    if (res == null || !mounted) return;
+    authorFilter.apply(res);
+  }
+
   /// 榜单行用的元数据：选中库优先 → 行自己的库 → 当前库。
   ///
   /// 「选中库优先」是从「各库排行」点进来的场景（`sel` 是那个注册库）；
@@ -8981,19 +9022,52 @@ class _RankPageState extends State<RankPage> {
   /// 此前这里拿 `sel`（注册库 id）去比 `bigIdFor(...)`（历史分组 id），
   /// 两个命名空间永不相等 —— 点「某库」进来一条都不显示。
   List<Map<String, dynamic>> get _visibleRows {
-    if (sel == 'all') return [for (final e in rows) _rowMap(e)];
+    // owner 2026-12-03：「排行榜界面也要有筛选功能」。
+    // 先按作者筛选收敛，再按「选中库」收敛——两层都是 AND。
+    final base = applyAuthorFilter<Map<String, dynamic>>(
+      [for (final e in rows) _rowMap(e)],
+      authorFilter.value,
+      (e, f) => _rowMatchesFilter(e, f),
+    );
+    if (sel == 'all') return base;
     final members = _memberBasics;
     return [
-      for (final e in rows)
+      for (final e in base)
         if (authorInLibrary(
           memberBasics: members,
-          basicId:
-              _rowMeta(_rowMap(e))?.basicIdForPath('${_rowMap(e)['avatar'] ?? ''}') ??
-                  '',
-          rowLibs: stringsOf(_rowMap(e)['libs']),
+          basicId: _rowMeta(e)?.basicIdForPath('${e['avatar'] ?? ''}') ?? '',
+          rowLibs: stringsOf(e['libs']),
         ))
-          _rowMap(e)
+          e
     ];
+  }
+
+  /// 榜单行是否命中作者筛选（库维度 + 等级）。
+  ///
+  /// 榜单行只带 `libs`（来源基础库）与 `name`，没有作品类型，所以只判定
+  /// 库与等级两个维度；`types` 非空时按「不限制」处理——否则勾了作品类型
+  /// 会让整张榜变空，而用户看不出原因。
+  bool _rowMatchesFilter(Map<String, dynamic> e, AuthorFilterState f) {
+    if (!f.isActive) return true;
+    final m = _rowMeta(e);
+    final libs = stringsOf(e['libs']);
+    final name = '${e['name'] ?? ''}';
+    final probe = libs.isEmpty ? <String>[cfg.lib] : libs;
+    for (final b in probe) {
+      final unit = m?.unitOfBasic(b) ?? '';
+      final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
+      if (f.matches(
+        basicId: b,
+        bigId: '',
+        unitId: unit,
+        topId: top,
+        grade: m?.gradeFor(name, intOf(e['works'])) ?? '',
+        workTypes: const <String>{},
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _open(String name) async {
@@ -9091,7 +9165,17 @@ class _RankPageState extends State<RankPage> {
                     style: const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
-        // owner 2026-11-19：去掉顶部筛选栏，榜单直接展示全部作者。
+        // owner 2026-12-03：「排行榜界面也要有筛选功能」。
+        // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
+        AuthorFilterBar(
+          filter: authorFilter.value,
+          onOpen: _openFilter,
+          onClear: authorFilter.clearAll,
+          summary: authorFilter.value.isActive
+              ? '${authorFilterSummary(authorFilter.value, _options)}'
+                  ' · 命中 ${visible.length}/${rows.length}'
+              : null,
+        ),
         Expanded(
           // 列表自己的约束即预热几何（`_listViewportHeight`）。
           child: LayoutBuilder(builder: (context, cons) {

@@ -7,8 +7,6 @@ library;
 import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
-import 'level_names.dart';
-import 'library_badge.dart' show LibEntryKind;
 import 'text_numerals.dart';
 import 'work_forms.dart';
 
@@ -311,10 +309,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
         if (!_takenOver.contains(b.id))
           _chip(b.name, f.bigs.contains(b.id), () => f.toggleBig(b.id)),
     ];
-    final basicChips = [
-      for (final b in widget.basics)
-        _chip(b.name, f.basics.contains(b.id), () => f.toggleBasic(b.id)),
-    ];
     final gradeChips = [
       for (final g in widget.grades)
         _chip(g, f.grades.contains(g), () => f.toggleGrade(g)),
@@ -354,11 +348,22 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 说的是同一棵树上的两个不同层级，用户无从分辨：
                   //   一级 = 每个连接的库根 → 「媒体库」
                   //   二级往下 = 节点文件夹   → 「单元库」
+                  // owner 2026-12-03：「推荐页的筛选功能页面杂乱无章，
+                  // 要按媒体库进行管理分类啊」。
+                  //
+                  // 杂乱的确切来源：每个基础库**画了两遍**。
+                  //   1. `_libSections()` 已按媒体库分组，把单元库与基础库
+                  //      收在各组里；
+                  //   2. 下面又平铺了一整段「基础库」分节，同一批 chip 再列一次。
+                  // 用户看到的就是「一堆重复的基础库，不知道哪个属于哪个库」。
+                  //
+                  // 现在按媒体库分组是**唯一**的展示方式：基础库只在它所属
+                  // 媒体库的展开区里出现一次。只有归不到任何媒体库的
+                  // （`_libSections` 里的「未归属」组已经包含）才在那里出现。
                   ..._libSections(),
                   // 旧 `big_id` 分组已并入单元库维度；只有搬不动的历史选择
                   // （节点已不在树里）还会出现在这里，标题写明它是什么。
                   _section(kLegacyFilterLabel, bigChips),
-                  _section(levelName(LibEntryKind.basic), basicChips),
                   _section('作者等级', gradeChips),
                   _section('作品类型', typeChips),
                   if (widget.basics.isEmpty &&

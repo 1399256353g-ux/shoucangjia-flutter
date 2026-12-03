@@ -142,6 +142,49 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
   String topRel = '';
   List<_FolderRow> rows = [];
   final Set<String> expanded = <String>{};
+
+  /// 外层「媒体库」分组的展开状态（rel = 该媒体库根目录的 rel）。
+  ///
+  /// owner 2026-12-03：「再套一层啊，收纳不就是这个意思吗」。
+  ///
+  /// 现状：`/api/folders` 的 `folders[]` 每一项**本身就是一个媒体库的根**
+  /// （`walk(root,"",0)` 的直接子目录），它们平铺成一行行，连接一多就分不清
+  /// 哪个目录属于哪个库。这里在它们外面再套一层分组：每个媒体库一个可折叠的
+  /// 标题行，它下面的目录收在分组里。
+  ///
+  /// 默认：只有一个媒体库时展开（否则整页只剩一行），多个时全部收起。
+  final Set<String> _openSections = <String>{};
+  bool _sectionsInited = false;
+
+  /// 重建外层分组的展开状态：首次加载时决定默认开合。
+  void _initSections() {
+    if (_sectionsInited) return;
+    _sectionsInited = true;
+    // 只有一个媒体库就直接展开（否则整页只剩一个标题行）；
+    // 多个则全部收起，靠标题行一眼看清有几个库。
+    if (rows.length <= 1) {
+      for (final r in rows) {
+        _openSections.add(r.rel);
+      }
+    }
+  }
+
+  /// 当前是否所有有子项的目录都收起了（决定按钮显示「展开全部」还是「收起全部」）。
+  bool get _allCollapsed {
+    for (final r in rows) {
+      if (r.children.isNotEmpty && expanded.contains(r.rel)) return false;
+    }
+    return true;
+  }
+
+  /// 递归展开一棵子树（「展开全部」用）。
+  void _expandDeep(_FolderRow r) {
+    if (r.children.isEmpty) return;
+    expanded.add(r.rel);
+    for (final c in r.children) {
+      _expandDeep(c);
+    }
+  }
   final Set<String> nodes = <String>{};
   final Set<String> saved = <String>{};
 
@@ -316,6 +359,10 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
       rows = _parse(listOf(j['folders']), known);
       // 基础库永远不能是节点：按「实时基础库特征」清掉历史误选（保留 saved 原值）。
       nodes.removeWhere((e) => _isBasicRel(e));
+      // 外层媒体库分组：首次加载决定默认开合（见 _initSections）。
+      _sectionsInited = false;
+      _openSections.clear();
+      _initSections();
       if (!mounted) return;
       setState(() => loading = false);
     } catch (e) {
@@ -525,6 +572,62 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
     if (ok && mounted) _forceUnlock(r);
   }
 
+  /// 外层「媒体库」分组标题行（可折叠）。
+  ///
+  /// owner 2026-12-03：「再套一层啊，收纳不就是这个意思吗」。
+  ///
+  /// 这一行代表一个媒体库（`/api/folders` 的顶层目录＝该库的根）。
+  /// 点标题展开/收起它下面的目录树；右侧显示这个库里已设为节点的数量，
+  /// 收起时也能看出「这个库配了几个单元库」。
+  Widget _buildSectionHeader(_FolderRow r) {
+    final open = _openSections.contains(r.rel);
+    final cs = Theme.of(context).colorScheme;
+    // 本组内（含全部后代）被设为节点的数量。
+    int nodeCount = 0;
+    void count(_FolderRow n) {
+      if (nodes.contains(n.rel) && !_lockedBasic(n)) nodeCount++;
+      for (final c in n.children) {
+        count(c);
+      }
+    }
+
+    count(r);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Material(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          key: ValueKey('folder-section-${r.rel}'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => setState(() {
+            if (!_openSections.remove(r.rel)) _openSections.add(r.rel);
+          }),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 9, 12, 9),
+            child: Row(children: [
+              Icon(open ? Icons.expand_more : Icons.chevron_right, size: 20),
+              const SizedBox(width: 2),
+              Icon(Icons.video_library_outlined, size: 17, color: cs.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(r.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13.5, fontWeight: FontWeight.w700)),
+              ),
+              Text('$nodeCount 个单元库',
+                  style: withTabularNumerals(
+                      const TextStyle(fontSize: 11, color: Colors.grey))),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRow(_FolderRow r) {
     final open = expanded.contains(r.rel);
     final isNode = nodes.contains(r.rel);
@@ -730,6 +833,31 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                                   style: TextStyle(fontSize: 12)),
                             ),
                           ),
+                          // owner 2026-12-02：「各媒体库的文件结构项目要收纳起来，
+                          // 连接的媒体库一多不好管理」。
+                          // 目录树默认只有顶层可见，这里给一个一键切换，
+                          // 不用逐层点开再逐层收起。
+                          IconButton(
+                            key: const ValueKey('fold-all-toggle'),
+                            tooltip: _allCollapsed ? '展开全部' : '收起全部',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                                _allCollapsed
+                                    ? Icons.unfold_more
+                                    : Icons.unfold_less,
+                                size: 18),
+                            onPressed: loading || saving
+                                ? null
+                                : () => setState(() {
+                                      if (_allCollapsed) {
+                                        for (final r in rows) {
+                                          _expandDeep(r);
+                                        }
+                                      } else {
+                                        expanded.clear();
+                                      }
+                                    }),
+                          ),
                           if (basicRels.isNotEmpty) ...[
                             const SizedBox(width: 8),
                             // L14：与上面「已选 N 个节点」同一屏并列的第二个计数，
@@ -740,7 +868,12 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                           ],
                         ]),
                       ),
-                      for (final r in rows) _buildRow(r),
+                      // owner 2026-12-03：「再套一层啊，收纳不就是这个意思吗」。
+                      // 每个媒体库一个可折叠分组标题，它下面的目录收在组里。
+                      for (final r in rows) ...[
+                        _buildSectionHeader(r),
+                        if (_openSections.contains(r.rel)) _buildRow(r),
+                      ],
                       if (rows.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(24),

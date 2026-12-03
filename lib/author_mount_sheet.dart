@@ -26,6 +26,7 @@ import 'dart:convert' show jsonEncode;
 
 import 'api_timeout.dart';
 import 'api_url.dart' show joinApiUrl;
+import 'confirm_dialog.dart';
 import 'count_label.dart';
 import 'error_text.dart';
 import 'http_error_text.dart';
@@ -139,6 +140,41 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   bool _statusBad = false;
 
   Timer? _statusTimer;
+
+  /// 尚未保存的勾选草稿：单元库 rel → 勾选的库集合。
+  ///
+  /// owner 2026-12-02：「还是不行，现在不好选择了」。
+  ///
+  /// 根因：勾选框**每点一下立刻发请求并整页重载**。重载期间 `busy=true`
+  /// 把所有勾选框禁用，重载回来又用服务端的新列表重画出全部行——
+  /// 用户想连勾两个库时，第二个点在禁用状态上被吞掉；而且列表位置可能
+  /// 变化，手一滑就点到别处。表现就是「不好选择」。
+  ///
+  /// 现在：勾选只改本地草稿，面板底部出现「保存」；一次提交一整套成员。
+  /// 有未保存改动时，切换单元库或关闭面板前会提示。
+  final Map<String, Set<String>> _draft = <String, Set<String>>{};
+
+  bool get _hasDraft => _draft.isNotEmpty;
+
+  /// 关面板前检查未保存的勾选。
+  ///
+  /// 草稿只在本地，用户点外部区域直接关掉就会默默丢掉改动——
+  /// 那正是「改了半天没生效」的另一种成因。有草稿时拦一下。
+  Future<bool> _onWillPop() async {
+    if (!_hasDraft) return true;
+    final ok = await confirmAction(
+      context,
+      title: '还有未保存的选择',
+      message: '你有 ${_draft.length} 个单元库的勾选还没保存，确定放弃吗？',
+      confirmLabel: '放弃改动',
+      confirmKey: const ValueKey('ams-discard-draft-ok'),
+    );
+    return ok;
+  }
+
+  /// 两个集合内容是否相同（用于判断草稿与已保存值有无差别）。
+  static bool _setEquals(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.every(b.contains);
 
   /// 头像设置卡的状态（批 A 客户端接线的唯一入口）。
   ///
@@ -622,7 +658,16 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return SafeArea(
+    // 有未保存的勾选时拦住「点外部关闭 / 返回」：草稿只在本地，
+    // 静默丢弃就是「改了没生效」的另一种成因。
+    return PopScope(
+      canPop: !_hasDraft,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final ok = await _onWillPop();
+        if (ok && mounted) Navigator.of(context).pop();
+      },
+      child: SafeArea(
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -677,6 +722,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
           const Divider(height: 1),
           Flexible(child: _body(cs)),
         ]),
+      ),
       ),
     );
   }
@@ -895,8 +941,10 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     }
     final card = cards[unit];
     final unitLabel = unit.isEmpty ? '无归属' : lastRelName(unit);
-    // 当前这张卡包含哪些库（勾选状态）。
-    final member = <String>{...?card?.libs};
+    // 勾选状态：优先用未保存的草稿，没有草稿才用服务端当前值。
+    final saved = <String>{...?card?.libs};
+    final member = _draft[unit] ?? saved;
+    final dirty = _draft.containsKey(unit) && !_setEquals(member, saved);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -915,12 +963,13 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
             ),
           ]),
           const SizedBox(height: 2),
-          // owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
-          //
-          // 这里不再有任何按钮。每一行就是一个基础库 + 一个勾选框：
+          // 每一行 = 一个基础库 + 一个勾选框。
           //   勾上 = 这个库里的目录算同一位作者（作品合并显示）
           //   取消 = 从他身上拆出去（单独成卡）
-          // 勾完立即保存，没有「应用」也没有第二种操作。
+          //
+          // 勾选**只改本地草稿**，不再每点一下就发请求。原因见 `_draft`：
+          // 立即保存会让面板重载、控件短暂禁用，连勾两个库时第二个点会被吞，
+          // 用户感受就是「不好选择」。
           for (final lib in libs)
             CheckboxListTile(
               key: ValueKey('ams-member-$unit-$lib'),
@@ -933,9 +982,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5)),
-              onChanged: busy
-                  ? null
-                  : (v) {
+              onChanged: (v) {
                       final next = <String>{...member};
                       if (v == true) {
                         next.add(lib);
@@ -947,8 +994,41 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                         _toast('至少要保留一个基础库', bad: true);
                         return;
                       }
-                      _applyMembers(unit, next);
+                      setState(() {
+                        if (_setEquals(next, saved)) {
+                          _draft.remove(unit);
+                        } else {
+                          _draft[unit] = next;
+                        }
+                      });
                     },
+            ),
+          // 有未保存改动才显示这一行：一个「保存」＋一个「撤销」。
+          if (dirty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: Row(children: [
+                FilledButton.tonal(
+                  key: ValueKey('ams-save-$unit'),
+                  onPressed: busy
+                      ? null
+                      : () => _applyMembers(unit, _draft[unit] ?? saved),
+                  child: const Text('保存'),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  key: ValueKey('ams-undo-$unit'),
+                  onPressed: busy
+                      ? null
+                      : () => setState(() => _draft.remove(unit)),
+                  child: const Text('撤销'),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${member.length} 个库',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ]),
             ),
           if (card != null && card.works > 0)
             Padding(

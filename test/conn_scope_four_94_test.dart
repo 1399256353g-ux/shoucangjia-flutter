@@ -146,10 +146,11 @@ void main() {
               .allMatches(main)
               .length,
           1);
-      // 0.9.419：第三个使用方是作者总览页（它同样按整份 meta 汇总）。
-      // 这里数的是**调用点**，实现仍然只有 `authorFilterOptionsOfMetas` 一处。
+      // 这里数的是**调用点**，实现仍然只有 `authorFilterOptionsOfMetas` 一处：
+      //   作者总览页（0.9.419）、排行榜页（0.9.483）。
+      // 新增页面要同步这里；数字变大本身不是缺陷，多出一份实现才是。
       expect('authorFilterOptionsOfMetas(metas.values.toList())'
-          .allMatches(main).length, 2);
+          .allMatches(main).length, 3);
     });
   });
 }

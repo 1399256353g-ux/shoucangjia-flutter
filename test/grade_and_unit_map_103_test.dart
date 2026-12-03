@@ -55,8 +55,10 @@ void main() {
       expect(all.contains('gradesDescending'), isTrue);
       // 三处面板（推荐 / 搜索 / 作者总览）+ 一处摘要都引用它。
       // 0.9.419 起作者总览重新有了筛选入口，面板数从 2 变 3。
+      // 0.9.483：第四个面板是排行榜页（owner：「排行榜界面也要有筛选功能」）。
+      // 数的是调用点；`AuthorGrade.gradesDescending` 仍只有一处定义。
       expect(RegExp(r'grades:\s*AuthorGrade\.gradesDescending').allMatches(all).length,
-          3);
+          4);
       expect(all.contains('AuthorGrade.gradesDescending.where(grades.contains)'),
           isTrue);
     });

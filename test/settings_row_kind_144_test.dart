@@ -138,12 +138,23 @@ void main() {
       expect(main.contains('? Icons.close_rounded'), isTrue);
     });
 
-    test('断连条数带进点击动作，断了直奔网络连接页', () {
+    test('左上角云图标始终进网络连接页（不因是否断连改去向）', () {
       final status = File('lib/connection_status.dart').readAsStringSync();
       expect(status.contains('onTapWithCount'), isTrue);
       final main = File('lib/main.dart').readAsStringSync();
-      expect(main.contains('down > 0 ? const SettingsPage() : const SettingsHubPage()'),
-          isTrue);
+      // owner 2026-12-02：「主页左上角的云图标本来点进去是网络连接，你怎么
+      // 改成设置了，瞎改干嘛」。
+      //
+      // 这个图标的语义就是「连接」本身，任何状态下点它都该进网络连接页。
+      // 此处断言**不再**按断连条数分流到设置首页——那会把「看连接」
+      // 和「改其它设置」混成一个入口。
+      expect(
+          main.contains(
+              'down > 0 ? const SettingsPage() : const SettingsHubPage()'),
+          isFalse,
+          reason: '云图标的去向不该随断连状态变化');
+      expect(main.contains('builder: (_) => const SettingsPage())'), isTrue,
+          reason: '必须直达网络连接页');
     });
 
     test('重连时另一条在线连接同址不同密码被当面指出', () {
