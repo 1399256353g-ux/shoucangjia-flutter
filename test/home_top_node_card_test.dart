@@ -60,7 +60,8 @@ void main() {
       topCoverOf: (_) => '',
     )));
 
-    expect(find.byKey(const ValueKey('unit-top-1')), findsOneWidget);
+    // owner 2026-12-03：首页铺的是**媒体库**（＝树根），不再是 T1 这个单元库。
+    expect(find.byKey(const ValueKey('unit-secret')), findsOneWidget);
     // 占位色块（tint）出现，且没有任何网络图请求（自动封面被禁用）
     expect(find.byKey(const ValueKey('unit-cover-tint')), findsOneWidget);
     expect(find.byType(CachedNetworkImage), findsNothing);
@@ -103,7 +104,7 @@ void main() {
     )));
 
     // 词条出现。
-    final swatch = find.byKey(const ValueKey('unit-top-entry-top-1'));
+    final swatch = find.byKey(const ValueKey('unit-top-entry-secret'));
     expect(swatch, findsOneWidget);
 
     // 词条里必须有文字（这就是「贴词条」与「贴个图标」的区别）。
@@ -111,9 +112,11 @@ void main() {
         find.descendant(of: swatch, matching: find.byType(Text)),
         findsWidgets,
         reason: '媒体库卡片上的词条必须带文字，不能只有一个图案');
-    expect(find.descendant(of: swatch, matching: find.text('T1')),
+    // owner 2026-12-03：首页卡片代表的是**媒体库**（树根），
+    // 所以词条文字是库根名（`SECRET`），不再是单元库 `T1` 的名字。
+    expect(find.descendant(of: swatch, matching: find.text('SECRET')),
         findsWidgets,
-        reason: '词条文字＝去序号后的媒体库名');
+        reason: '词条文字＝媒体库（库根）名');
   });
 
   testWidgets('词条色块随顶级单元库自定义色变化', (t) async {

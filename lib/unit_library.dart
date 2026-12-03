@@ -473,8 +473,21 @@ UnitLibrary? buildUnitTree({
   // 多插一层 `media:local` 只会让首页平白多一张没有连接信息的卡片。
   final anyServer = rootUnits.any((u) => u.node.serverId.trim().isNotEmpty);
   if (!anyServer) {
+    // owner 2026-12-03：首页只铺这一张卡（它就是媒体库），所以它的连接信息
+    // 必须齐——否则卡片底部标注不出 IP、状态圆点也画不出来。
+    //
+    // 根节点本身是容器，历史上不带 `serverBase`；取第一个子节点那份。
+    // 子节点也没有时保持空串（不猜），调用方按「未知」处理。
+    final firstNode = rootUnits.first.node;
     return UnitLibrary(
-      node: LibNode(id: topId, rel: '', name: top),
+      node: LibNode(
+        id: topId,
+        rel: '',
+        name: top,
+        serverId: firstNode.serverId,
+        serverBase: firstNode.serverBase,
+        serverLabel: firstNode.serverLabel,
+      ),
       basics: const [],
       children: rootUnits,
     );

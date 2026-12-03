@@ -32,7 +32,7 @@ void main() {
     ],
   )!;
 
-  testWidgets('主页只铺单元库卡片 + 星标入口', (t) async {
+  testWidgets('主页只铺 1 张媒体库卡片 + 星标入口', (t) async {
     var opened = '';
     await t.pumpWidget(host(UnitLibraryHomeView(
       tree: tree,
@@ -43,35 +43,41 @@ void main() {
       onOpenStars: () => opened = 'stars',
     )));
 
-    // P3：首页标题已按 owner 术语改为「媒体库」（顶级单元库＝媒体库根）。
+    // owner 2026-12-03：「树根的直接子节点就是单元库好像也没错啊」。
+    //
+    // 层级是 root（＝媒体库）→ children（＝单元库）。`buildUnitTree` 在
+    // 单连接时返回的树，根就是媒体库，`big-01` / `big-02` 是它的单元库。
+    // 所以首页铺的是**根这一张**媒体库卡，不再是 2 张单元库卡。
     expect(find.text('媒体库'), findsOneWidget);
     expect(find.byKey(const ValueKey('starred-entry')), findsOneWidget);
-    expect(find.text('1 个'), findsOneWidget);
-    expect(find.text('2 个媒体库'), findsOneWidget);
-    // 旧「大库描述」（N 个基础库）不再出现在单元库卡片/标题上。
+    // 「1 个媒体库」——现在确实只有 1 个。
+    expect(find.text('1 个媒体库'), findsOneWidget);
     expect(find.textContaining('个基础库'), findsNothing);
-    // 主页把顶级下的单元库卡片铺成网格（与基础库卡片同形状）
-    expect(find.byKey(const ValueKey('unit-big-01')), findsOneWidget);
-    expect(find.byKey(const ValueKey('unit-big-02')), findsOneWidget);
-    // 基础库卡片也不在主页出现（层级递减：点进单元库才有）
+    // 单元库卡片**不在**首页顶层出现（点进媒体库才看到）。
+    expect(find.byKey(const ValueKey('unit-big-01')), findsNothing);
+    expect(find.byKey(const ValueKey('unit-big-02')), findsNothing);
+    // 基础库卡片同样不在主页出现（层级递减）。
     expect(find.byKey(const ValueKey('basic-card-l1')), findsNothing);
-
-    await t.tap(find.byKey(const ValueKey('unit-big-01')));
-    expect(opened, 'big-01');
   });
 
-  testWidgets('主页星标点的是单元库本身', (t) async {
-    String? toggled;
+  testWidgets('主页点媒体库卡进入它（children 是单元库）', (t) async {
+    var opened = '';
     await t.pumpWidget(host(UnitLibraryHomeView(
       tree: tree,
       stars: const {},
-      onOpenUnit: (_) {},
-      onToggleUnitStar: (u) => toggled = u.id,
+      onOpenUnit: (u) => opened = u.id,
+      onToggleUnitStar: (_) {},
       onTapBasic: (_) {},
       onOpenStars: () {},
     )));
-    await t.tap(find.byKey(const ValueKey('unit-star-big-01')));
-    expect(toggled, 'big-01');
+    // 首页现在只有一张卡：树根（媒体库）。
+    final cards = find.byWidgetPredicate(
+        (w) => w is UnitLibraryCard && w.unit.children.isNotEmpty);
+    expect(cards, findsWidgets);
+    await t.tap(cards.first);
+    await t.pump();
+    // 点它进入的就是树根自己（它的 children 是那 2 个单元库）。
+    expect(opened, tree.id);
   });
 
   testWidgets('单元库页显示基础库卡片与词条，基础库不再有星标', (t) async {

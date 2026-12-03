@@ -424,6 +424,24 @@ class UnitLibraryHomeView extends StatefulWidget {
 }
 
 class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
+  /// 首页要铺的卡片：**媒体库**。
+  ///
+  /// owner 2026-12-03：「完全没变化」——因为首页根本没走 `tops`，
+  /// 一直直接取 `widget.tree.children`。而单连接时它就是那 5 个
+  /// **单元库**，于是首页永远显示 5 张单元库卡片，看起来像 5 个媒体库。
+  ///
+  /// 现在按同一套结构判定：
+  ///  - 多连接：children 里有 `media:` 根 → 它们才是媒体库；
+  ///  - 单连接：树根本身就是媒体库，children 是单元库 → 只铺 1 张卡。
+  List<UnitLibrary> get _homeUnits {
+    final t = widget.tree;
+    if (t.children.any((c) => c.isMediaRoot)) {
+      return [for (final c in t.children) if (!c.isEmpty) c];
+    }
+    if (t.children.isEmpty) return const <UnitLibrary>[];
+    return <UnitLibrary>[t];
+  }
+
   /// 首页媒体库网格的**可见**尺寸（0.9.314）。
   ///
   /// 它是整页 `ListView` 里 `shrinkWrap` 的一块：`LayoutBuilder` 给出的高度
@@ -483,7 +501,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
   /// 与星标页/单元库页各一份，三份的上下内边距还不一样。
   void _prefetchCovers() {
     if (!mounted) return;
-    final units = widget.tree.children;
+    final units = _homeUnits;
     if (units.isEmpty) return;
     // 尺寸未知（首帧还没经过帧后测量）时不预热：拿窗口顶替一次
     // 就再也不会被纠正，多拉的正是屏幕外那一行。
@@ -518,7 +536,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
   Widget _buildView(BuildContext context) {
     final liveStars =
         StarStore.instance.ready ? StarStore.instance.ids : widget.stars;
-    final units = widget.tree.children;
+    final units = _homeUnits;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
