@@ -619,34 +619,34 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   /// merge / split / delete 的区别——那三个协议动作由我们按结果挑选。
   Future<void> _applyMembers(String unit, Set<String> selectedLibs) async {
     if (selectedLibs.isEmpty) return;
-    final files = <AuthorGroupFile>[
+    // 该作者在**这个单元库里**的全部目录（scope）。
+    final scope = <AuthorGroupFile>[
       for (final i in mounts.items)
-        if (i.unitRel == unit && selectedLibs.contains(i.lib))
+        if (i.unitRel == unit)
           AuthorGroupFile(lib: i.lib, authorDir: i.authorDir),
+    ];
+    final files = <AuthorGroupFile>[
+      for (final f in scope)
+        if (selectedLibs.contains(f.lib)) f,
     ];
     if (files.isEmpty) return;
 
-    final card = cards[unit];
-    // 服务端只有「有组」与「没组」两种形态：
-    //  - 已经有手动组：直接 setFiles 改写成员（多退少补，一步到位）；
-    //  - 没有组（单库 / 自动合并）：merge 一次建组，成员就是勾选的那些。
-    // 只有一个库时同样走 merge：建一个「只含它」的组，其余同名目录
-    // 便不会被自动合并进来——这正是「拆出去」想要的结果。
-    final hasGroup = card != null && card.groupId.isNotEmpty && !card.auto;
-    final req = hasGroup
-        ? UnitAuthorRequest(
-            unit: unit,
-            action: UnitAuthorAction.setFiles,
-            groupId: card.groupId,
-            name: widget.authorName,
-            files: files,
-          )
-        : UnitAuthorRequest(
-            unit: unit,
-            action: UnitAuthorAction.merge,
-            name: widget.authorName,
-            files: files,
-          );
+    // owner 2026-12-03：「挂载也没做好」。
+    //
+    // 旧做法按「手上这张卡」选 merge / setFiles：同一个作者可能**同时**
+    // 存在手动组与自动合并组（实测 unit 0 有 70 张卡，其中大量 auto=true），
+    // 于是只改到其中一张——点没在那张卡里的库，保存后毫无变化。
+    //
+    // 现在一次请求把 scope 内全部目录重新分配：服务端先把它们从所有组里
+    // 摘掉，再按勾选建一张组。勾上的并进来、没勾的自然回到自动合并，
+    // 两个方向都由同一个动作完成，不再依赖「他当前在哪张卡里」。
+    final req = UnitAuthorRequest(
+      unit: unit,
+      action: UnitAuthorAction.setMembers,
+      name: widget.authorName,
+      files: files,
+      scopeFiles: scope,
+    );
     final bad = req.error;
     if (bad != null) {
       _toast(bad, bad: true);

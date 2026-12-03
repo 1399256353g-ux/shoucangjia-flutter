@@ -592,38 +592,52 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
     }
 
     count(r);
+    final selfIsNode = nodes.contains(r.rel) && !_lockedBasic(r);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
       child: Material(
         color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          key: ValueKey('folder-section-${r.rel}'),
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => setState(() {
-            if (!_openSections.remove(r.rel)) _openSections.add(r.rel);
-          }),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 9, 12, 9),
-            child: Row(children: [
-              Icon(open ? Icons.expand_more : Icons.chevron_right, size: 20),
-              const SizedBox(width: 2),
-              Icon(Icons.video_library_outlined, size: 17, color: cs.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(r.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 13.5, fontWeight: FontWeight.w700)),
-              ),
-              Text('$nodeCount 个单元库',
-                  style: withTabularNumerals(
-                      const TextStyle(fontSize: 11, color: Colors.grey))),
-            ]),
+        child: Column(children: [
+          InkWell(
+            key: ValueKey('folder-section-${r.rel}'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() {
+              if (!_openSections.remove(r.rel)) _openSections.add(r.rel);
+            }),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 9, 12, 9),
+              child: Row(children: [
+                Icon(open ? Icons.expand_more : Icons.chevron_right, size: 20),
+                const SizedBox(width: 2),
+                Icon(Icons.video_library_outlined, size: 17, color: cs.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(r.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13.5, fontWeight: FontWeight.w700)),
+                ),
+                Text('$nodeCount 个单元库',
+                    style: withTabularNumerals(
+                        const TextStyle(fontSize: 11, color: Colors.grey))),
+                // 这个目录本身就是单元库时，用它自己的开关来表达——
+                // 分组标题接管了原来那一行的位置，不能把「设为节点」的入口弄丢。
+                const SizedBox(width: 6),
+                Switch(
+                  key: ValueKey('section-node-switch-${r.rel}'),
+                  value: selfIsNode,
+                  onChanged: (_) => _toggleNode(r.rel),
+                ),
+              ]),
+            ),
           ),
-        ),
+          // 组内＝这个媒体库的子目录（不再把自身画第二遍）。
+          if (open)
+            for (final c in r.children) _buildRow(c),
+        ]),
       ),
     );
   }
@@ -869,11 +883,13 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                         ]),
                       ),
                       // owner 2026-12-03：「再套一层啊，收纳不就是这个意思吗」。
-                      // 每个媒体库一个可折叠分组标题，它下面的目录收在组里。
-                      for (final r in rows) ...[
-                        _buildSectionHeader(r),
-                        if (_openSections.contains(r.rel)) _buildRow(r),
-                      ],
+                      //
+                      // 每个媒体库一个可折叠分组，组里是**它的子目录**。
+                      // 之前这里错在：把 `depth=1` 的目录既当分组标题画一次，
+                      // 又当行画第二次——同一个目录在屏幕上出现两遍，
+                      // 看起来就是「套了一层但什么都没收纳」。
+                      // 现在标题代表这个媒体库本身，组内只画它的 children。
+                      for (final r in rows) _buildSectionHeader(r),
                       if (rows.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(24),

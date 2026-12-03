@@ -2850,18 +2850,17 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // owner 2026-12-02：「词条设置页还没修，把媒体库下面
-                    // 的一堆单元库写成媒体库了」。
+                    // owner 2026-12-02 / 12-03 两次：「把媒体库下面的一堆
+                    // 单元库写成媒体库了」「配色设置页我说了也不改」。
                     //
-                    // 根因：`tops` 直接取 `root.children`。在单连接/旧结构下
-                    // 根的直属子节点**就是单元库**（没有 `media:` 这一层），
-                    // 这里却一律冠上「媒体库 ·」——一整排单元库全被叫成媒体库。
+                    // 这里的分组**定义上就是媒体库**：`tops` 来自
+                    // `unitTree.children`，即每个连接的库根（实测 5 个）。
+                    // 之前用 `isTopSelf(top.id)` 判定，而它只认 `media:` 前缀的
+                    // id——节点目录的 id 是普通目录名，于是被判成「单元库」，
+                    // 一整排媒体库全显示成「单元库」，怎么改都不对。
                     //
-                    // 用法改成按结构判定层级：只有真的是媒体库根才写「媒体库」，
-                    // 其余按单元库称呼。文案与 `settingsRowKind` 同一个答案。
-                    Text(
-                        '${levelName(LibraryBadge.isTopSelf(top.id) ? LibEntryKind.top : LibEntryKind.unit)}'
-                        ' · ${libEntryTitle(top.id, top.name)}',
+                    // 分组头就用「媒体库」这个词（它是这一层的名字，不靠 id 猜）。
+                    Text('媒体库 · ${libEntryTitle(top.id, top.name)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

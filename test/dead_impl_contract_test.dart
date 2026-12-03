@@ -1091,12 +1091,14 @@ void main() {
       // owner 2026-12-02：「下面的设置按钮依旧混乱无比，用户根本看不懂」。
       //
       // 现在只有一个动作：每个基础库一行勾选框。勾上即归属，取消即拆出。
-      // 协议层仍需要 merge（建组）与 setFiles（改成员），但**不出现 split 按钮**
-      // ——「拆出」不再是独立动作，它就是「取消勾选」。
-      expect(sheet.contains('UnitAuthorAction.merge'), isTrue,
-          reason: '还没有组时要能建组');
-      expect(sheet.contains('UnitAuthorAction.setFiles'), isTrue,
-          reason: '已有组时按勾选精确改写成员');
+      //
+      // 0.9.484：保存改走 `setMembers`（一次性重建该作者在本单元库的归属）。
+      // 旧的 merge/setFiles 组合修不掉「同一作者同时存在手动组与自动组」——
+      // 只改到其中一张卡，点到不在卡里的库就保存不下来。
+      expect(sheet.contains('UnitAuthorAction.setMembers'), isTrue,
+          reason: '勾选即归属，一次请求重建全部归属');
+      expect(sheet.contains('UnitAuthorAction.setFiles'), isFalse,
+          reason: '只改单组的旧路径已被 setMembers 取代');
       expect(sheet.contains('UnitAuthorAction.split'), isFalse,
           reason: '拆出＝取消勾选，不再单独提供一个「拆出」按钮');
       // 界面必须真的是勾选框，而不是一排动作按钮。

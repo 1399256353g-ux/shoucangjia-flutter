@@ -190,6 +190,13 @@ enum UnitAuthorAction {
   merge('merge'),
   split('split'),
   setFiles('setFiles'),
+  /// 按「该作者在本单元库的全部目录」重建归属（勾选即归属的唯一入口）。
+  ///
+  /// owner 2026-12-03：「挂载也没做好」。根因是同一作者可能同时存在手动组与
+  /// 自动合并组，客户端只认其中一张卡——点到没在卡里的库就保存不下来。
+  /// `setMembers` 把 scope 内的目录从所有组里摘掉，再按勾选建一张新组，
+  /// 剩余目录自然回到自动合并，于是「拆出去」和「并进来」都只需一次请求。
+  setMembers('setMembers'),
   delete('delete');
 
   const UnitAuthorAction(this.wire);
@@ -217,6 +224,12 @@ class UnitAuthorRequest {
   /// 只在 `split` 有意义；`merge` / `setFiles` / `delete` 传空即可。
   final List<AuthorGroupFile> groupFiles;
 
+  /// `setMembers` 的**作用范围**：该作者在本单元库里的全部目录。
+  ///
+  /// 服务端会先把这些目录从所有组里摘掉，再按 [files] 建组——这样
+  /// 「勾选哪些库属于他」才是一次请求搞定，不必先猜他在哪个组里。
+  final List<AuthorGroupFile> scopeFiles;
+
   const UnitAuthorRequest({
     required this.unit,
     required this.action,
@@ -224,6 +237,7 @@ class UnitAuthorRequest {
     this.name = '',
     this.files = const <AuthorGroupFile>[],
     this.groupFiles = const <AuthorGroupFile>[],
+    this.scopeFiles = const <AuthorGroupFile>[],
   });
 
   Map<String, dynamic> toBody() {
@@ -232,6 +246,9 @@ class UnitAuthorRequest {
     if (name.trim().isNotEmpty) out['name'] = name.trim();
     if (action != UnitAuthorAction.delete && files.isNotEmpty) {
       out['files'] = [for (final f in files) f.toJson()];
+    }
+    if (action == UnitAuthorAction.setMembers && scopeFiles.isNotEmpty) {
+      out['scopeFiles'] = [for (final f in scopeFiles) f.toJson()];
     }
     return out;
   }
@@ -280,6 +297,10 @@ String? unitAuthorRequestError({
     case UnitAuthorAction.setFiles:
       if (groupId.trim().isEmpty) return '缺少组 id';
       if (uniq.length < 1) return '至少要挂载 1 个作者文件夹';
+      return null;
+    case UnitAuthorAction.setMembers:
+      // 不需要 groupId：服务端按 scope 自己找组并重建。
+      if (uniq.length < 1) return '至少要保留 1 个作者文件夹';
       return null;
     case UnitAuthorAction.delete:
       if (groupId.trim().isEmpty) return '缺少组 id';
