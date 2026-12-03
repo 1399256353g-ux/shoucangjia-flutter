@@ -62,7 +62,7 @@ void main() {
         urlOf: (path, {lib}) => Uri.parse('http://127.0.0.1:1$path'),
         headersOf: ([lib]) => const <String, String>{},
         mediaUrlOf: (path, {lib}) => 'http://127.0.0.1:1$path',
-        onOpenAuthor: (_) {},
+        onOpenAuthor: (_, __) {},
         basicColor: 0xFF123456,
       );
       expect(page.effectiveBasicColor, 0xFF123456);
@@ -74,7 +74,7 @@ void main() {
         urlOf: (path, {lib}) => Uri.parse('http://127.0.0.1:1$path'),
         headersOf: ([lib]) => const <String, String>{},
         mediaUrlOf: (path, {lib}) => 'http://127.0.0.1:1$path',
-        onOpenAuthor: (_) {},
+        onOpenAuthor: (_, __) {},
         sourceUnitId: 'A/B',
       );
       expect(page.effectiveBasicColor,

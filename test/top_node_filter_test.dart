@@ -45,7 +45,15 @@ void main() {
     UnitBadgeRegistry.order.clear();
   });
 
-  test('LibMeta.tops 只取根的直接子节点；空子库被排除', () {
+  test('LibMeta.tops 返回媒体库：单连接时是树根自己', () {
+    // owner 2026-12-03：「树根的直接子节点就是单元库好像也没错啊」。
+    //
+    // 层级是 root（＝媒体库）→ children（＝单元库）。`_tree()` 构造的是
+    // **单连接**形态（根 id `secret`，没有 `media:` 层），所以媒体库就是
+    // 树根自己；`T1` / `T2` 是它下面的单元库，不是媒体库。
+    //
+    // 此前这里断言 `['T1','T2']`——直接把单元库当媒体库，配色页/文件结构/
+    // 筛选面板全在「罗列一堆下级目录」，层级从根上就错了。
     final tree = _tree();
     final meta = LibMeta(
       basics: const [],
@@ -54,7 +62,9 @@ void main() {
       units: flattenUnits(tree),
       basicToUnit: unitOfBasics(tree),
     );
-    expect(meta.tops.map((u) => u.id).toList(), ['T1', 'T2']);
+    expect(meta.tops.map((u) => u.id).toList(), ['secret']);
+    // 它的 children 才是那批单元库。
+    expect(meta.tops.single.children.map((u) => u.id).toList(), ['T1', 'T2']);
   });
 
   test('基础库 → 单元库 → 顶级节点链路不给错答案', () {

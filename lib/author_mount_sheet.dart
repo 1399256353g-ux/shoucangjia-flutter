@@ -618,7 +618,6 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   /// 勾选结果直接换算成「成员集合」发给服务端，不需要用户理解
   /// merge / split / delete 的区别——那三个协议动作由我们按结果挑选。
   Future<void> _applyMembers(String unit, Set<String> selectedLibs) async {
-    if (selectedLibs.isEmpty) return;
     // 该作者在**这个单元库里**的全部目录（scope）。
     final scope = <AuthorGroupFile>[
       for (final i in mounts.items)
@@ -629,7 +628,12 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       for (final f in scope)
         if (selectedLibs.contains(f.lib)) f,
     ];
-    if (files.isEmpty) return;
+    // owner 2026-12-03：「还不允许全部取消挂载」。
+    //
+    // 空集是合法状态，含义是「这些库都不再归到这张卡」：服务端把
+    // scope 内全部目录从各组摘掉即可，它们各自回到同名自动合并。
+    // 之前 `if (selectedLibs.isEmpty) return;` 让这一操作静默无效。
+    if (scope.isEmpty) return;
 
     // owner 2026-12-03：「挂载也没做好」。
     //
@@ -989,11 +993,14 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                       } else {
                         next.remove(lib);
                       }
-                      // 全取消没有意义（等于让这张卡消失），保持至少一个。
-                      if (next.isEmpty) {
-                        _toast('至少要保留一个基础库', bad: true);
-                        return;
-                      }
+                      // owner 2026-12-03：「取消挂载自己那个库的文件夹还不允许，
+                      // 还不允许全部取消挂载」。
+                      //
+                      // 这里原本有一条「至少要保留一个基础库」——那是**我加的**，
+                      // owner 从没要求过。取消到手上一张都不剩是合法状态：
+                      // 它只说明「这个库里他没有独立目录」，不代表数据出错。
+                      // 全部取消同样合法：这个人在这几个库里都不再单独成卡，
+                      // 各自回到同名自动合并即可。
                       setState(() {
                         if (_setEquals(next, saved)) {
                           _draft.remove(unit);

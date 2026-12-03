@@ -174,6 +174,22 @@ Map<String, dynamic>? _mergedAuthorsInLib(List<int> bytes, String libId) {
       // 来源标记：告诉调用方这是单元库范围合并后的行。
       '_merged': true,
       '_fileCount': files.length,
+      // owner 2026-12-03：这一行必须带上「他属于哪几个基础库」。
+      //
+      // 之前只保留了本库那一条，`libs` 整个丢掉——于是点开作者页时
+      // 调用方只能填当前库，作品只显示这一库的，看起来就是「没合并」。
+      // 现在把全部成员库带上，作者页直接用它去取作品。
+      '_libs': [
+        for (final f in files)
+          if (f is Map && '${f['lib'] ?? ''}'.trim().isNotEmpty)
+            '${f['lib']}'.trim(),
+      ],
+      // 成员目录（`lib|authorDir`）：作者页要按目录精确取作品。
+      '_dirs': [
+        for (final f in files)
+          if (f is Map)
+            '${f['lib'] ?? ''}'.trim() + '|' + '${f['authorDir'] ?? ''}'.trim(),
+      ],
     });
   }
   return <String, dynamic>{'authors': out};
@@ -184,7 +200,16 @@ class BasicLibPage extends StatefulWidget {
   final Uri Function(String path, {String? lib}) urlOf;
   final Map<String, String> Function([String? lib]) headersOf;
   final String Function(String path, {String? lib}) mediaUrlOf;
-  final void Function(String authorName) onOpenAuthor;
+  /// 打开作者主页。
+  ///
+  /// owner 2026-12-03：「根本就不是合成一个作者数据，各处只调用这一个数据」
+  /// 「感觉就根本没合并，就是把其他库的东西选择显示到当前界面」。
+  ///
+  /// 此前只传作者**名字**，调用方只能填 `libs: [当前库]`——于是作者页
+  /// 打开时只认一个库，要等它自己再去问挂载接口才可能并入别的库，而那一步
+  /// 依赖分组数据、且各页规则不一致。现在把合并卡本身传出去：
+  /// 卡片里已经写明「这个人属于哪几个库」，作者页直接用，不再二次推断。
+  final void Function(String authorName, List<String> libs) onOpenAuthor;
   final void Function(List<dynamic> works, int index)? onPlay;
 
   /// 作者来源词条：本基础库所属单元库的名称与配色（由调用方按单元库树算出）。
@@ -882,7 +907,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                   child: InkWell(
                     key: ValueKey('basic-author-${a['id'] ?? i}'),
                     borderRadius: BorderRadius.circular(kCardRadius),
-                    onTap: () => widget.onOpenAuthor(name),
+                    onTap: () => widget.onOpenAuthor(name, _libsOf(name)),
                     child: Padding(
                       padding: kBasicAuthorCardPadding,
                       child: Column(
@@ -1056,6 +1081,27 @@ class _BasicLibPageState extends State<BasicLibPage>
   /// 0.9.290：绘制与优先级合成只有一处（`author_avatar_view`）。此前本页自己
   /// 画了一遍，**不监听** `AuthorAvatarStore`——在作者主页手动设的头像，回到
   /// 这里仍然是旧图（真缺陷）；占位样式与解码宽度也都是第二套。
+  /// 该作者在合并卡里包含的**全部基础库**（含本库）。
+  ///
+  /// owner 2026-12-03：「根本就不是合成一个作者数据」——点开作者页必须带上
+  /// 全部来源库，只传本库就等于「只显示这一库的作品」。取不到时退回本库。
+  List<String> _libsOf(String name) {
+    for (final a in authors) {
+      final n = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
+      if (n != name) continue;
+      final raw = a['_libs'];
+      if (raw is List) {
+        final out = <String>[
+          for (final e in raw)
+            if ('$e'.trim().isNotEmpty) '$e'.trim(),
+        ];
+        if (out.isNotEmpty) return out;
+      }
+      break;
+    }
+    return [widget.basic.id];
+  }
+
   Widget _authorAvatar({
     Key? key,
     required BuildContext context,

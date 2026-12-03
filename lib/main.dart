@@ -646,13 +646,35 @@ class LibMeta {
   List<BasicLib> get filterBasics =>
       allBasics.isNotEmpty ? allBasics : basics;
 
-  /// P3：顶级节点列表（＝每个连接的媒体库根，即单元库树的直接子节点）。
+  /// 媒体库列表。
   ///
-  /// 只由结构算出（根的直接子节点），不看任何目录名文本。
-  List<UnitLibrary> get tops => [
-        for (final c in (unitTree?.children ?? const <UnitLibrary>[]))
+  /// owner 2026-12-03：「树根的直接子节点就是单元库好像也没错啊」。
+  ///
+  /// 对，那 5 个 (1) Heterosexuality / (2) AV / … 就是**单元库**，
+  /// 树根自己才是**媒体库**。此前这里直接返回 `unitTree.children`，
+  /// 于是把这 5 个单元库当成了媒体库——配色页、文件结构、筛选面板
+  /// 全在「罗列一堆下级目录」，层级从根上就错了。
+  ///
+  /// 两种树的形状不一样，必须分开看：
+  ///  - 多连接：root → `media:<连接>` × N → 单元库。媒体库是 children。
+  ///  - 单连接：root（＝媒体库，id `secret`）→ 单元库。媒体库是 root 自己。
+  ///
+  /// 只由结构判定，不看任何目录名文本。
+  List<UnitLibrary> get tops {
+    final tree = unitTree;
+    if (tree == null) return const <UnitLibrary>[];
+    // 多连接：children 里带 `media:` 根 → 那些才是媒体库。
+    if (tree.children.any((c) => c.isMediaRoot)) {
+      return [
+        for (final c in tree.children)
           if (!c.isEmpty) c,
       ];
+    }
+    // 单连接：树根本身就是媒体库（它的 children 是单元库）。
+    // 根下没有任何单元库时不返回空壳，避免界面上多一个空分组。
+    if (tree.children.isEmpty) return const <UnitLibrary>[];
+    return <UnitLibrary>[tree];
+  }
 
   /// P3：单元库 → 所属顶级节点 id。顶级节点自身返回自己。
   ///
@@ -1124,10 +1146,33 @@ class LibMeta {
   /// 一致（同一个媒体库在两个页面不能显示两个名字），所以只能有一处实现。
   String topLabelFor(String topId) {
     if (topId.isEmpty) return '';
-    for (final t in tops) {
-      if (t.id == topId) return libEntryTitle(topId, t.name);
+    // owner 2026-12-03：`tops` 现在只装**媒体库**（单连接时是树根自己），
+    // 不再包含单元库。这个函数却被用来给「任意层级的 id」取显示名
+    // （筛选条顶部词条会传单元库 id），只查 `tops` 就会回落成裸 id。
+    //
+    // 改成查整棵树：媒体库、单元库、任意深度节点都在里面。
+    final tree = unitTree;
+    if (tree != null) {
+      final hit = _findUnitIn(tree, topId);
+      if (hit != null && hit.name.trim().isNotEmpty) {
+        return libEntryTitle(topId, hit.name);
+      }
+    }
+    // 兜底：`units` 里那份（含基础库的层），再不行按 id 回落。
+    for (final u in units) {
+      if (u.id == topId) return libEntryTitle(topId, u.name);
     }
     return topId;
+  }
+
+  /// 在树里按 id 找节点（含任意深度）。
+  static UnitLibrary? _findUnitIn(UnitLibrary root, String id) {
+    if (idFormsOf(root.id).contains(id)) return root;
+    for (final c in root.children) {
+      final hit = _findUnitIn(c, id);
+      if (hit != null) return hit;
+    }
+    return null;
   }
 
   /// 单元库配色顺序（不含顶级 SECRET）。
@@ -2961,7 +3006,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // `isTop ? top : unit`：凡是「某个分组的第一行」都按媒体库外观画，
     // 于是媒体库下第一级单元库（不是库根）也按媒体库外观画——同一个库在
     // 设置页与卡片上是两种词条。
-    final rowKind = LibraryBadge.settingsRowKind(id);
+    // owner 2026-12-03：媒体库这一行必须按「媒体库」画。
+    //
+    // 单连接时树根 id 是 `secret`，`isTopSelf` 只认 `media:` 前缀，认不出来。
+    // 把结构事实（`isTop`）作为参数传进**同一个**判定函数，层级推理仍然只有
+    // `settingsRowKind` 一处（见 `badge_basic_distribute_153_test` 的契约）。
+    final rowKind = LibraryBadge.settingsRowKind(id, isTop: isTop);
     // P1（owner 2026-11-22/27）：生成资格与分发是两件事，必须分开说。
     //  - 生成：只有**末梢**单元库生成自己的词条（[isLeafUnitFor]）。
     //  - 分发：任何单元库设的色都沿上行链向下分发，不看是否末级
@@ -7225,9 +7275,14 @@ class _LibraryPageState extends State<LibraryPage> {
             b.id,
             unit?.id ?? '',
             order: UnitBadgeRegistry.orderOr(unitOrder)),
-        onOpenAuthor: (name) => Navigator.of(context).push(
+        // owner 2026-12-03：「各处只调用这一个数据」。
+        // 合并卡已经写明这个人属于哪几个基础库，直接把它带进作者页——
+        // 只传 `[b.id]` 就是「只显示当前库」，看起来就是没合并。
+        onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute<void>(
-                builder: (_) => AuthorPage(name: name, libs: [b.id]))),
+                builder: (_) => AuthorPage(
+                    name: name,
+                    libs: libs.isEmpty ? [b.id] : libs))),
         onPlay: (works, index) => Navigator.of(context).push(instantRoute<void>(
             (_) => PlayerPage(works: works, start: index, lib: b.id))),
         // owner 2026-11-28：新建作者时可选「在哪些基础库有作品」——列出

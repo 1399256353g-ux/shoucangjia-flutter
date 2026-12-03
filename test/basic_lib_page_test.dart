@@ -18,7 +18,7 @@ Widget _host() => MaterialApp(
         urlOf: (path, {lib}) => Uri.parse('http://127.0.0.1:1$path'),
         headersOf: ([lib]) => const {},
         mediaUrlOf: (path, {lib}) => 'http://127.0.0.1:1$path',
-        onOpenAuthor: (_) {},
+        onOpenAuthor: (_, __) {},
       ),
     );
 

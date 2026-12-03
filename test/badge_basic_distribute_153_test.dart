@@ -187,14 +187,14 @@ void main() {
 
     test('源码：设置页那一行只问 settingsRowKind 一次（没有第二条层级推断）', () {
       final src = File('lib/main.dart').readAsStringSync();
-      final idx = src.indexOf('final rowKind = LibraryBadge.settingsRowKind(id);');
-      expect(idx, greaterThan(0));
-      // 相同代码行只出现一次。
-      expect(
-          RegExp(r'final rowKind = LibraryBadge\.settingsRowKind\(id\);')
-              .allMatches(src)
-              .length,
-          1);
+      // 0.9.485：判定函数多了一个结构参数 `isTop`（单连接时树根 id 是
+      // `secret`，只靠 `media:` 前缀认不出媒体库）。调用点仍然只有一处，
+      // 层级推理也仍然只在 `settingsRowKind` 内部——契约不变。
+      final pattern =
+          RegExp(r'final rowKind = LibraryBadge\.settingsRowKind\(id[^)]*\);');
+      expect(pattern.allMatches(src).length, 1);
+      // 调用点不得自行再写一条 `isTop ? top : unit`。
+      expect(src.contains('isTop ? LibEntryKind.top'), isFalse);
     });
   });
 }

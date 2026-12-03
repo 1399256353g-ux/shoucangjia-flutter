@@ -1233,8 +1233,18 @@ class LibraryBadge {
   /// （结构表里 `id → id`）就是媒体库词条，否则是单元库词条；基础库行由
   /// 调用方传 `basic: true`。结构没加载时按「不是根」处理——那正是
   /// [isTopSelf] 的答案，不在这里另写一套猜测。
-  static LibEntryKind settingsRowKind(String id, {bool basic = false}) {
+  /// 设置页某一行该按哪种词条画。
+  ///
+  /// [isTop]：调用方**从结构上确知**这一行就是媒体库（分组头即媒体库本体）。
+  ///
+  /// 为什么需要它：单连接时树根 id 是 `secret`，[isTopSelf] 只认 `media:`
+  /// 前缀，认不出来 → 媒体库那一行被画成单元库（owner 2026-12-03 反复指出的
+  /// 「把单元库当媒体库」的另一面）。把结构事实作为参数传进来，判定仍然
+  /// **只有这一个函数**，调用点不许多写第二条 if。
+  static LibEntryKind settingsRowKind(String id,
+      {bool basic = false, bool isTop = false}) {
     if (basic) return LibEntryKind.basic;
+    if (isTop) return LibEntryKind.top;
     return isTopSelf(id) ? LibEntryKind.top : LibEntryKind.unit;
   }
 

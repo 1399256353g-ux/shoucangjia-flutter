@@ -19,7 +19,7 @@ Widget host() => MaterialApp(
         basic: basic(),
         urlOf: (path, {lib}) => Uri.parse('http://127.0.0.1:1$path'),
         headersOf: ([lib]) => const {},
-        onOpenAuthor: (_) {},
+        onOpenAuthor: (_, __) {},
       ),
     );
 

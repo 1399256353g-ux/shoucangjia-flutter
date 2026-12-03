@@ -26,7 +26,8 @@ class CategoryTreePage extends StatefulWidget {
   final BasicLib basic;
   final Uri Function(String path, {String? lib}) urlOf;
   final Map<String, String> Function([String? lib]) headersOf;
-  final void Function(String authorName) onOpenAuthor;
+  /// 打开作者主页；带上合并卡里的全部来源库（见 `BasicLibPage.onOpenAuthor`）。
+  final void Function(String authorName, List<String> libs) onOpenAuthor;
 
   const CategoryTreePage({
     super.key,
@@ -332,7 +333,8 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5)),
-              onTap: () => widget.onOpenAuthor(a),
+              // 分类树里只有名字，没有合并信息：退回本库单一来源。
+              onTap: () => widget.onOpenAuthor(a, [widget.basic.id]),
             ),
           ),
       ];
