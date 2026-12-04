@@ -19329,11 +19329,29 @@ class _AuthorPageState extends State<AuthorPage> {
   /// 任何挂载”与“请求本身发错了”长得一模一样，界面上看不出区别。
   Future<void> _openAuthorMount() async {
     final lib = primaryLib.isEmpty ? cfg.lib : primaryLib;
+    // owner 2026-12-04：「合并选项检测陈列的是全媒体库的！一再强调不要跨
+    // 单元库」。把作者所在单元库一起传过去：服务端只在该单元库下的基础库
+    // 里找候选，面板不可能再陈列其它单元库的库。
+    //
+    // 单元库 rel 由「基础库 → 单元库」归属链反查（`LibMeta.units` 里那一层
+    // 才带 rel；`basicToUnit` 给的是 id）。查不到就传空串，服务端按库名兜底。
+    var unitRel = '';
+    final m = meta;
+    if (m != null) {
+      final unitId = m.unitOfBasic(lib);
+      for (final u in m.units) {
+        if (u.id == unitId) {
+          unitRel = u.rel;
+          break;
+        }
+      }
+    }
     await showAuthorMountSheet(
       context: context,
       authorName: widget.name,
       base: cfg.baseFor(lib),
       headers: cfg.headersFor(lib),
+      unitRel: unitRel,
     );
     // 面板里可能做过合并/拆分：关掉后一律重载，不依赖它是否回传结果
     // （用户也可能中途按返回键关掉，那条路径不会有返回值）。
@@ -19461,9 +19479,25 @@ class _AuthorPageState extends State<AuthorPage> {
     final lib = primaryLib.isNotEmpty
         ? primaryLib
         : (base.isEmpty ? cfg.lib : base.first);
+    // owner 2026-12-04：「不要跨单元库」。与服务端 mounts 同一个作用域：
+    // 只问作者所在单元库，不拿整个注册库去问（否则同名作者在其它单元库
+    // 的目录也会被并进作品集）。
+    var unitRel = '';
+    final m0 = meta;
+    if (m0 != null) {
+      final unitId = m0.unitOfBasic(lib);
+      for (final u in m0.units) {
+        if (u.id == unitId) {
+          unitRel = u.rel;
+          break;
+        }
+      }
+    }
     try {
       final r = await http
-          .get(Uri.parse(authorMountsUrl(cfg.baseFor(lib), widget.name)),
+          .get(
+              Uri.parse(authorMountsUrl(cfg.baseFor(lib), widget.name,
+                  unitRel: unitRel)),
               headers: cfg.headersFor(lib))
           .timeout(kTimeoutRead);
       if (r.statusCode != 200) return base;

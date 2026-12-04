@@ -667,11 +667,20 @@ class AuthorMounts {
   }
 }
 
-/// `GET /api/author/mounts?name=` 地址。
-String authorMountsUrl(String base, String name) {
+/// `GET /api/author/mounts?name=&unit=` 地址。
+///
+/// [unitRel] 是作者所在单元库：服务端据此把候选收敛在**同一个单元库**下的
+/// 基础库，不再跨单元库陈列。为空时退回旧行为（服务端只能按库名找）。
+String authorMountsUrl(String base, String name,
+    {String unitRel = '', String lib = ''}) {
   final n = name.trim().replaceFirst(RegExp(r'^@+'), '');
+  final q = <String, String>{
+    if (n.isNotEmpty) 'name': n,
+    if (unitRel.trim().isNotEmpty) 'unit': unitRel.trim(),
+    if (lib.trim().isNotEmpty) 'lib': lib.trim(),
+  };
   return joinApiUrl(base, '/api/author/mounts',
-      query: n.isEmpty ? null : {'name': n});
+      query: q.isEmpty ? null : q);
 }
 
 /// 挂载设置不再按「目录树」勾选，而是按**基础库**勾选。

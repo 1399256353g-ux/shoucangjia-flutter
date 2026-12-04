@@ -86,6 +86,15 @@ Future<bool?> showAuthorMountSheet({
   required String authorName,
   required String base,
   required Map<String, String> headers,
+  /// 作者所在单元库 rel。
+  ///
+  /// owner 2026-12-04：「合并选项检测陈列的是全媒体库的！一再强调不要跨
+  /// 单元库」。服务端 `/api/author/mounts` 此前不问单元库，把整个注册库
+  /// 里同名的目录全列出来（实测 TestAuthorA 跨 TestUnitA/B/C 三个单元库
+  /// 一起出现），用户看到的就是「候选里混进了别的单元库的库」。
+  ///
+  /// 传它之后服务端只在该单元库下的基础库里找候选，挂载不可能跨库。
+  String unitRel = '',
   http.Client? client,
 }) {
   return showModalBottomSheet<bool>(
@@ -96,6 +105,7 @@ Future<bool?> showAuthorMountSheet({
       authorName: authorName,
       base: base,
       headers: headers,
+      unitRel: unitRel,
       client: client,
     ),
   );
@@ -106,12 +116,16 @@ class _AuthorMountSheet extends StatefulWidget {
     required this.authorName,
     required this.base,
     required this.headers,
+    this.unitRel = '',
     this.client,
   });
 
   final String authorName;
   final String base;
   final Map<String, String> headers;
+
+  /// 作者所在单元库（服务端据此收敛候选，不跨单元库）。
+  final String unitRel;
   final http.Client? client;
 
   @override
@@ -237,7 +251,9 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     if (mounted) setState(() => loading = true);
     try {
       final r = await _client
-          .get(Uri.parse(authorMountsUrl(widget.base, widget.authorName)),
+          .get(
+              Uri.parse(authorMountsUrl(widget.base, widget.authorName,
+                  unitRel: widget.unitRel)),
               headers: widget.headers)
           .timeout(kTimeoutRead);
       throwIfHttpFailed(r.statusCode);
