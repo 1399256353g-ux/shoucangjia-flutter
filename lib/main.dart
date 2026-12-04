@@ -10222,36 +10222,74 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
   }
 
-  /// 把**全部已注册库**的元数据装进 [metas]（筛选面板选项的来源）。
+  /// 把**全部连接上的全部已注册库**的元数据装进 [metas]（筛选项的来源）。
   ///
   /// owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
   ///
-  /// 在此之前作者页只装 `cfg.lib` 这一份，`_options` 读 `metas.values`，
-  /// 于是第二条连接对应的库永远不出现在筛选面板里。这里逐个补齐；单个库
-  /// 失败不影响其它库（缺一个总比整页空好），当前库装过就跳过。
+  /// 两道坎，缺一不可：
+  ///  1. 本页此前只装 `cfg.lib` 一份；
+  ///  2. 只问**当前连接**的 `/api/libraries` ——第二个库挂在另一条连接上时，
+  ///     当前连接根本不知道它存在。
+  ///
+  /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
+  /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
   Future<void> _loadAllRegisteredMetas() async {
-    List<Map<String, dynamic>> list = const <Map<String, dynamic>>[];
-    try {
-      final r = await http
-          .get(cfg.u('/api/libraries'), headers: cfg.headers)
-          .timeout(kTimeoutReadSlow);
-      if (r.statusCode == 200) {
-        final j = jsonOf(r);
-        if (j is Map) {
-          list = librariesWithDisplayNames(mapsOf(j['libraries']));
+    final servers = await loadServersFromPrefs(
+      fallbackBase: cfg.base,
+      fallbackUser: cfg.user,
+      fallbackPass: cfg.pass,
+    );
+    final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
+    // 没有任何在线连接（旧格式/离线快照）：退回当前连接那一份。
+    // 并发取每台服务器的注册表（4 路，与首页/爬虫页同一口径）：
+    // 串行的话 N 台服务器就是 N 次往返，作者页首屏要等最慢那台。
+    final jobs = <({String lib, MetaSource source})>[];
+    if (use.isEmpty) {
+      jobs.add((lib: cfg.lib, source: MetaSource.none));
+    } else {
+      final perServer = await mapConcurrent<ServerConn,
+          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
+        try {
+          final r = await http
+              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
+                  headers: {
+                    'Authorization': basicAuthHeader(s.user, s.pass),
+                  })
+              .timeout(kTimeoutReadSlow);
+          if (r.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          final j = jsonOf(r);
+          if (j is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          return (
+            id: s.id,
+            libs: librariesWithDisplayNames(mapsOf(j['libraries'])),
+          );
+        } catch (_) {
+          return (id: s.id, libs: const <Map<String, dynamic>>[]);
+        }
+      });
+      // 回填顺序与 `use` 一致（集合本身按连接顺序拼）。
+      for (var i = 0; i < perServer.length; i++) {
+        final s = use[i];
+        for (final e in perServer[i].libs) {
+          final id = '${e['id'] ?? ''}'.trim();
+          if (id.isEmpty) continue;
+          jobs.add((
+            lib: id,
+            source: MetaSource(
+              serverId: s.id,
+              base: s.base,
+              user: s.user,
+              pass: s.pass,
+            ),
+          ));
         }
       }
-    } catch (_) {}
-    final ids = <String>{
-      // 当前库始终在（上面已装过，下面会跳过重复请求）。
-      cfg.lib,
-      for (final e in list) '${e['id'] ?? ''}'.trim(),
-    }.where((e) => e.isNotEmpty).toList();
-    for (final id in ids) {
-      if (metas.containsKey(id)) continue;
+    }
+    for (final job in jobs) {
+      if (metas.containsKey(job.lib)) continue;
       try {
-        final m = await LibMeta.load(id);
-        metas[id] = m;
+        final m = await LibMeta.load(job.lib, source: job.source);
+        metas[job.lib] = m;
       } catch (_) {}
     }
     if (mounted) setState(() {});
@@ -17888,26 +17926,69 @@ class _RecommendPageState extends State<RecommendPage> {
     // 筛选面板的选项读 `metas.values`，第二个库永远不出现。
     // 现在按**全部已注册库**装载；`ids` 仍用于类型索引（服务端按基础库
     // 逐个索引，全部 id 都传也正确）。
-    final ids = <String>{cfg.lib};
-    try {
-      final lr = await http
-          .get(cfg.u('/api/libraries'), headers: cfg.headers)
-          .timeout(kTimeoutReadSlow);
-      if (lr.statusCode == 200) {
-        final lj = jsonOf(lr);
-        if (lj is Map) {
-          for (final e in librariesWithDisplayNames(mapsOf(lj['libraries']))) {
-            final id = '${e['id'] ?? ''}'.trim();
-            if (id.isNotEmpty) ids.add(id);
-          }
+    // 遍历**全部在线连接**各自的注册表：第二个库常挂在另一条连接上，
+    // 只问当前连接会漏掉它（与作者总览同一处缺陷、同一种修法）。
+    final servers = await loadServersFromPrefs(
+      fallbackBase: cfg.base,
+      fallbackUser: cfg.user,
+      fallbackPass: cfg.pass,
+    );
+    final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
+    final jobs = <({String lib, MetaSource source})>[];
+    if (use.isEmpty) {
+      jobs.add((lib: cfg.lib, source: MetaSource.none));
+    } else {
+      final perServer = await mapConcurrent<ServerConn,
+          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
+        try {
+          final lr = await http
+              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
+                  headers: {
+                    'Authorization': basicAuthHeader(s.user, s.pass),
+                  })
+              .timeout(kTimeoutReadSlow);
+          if (lr.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          final lj = jsonOf(lr);
+          if (lj is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          return (
+            id: s.id,
+            libs: librariesWithDisplayNames(mapsOf(lj['libraries'])),
+          );
+        } catch (_) {
+          return (id: s.id, libs: const <Map<String, dynamic>>[]);
+        }
+      });
+      for (var i = 0; i < perServer.length; i++) {
+        final s = use[i];
+        for (final e in perServer[i].libs) {
+          final id = '${e['id'] ?? ''}'.trim();
+          if (id.isEmpty) continue;
+          jobs.add((
+            lib: id,
+            source: MetaSource(
+              serverId: s.id,
+              base: s.base,
+              user: s.user,
+              pass: s.pass,
+            ),
+          ));
         }
       }
-    } catch (_) {}
+    }
+    // 去重但保持顺序（供类型索引与筛选共用）。
+    final ids = <String>[];
+    for (final j in jobs) {
+      if (!ids.contains(j.lib)) ids.add(j.lib);
+    }
     LibMeta? m;
-    for (final id in ids) {
+    for (final job in jobs) {
+      if (metas.containsKey(job.lib)) {
+        m ??= metas[job.lib];
+        continue;
+      }
       try {
-        final loaded = await LibMeta.load(id);
-        metas[id] = loaded;
+        final loaded = await LibMeta.load(job.lib, source: job.source);
+        metas[job.lib] = loaded;
         m ??= loaded;
       } catch (_) {}
     }
