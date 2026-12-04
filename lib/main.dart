@@ -905,7 +905,23 @@ class LibMeta {
               // 后一台的库根名会把前一台覆盖掉（两张媒体库卡片同名）。名字是
               // **这份元数据**的属性，本地留一份；全局值只留给没有 meta 的
               // 旧页面（文件结构页）。
-              final ownTopName = TopNodeName.nameFromRoot(root);
+              // 名字优先取**这一份注册表里这个库自己的 `name`**：
+              // 两个注册库可以指向同一个根目录（测试库就是把同一份目录
+              // 注册成两个 id），此时根目录名完全相同，靠目录名会得到两个
+              // 同名媒体库（甚至显示成 `_testlib` 这种目录名）。目录名只在
+              // 注册表给不出名字时兜底。
+              var ownTopName = '';
+              if (reg is Map) {
+                for (final e in listOf(reg['libraries'])) {
+                  if (e is Map && '${e['id']}' == lib) {
+                    ownTopName = '${e['name'] ?? ''}'.trim();
+                    break;
+                  }
+                }
+              }
+              if (ownTopName.isEmpty) {
+                ownTopName = TopNodeName.nameFromRoot(root);
+              }
               if (ownTopName.isNotEmpty) topName = ownTopName;
               TopNodeName.setFromRoot(root);
               // 0.9.284：`basicsUnderBase` 直接返回 `BasicLib`，不再有
