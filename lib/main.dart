@@ -9920,6 +9920,24 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   Map<String, dynamic> stats = {};
   // 0.9.8：作者数据源改为全部基础库（`/api/authors.json?lib=all`）。
   final Map<String, List<String>> authorLibs = {};
+
+  /// 行键 → 作者真实姓名。
+  ///
+  /// owner 2026-12-04：「合并还是不行」。根因是本页读的 `/api/authors.json`
+  /// 按**名字**跨全部基础库合并（同一作者在三个单元库的目录被算成一个人），
+  /// 而挂载页读的 `/api/unit/authors.json?unit=` 是按单元库分别合并的。
+  /// 两边不同源，合并结果永远对不上。
+  ///
+  /// 现在本页也按单元库生成行：一张合并卡一行。同一作者出现在多个单元库
+  /// 时就是多行，行键带单元库后缀；真实姓名单独存这里，显示与跳转都用它。
+  final Map<String, String> _rowNames = {};
+
+  /// 行键 → 所属单元库 id（筛选的「单元库」维度直接读它）。
+  final Map<String, String> _rowUnits = {};
+
+  /// 行键对应的作者真实姓名（缺省回落到行键本身）。
+  String _nameOf(MapEntry<String, Map<String, dynamic>> e) =>
+      _rowNames[e.key] ?? '${e.value['_name'] ?? e.key}';
   // J9：库 -> 基础库/统计映射，用于显示基础库来源词条
   final Map<String, LibMeta> metas = {};
 
@@ -10042,18 +10060,36 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
   /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
   /// ——否则多库作者会在按库筛选时整片消失。
-  bool _matchesAuthor(String name, AuthorFilterState f) {
+  bool _matchesAuthor(String rowKey, AuthorFilterState f) {
+    final name = _rowNames[rowKey] ?? rowKey;
+    // 行本身的单元库：本页的行就是「一张单元库合并卡」，
+    // 直接用它比「拿基础库反查单元库」更准（合并卡可能含别的单元库的库 id）。
+    final ownUnit = _rowUnits[rowKey] ?? '';
     final m = metas[cfg.lib];
-    final libs = (authorLibs[name]?.isNotEmpty ?? false)
-        ? authorLibs[name]!
+    final libs = (authorLibs[rowKey]?.isNotEmpty ?? false)
+        ? authorLibs[rowKey]!
         : <String>[cfg.lib];
     final types = authorTypes[name] ?? const <String>{};
     // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
     // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
-    final row = authors.firstWhere((e) => e.key == name,
+    final row = authors.firstWhere((e) => e.key == rowKey,
         orElse: () => const MapEntry<String, Map<String, dynamic>>('', {}));
     final works = intOf(row.value['n']);
     final grade = m?.gradeFor(name, works) ?? '';
+    // 单元库维度先按行自己的单元库判一次：合并卡跨别人的库时也不会误判。
+    if (ownUnit.isNotEmpty) {
+      final top = m?.topIdFor(ownUnit) ?? '';
+      if (f.matches(
+        basicId: libs.isEmpty ? '' : libs.first,
+        bigId: '',
+        unitId: ownUnit,
+        topId: top,
+        grade: grade,
+        workTypes: types,
+      )) {
+        return true;
+      }
+    }
     for (final b in libs) {
       final unit = m?.unitOfBasic(b) ?? '';
       final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
@@ -10405,88 +10441,106 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final types = await loadAuthorTypes([cfg.lib],
           serverIdOf: cfg.serverIdFor);
       if (!mounted) return;
-      // owner 2026-11-29：「变成合并了吧，但就是主页看不到作品被合并」。
+      // ── 合并的唯一口径：按单元库 ─────────────────────────────────────
       //
-      // 根因：本页读 `/api/authors.json?lib=all`，那份索引按基础库拆分，
-      // **不含 groupId / 合并后的作品数**（实测 1522 行，字段只有
-      // av/bio/i/libs/n/uid）。合并只体现在 `/api/unit/authors.json`：
-      // 那里 3 个目录是 1 张卡、works 是合计。两个接口不同源，于是挂载页
-      // 显示「已合并」、主页仍按库拆成多张卡。
+      // owner 2026-12-04：「合并还是不行」；「合并选项检测陈列的是全媒体库
+      // 的！一再强调不要跨单元库」。
       //
-      // 现在补读每个含基础库的单元库的合并卡，建「基础库|目录 → 组」映射，
-      // 再把同一组里的多行归并成一行（作品数取合并值）。只读，不改任何文件。
-      final groupOfDir = <String, String>{};
-      final mergedSrc = <String, UnitAuthorCard>{};
-      try {
-        final unitRels = <String>{
-          for (final u in meta.units)
-            if (u.allBasics.isNotEmpty && u.rel.trim().isNotEmpty) u.rel,
-        };
-        for (final rel in unitRels) {
-          final ur = await http
-              .get(Uri.parse(unitAuthorsUrl(cfg.baseFor(cfg.lib), rel)),
-                  headers: cfg.headersFor(cfg.lib))
-              .timeout(kTimeoutReadHeavy);
-          if (ur.statusCode != 200) continue;
-          for (final c in UnitAuthorCards.fromJson(jsonOf(ur)).cards) {
-            if (c.files.length < 2) continue;
-            final gid = '${c.groupId}|$rel';
-            mergedSrc[gid] = c;
-            for (final f in c.files) {
-              groupOfDir[f.key] = gid;
-            }
+      // 之前本页读 `/api/authors.json?lib=all`，那份索引按**名字**跨全部
+      // 基础库合并（同一作者在三个单元库的目录被算成一个人，`libs` 里一串
+      // 全是不同单元库的库）。挂载页读的 `/api/unit/authors.json?unit=`
+      // 却是按单元库分别合并的——两个接口不同源，合并结果永远对不上。
+      // 之前那版还想用 `dirs` 字段去桥接，而 `/api/authors.json` 根本不
+      // 下发 `dirs`，映射一次也没命中过。
+      //
+      // 现在本页直接以**单元库的合并卡**为行：一张卡一行，同一作者出现在
+      // 两个单元库就是两行（各自的作品数是该单元库内的合计）。
+      // `/api/authors.json` 只用来补统计/头像/类型索引（它是按名字的全局表）。
+      final unitRels = <String>{
+        for (final u in meta.units)
+          if (u.allBasics.isNotEmpty && u.rel.trim().isNotEmpty) u.rel,
+      }.toList();
+      final cardsByUnit = <String, List<UnitAuthorCard>>{};
+      if (unitRels.isNotEmpty) {
+        // 逐单元库并发取（4 路）：串行时单元库越多首屏越慢。
+        final fetched = await mapConcurrent<String, UnitAuthorCards>(
+            unitRels, 4, (rel) async {
+          try {
+            final ur = await http
+                .get(Uri.parse(unitAuthorsUrl(cfg.baseFor(cfg.lib), rel)),
+                    headers: cfg.headersFor(cfg.lib))
+                .timeout(kTimeoutReadHeavy);
+            if (ur.statusCode != 200) return const UnitAuthorCards();
+            return UnitAuthorCards.fromJson(jsonOf(ur));
+          } catch (_) {
+            return const UnitAuthorCards();
           }
-        }
-      } catch (_) {
-        // 合并信息拿不到就退回旧行为：宁可不合并，也不要空白列表。
-      }
-      if (groupOfDir.isNotEmpty) {
-        // 每行属于哪个组：该行的作者名在哪个基础库有同名目录。
-        final rowGroup = <String, String>{};
-        for (final e in auMap.entries) {
-          final ls = stringsOf(e.value['libs']);
-          final candidates = ls.isEmpty ? <String>[cfg.lib] : ls;
-          for (final lib in candidates) {
-            for (final f in stringsOf(e.value['dirs'])) {
-              final g = groupOfDir['$lib|$f'];
-              if (g != null) {
-                rowGroup[e.key] = g;
-                break;
-              }
-            }
-            if (rowGroup.containsKey(e.key)) break;
-          }
-        }
-        // 同一组只留第一行，其余并入后移除。
-        final keep = <String, String>{};
-        final drop = <String>{};
-        for (final e in auMap.entries) {
-          final g = rowGroup[e.key];
-          if (g == null) continue;
-          final first = keep[g];
-          if (first == null) {
-            keep[g] = e.key;
-          } else {
-            drop.add(e.key);
-          }
-        }
-        for (final MapEntry(key: g, value: k) in keep.entries) {
-          final src = mergedSrc[g];
-          final row = auMap[k];
-          if (src == null || row == null) continue;
-          final w = src.works;
-          if (w > 0) row['n'] = w;
-          if (src.avatar.isNotEmpty) row['av'] = src.avatar;
-          if (src.bio.isNotEmpty) row['bio'] = src.bio;
-          auLibs[k] = [for (final f in src.files) f.lib];
-        }
-        for (final k in drop) {
-          auMap.remove(k);
-          auLibs.remove(k);
+        });
+        for (var i = 0; i < unitRels.length; i++) {
+          final cards = fetched[i].cards;
+          if (cards.isNotEmpty) cardsByUnit[unitRels[i]] = cards;
         }
       }
+
+      final rows = <String, Map<String, dynamic>>{};
+      final rowLibs = <String, List<String>>{};
+      final rowNames = <String, String>{};
+      final rowUnits = <String, String>{};
+      if (cardsByUnit.isNotEmpty) {
+        for (final unitRel in cardsByUnit.keys) {
+          // 单元库 id（筛选按 id 走，与 `LibMeta.units` 同一坐标）。
+          var unitId = unitRel;
+          for (final u in meta.units) {
+            if (u.rel == unitRel) {
+              unitId = u.id;
+              break;
+            }
+          }
+          for (final c in cardsByUnit[unitRel]!) {
+            final name = c.name.trim();
+            if (name.isEmpty) continue;
+            // 行键带单元库：同名作者在不同单元库必须是不同的行。
+            // 分隔符不在这里手写——`node_key.scopedKey` 是唯一拼装口
+            // （页面里出现控制字符字面量，就说明又有人自己拼了一次）。
+            final key = scopedKey(unitId, name);
+            final base = auMap[name];
+            final libs = [for (final f in c.files) f.lib];
+            rows[key] = <String, dynamic>{
+              ...?base,
+              'n': c.works,
+              if (c.avatar.isNotEmpty) 'av': c.avatar,
+              if (c.bio.isNotEmpty) 'bio': c.bio,
+              '_name': name,
+              '_unit': unitId,
+            };
+            rowLibs[key] = libs.isEmpty
+                ? (base == null ? const <String>[] : stringsOf(base['libs']))
+                : libs;
+            rowNames[key] = name;
+            rowUnits[key] = unitId;
+          }
+        }
+        // 不在任何单元库卡里的作者（孤儿基础库）：仍要列出来，按名字一行。
+        for (final e in auMap.entries) {
+          if (rowNames.containsValue(e.key)) continue;
+          final ls = auLibs[e.key] ?? const <String>[];
+          rows[e.key] = <String, dynamic>{...e.value, '_name': e.key};
+          rowLibs[e.key] = ls;
+          rowNames[e.key] = e.key;
+          // `unitOfBasic` 返回非空 String（查不到就是空串），不再套 `?? ''`。
+          rowUnits[e.key] = ls.isEmpty ? '' : meta.unitOfBasic(ls.first);
+        }
+      } else {
+        // 单元库信息拿不到（老服务端）：退回按名字的旧行为，不空列表。
+        for (final e in auMap.entries) {
+          rows[e.key] = <String, dynamic>{...e.value, '_name': e.key};
+          rowLibs[e.key] = auLibs[e.key] ?? const <String>[];
+          rowNames[e.key] = e.key;
+        }
+      }
+
       final entries =
-          auMap.entries.map((e) => MapEntry(e.key, e.value)).toList();
+          rows.entries.map((e) => MapEntry(e.key, e.value)).toList();
       final sig = _dataSignature(entries, stMap);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
@@ -10500,7 +10554,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         authorTypes = types;
         authorLibs
           ..clear()
-          ..addAll(auLibs);
+          ..addAll(rowLibs);
+        _rowNames
+          ..clear()
+          ..addAll(rowNames);
+        _rowUnits
+          ..clear()
+          ..addAll(rowUnits);
         _sig = sig;
         _applyOrder(resetShown: !keepScroll);
         loading = false;
@@ -10555,7 +10615,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
 
   int _metric(MapEntry<String, Map<String, dynamic>> e) {
-    final s = _s(e.key);
+    final s = _s(_nameOf(e));
     switch (sort) {
       case 'visits':
         return intOf(s['v']);
@@ -10577,7 +10637,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 收在 `author_grid.authorCellText`（唯一实现），这里只负责查 stats。
   ({String label, String text, String? note}) _cell(
       MapEntry<String, Map<String, dynamic>> e) {
-    final s = _s(e.key);
+    final s = _s(_nameOf(e));
     return authorCellText(
       sort: sort,
       plays: intOf(s['p']),
@@ -10732,7 +10792,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       _shown <= 0 ? 0 : (_shown > _ordered.length ? _ordered.length : _shown);
 
   String _authorSub(MapEntry<String, Map<String, dynamic>> e) {
-    final s = _s(e.key);
+    final s = _s(_nameOf(e));
     switch (sort) {
       case 'visits':
         return '访问 ${intOf(s['v'])} 次';
@@ -10773,9 +10833,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     } catch (_) {}
   }
 
-  Future<void> _open(String name) async {
+  Future<void> _open(String name, {String rowKey = ''}) async {
+    // 打开作者页要传**这一行**的来源基础库：同一作者在不同单元库各有一行，
+    // 传错就变成「点 A 库那行，打开看到 B 库的作品」。
+    final key = rowKey.isEmpty ? name : rowKey;
     final ls =
-        (authorLibs[name]?.isNotEmpty ?? false) ? authorLibs[name]! : [cfg.lib];
+        (authorLibs[key]?.isNotEmpty ?? false) ? authorLibs[key]! : [cfg.lib];
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => AuthorPage(name: name, libs: List<String>.from(ls))));
     // I7：返回时静默刷新统计；数据未变化则完全不 setState，网格不重建
@@ -10791,6 +10854,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   LibMeta? _metaForAuthorPage() => metaFirstOf(metas, [cfg.lib]);
 
   Widget _authorCell(MapEntry<String, Map<String, dynamic>> e) {
+    // 行键可能带单元库后缀（同一作者在多个单元库各一行），显示与跳转
+    // 一律用真实姓名。
+    final name = _nameOf(e);
     final av = '${e.value['av'] ?? ''}';
     final lib = workLibOf(e.value, fallback: cfg.lib);
     final meta = _metaForAuthorPage();
@@ -10799,28 +10865,28 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     // 键带作用域：表本身按连接清空，键里再带一次是为了「清理还没跑到」
     // 的那一帧也不会读到上一台服务器的图。
     final fallbackKey =
-        scopedKey(authorAvatarScopeKey, '$lib|${e.key}');
+        scopedKey(authorAvatarScopeKey, '$lib|$name');
     final shownAv = av.isNotEmpty ? av : (_avFallback[fallbackKey] ?? '');
     if (av.isEmpty && shownAv.isEmpty) {
       final idx = '${e.value['i'] ?? ''}';
       if (idx.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          _fetchFallbackAvatar(e.key, lib, idx);
+          _fetchFallbackAvatar(name, lib, idx);
         });
       }
     }
     return AuthorGridCard(
-      name: e.key,
+      name: name,
       avatar: shownAv,
       lib: lib,
       libs: authorLibs[e.key] ?? const <String>[],
       meta: meta,
-      stats: _s(e.key),
+      stats: _s(name),
       works: intOf(e.value['n']),
       subtitle: _authorSub(e),
       // 0.9.406：卡片上的明细行与格子同源（同一个 `sort` 键）。
       cell: _cell(e),
-      onTap: () => _open(e.key),
+      onTap: () => _open(name, rowKey: e.key),
     );
   }
 

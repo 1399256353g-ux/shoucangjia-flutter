@@ -231,25 +231,41 @@ void main() {
   });
 
   group('0.9.406 · 左上角图标与断连计数同源', () {
-    test('0 条不断连，1 条以上叉号', () {
-      expect(connectionIconDown(0), isFalse);
-      expect(connectionIconDown(1), isTrue);
-      expect(connectionIconData(0), Icons.cloud_done_outlined);
-      expect(connectionIconData(2), Icons.close_rounded);
+    // owner 2026-12-04：「网络连接第一个断了，其他连着，主页左上角就是叉号」。
+    // 旧规则「任一条断连就叉号」把「某条连接被关」当成「整体不可用」；
+    // 多条连接是聚合关系，只要还有一条在线就不该报错。
+    test('全部连上=云对钩；全部断开=叉号', () {
+      expect(
+          connectionIconDown(const ConnectionHealth(down: 0, total: 2)),
+          isFalse);
+      expect(connectionIconData(const ConnectionHealth(down: 0, total: 2)),
+          Icons.cloud_done_outlined);
+      expect(connectionIconDown(const ConnectionHealth(down: 2, total: 2)),
+          isTrue);
+      expect(connectionIconData(const ConnectionHealth(down: 2, total: 2)),
+          Icons.close_rounded);
     });
 
-    test('负数不算断连（读取层出错也不会显示叉号）', () {
-      expect(connectionIconDown(-1), isFalse);
+    test('只断了一条、其余在线：不显示叉号（本次修复的正是这一条）', () {
+      const partial = ConnectionHealth(down: 1, total: 2);
+      expect(connectionIconDown(partial), isFalse);
+      expect(connectionIconData(partial), Icons.cloud_done_outlined);
+      // 一条都没配：不算故障。
+      expect(connectionIconDown(ConnectionHealth.empty), isFalse);
     });
 
     test('文案随分档变化，且不再散在 build 里', () {
-      expect(connectionIconTooltip(0), contains('连接正常'));
-      expect(connectionIconTooltip(3), contains('3'));
+      expect(connectionIconTooltip(const ConnectionHealth(total: 1)),
+          contains('连接正常'));
+      expect(connectionIconTooltip(const ConnectionHealth(down: 1, total: 1)),
+          contains('1'));
+      // 部分断连时仍报「连接正常」，但提示里给出断连条数。
+      expect(connectionIconTooltip(const ConnectionHealth(down: 1, total: 3)),
+          contains('连接正常'));
       final src = _src('connection_status.dart');
-      // 判定只有 connectionIconDown 一处；build 只读它的结果。
       expect(RegExp(r'final off = +down +> +0;').hasMatch(src), isFalse,
           reason: 'build 里不再自己比 down > 0');
-      expect(src.contains('final off = connectionIconDown(down);'), isTrue);
+      expect(src.contains('final off = connectionIconDown(health);'), isTrue);
     });
 
     test('库离线 = 库自己的三态字段为假，与「连接被关」分开', () {
@@ -268,7 +284,11 @@ void main() {
       });
       final list = await loadServersFromPrefs();
       expect(disconnectedCount(list), 1);
-      expect(connectionIconData(disconnectedCount(list)), Icons.close_rounded);
+      // 两条连接里断一条：聚合仍可用，图标不报叉号（owner 2026-12-04）。
+      final h = connectionHealthOf(list);
+      expect(h.down, 1);
+      expect(h.total, 2);
+      expect(connectionIconData(h), Icons.cloud_done_outlined);
     });
   });
 }

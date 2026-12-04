@@ -72,7 +72,7 @@ void main() {
           greaterThanOrEqualTo(2));
 
       final fallback = main.indexOf('Future<void> _fetchFallbackAvatar(');
-      final fbEnd = main.indexOf('Future<void> _open(String name)', fallback);
+      final fbEnd = main.indexOf('Future<void> _open(String name, {String rowKey', fallback);
       expect(main.substring(fallback, fbEnd).contains('cfg.headersFor(lib)'),
           isTrue);
     });

@@ -22,20 +22,45 @@ import 'status_color.dart';
 /// 连接配置版本号：任何「断开 / 重连 / 增删」都要 bump。
 final ValueNotifier<int> connectionRevision = ValueNotifier<int>(0);
 
-/// 读取当前已断连的连接数量。
-Future<int> loadDisconnectedCount() async {
+/// 连接的可用性快照。
+///
+/// owner 2026-12-04：「网络连接第一个断了，其他连着，主页左上角就是叉号」。
+///
+/// 旧规则是「任一条断连就叉号」——那等于把「某条连接被关掉」当成「整体
+/// 不可用」。多条连接是聚合关系，只要还有一条在线，库就照常能看、能用，
+/// 图标不该报错。现在只有**全部连接都断**才画叉号。
+class ConnectionHealth {
+  /// 已断连条数。
+  final int down;
+
+  /// 连接总数（含已断连）。
+  final int total;
+
+  const ConnectionHealth({this.down = 0, this.total = 0});
+
+  static const ConnectionHealth empty = ConnectionHealth();
+
+  /// 一条都没有 = 还没配连接，不算故障。
+  bool get allDown => total > 0 && down >= total;
+}
+
+/// 从连接表算可用性快照（唯一判定）。
+ConnectionHealth connectionHealthOf(List<ServerConn> all) => ConnectionHealth(
+      down: disconnectedCount(all),
+      total: all.length,
+    );
+
+/// 读取当前连接可用性。
+Future<ConnectionHealth> loadConnectionHealth() async {
   try {
-    return disconnectedCount(await loadServersFromPrefs());
+    return connectionHealthOf(await loadServersFromPrefs());
   } catch (_) {
-    return 0;
+    return ConnectionHealth.empty;
   }
 }
 
-/// 左上角图标这一档：有断连显示叉号，否则云对钩。
-///
-/// `down` 是断连条数，**负数不算断连**（读取层出错时返回 0，不会返回负数；
-/// 这里按「> 0」判定，避免把不可能的数当状态用）。
-bool connectionIconDown(int down) => down > 0;
+/// 左上角图标这一档：**全部连接都断**才显示叉号，否则云对钩。
+bool connectionIconDown(ConnectionHealth h) => h.allDown;
 
 /// 左上角图标的图形与提示（一处决定，[ConnectionStatusIcon] 直接取用）。
 ///
@@ -43,13 +68,15 @@ bool connectionIconDown(int down) => down > 0;
 /// 断连计数 `loadDisconnectedCount` 与「这个数怎么变成图标」分在两个文件外，
 /// 于是「多点一条断连该不该显示叉号」只能靠跑 UI 判断。现在两者同源可单测，
 /// 图形仍是 owner 指定的叉号（`close_rounded`）。
-IconData connectionIconData(int down) =>
-    connectionIconDown(down) ? Icons.close_rounded : Icons.cloud_done_outlined;
+IconData connectionIconData(ConnectionHealth h) =>
+    connectionIconDown(h) ? Icons.close_rounded : Icons.cloud_done_outlined;
 
 /// 左上角图标的 tooltip 文案。
-String connectionIconTooltip(int down) => connectionIconDown(down)
-    ? '已断连 $down 条连接（点此重连）'
-    : '连接正常（点此管理网络连接）';
+String connectionIconTooltip(ConnectionHealth h) => connectionIconDown(h)
+    ? '全部 ${h.total} 条连接已断连（点此重连）'
+    : (h.down > 0
+        ? '连接正常 · 另有 ${h.down} 条已断连（点此管理）'
+        : '连接正常（点此管理网络连接）');
 
 /// 库在不在线：**库自己的三态字段**（`baseOk`/`indexOk`）为假即离线。
 ///
@@ -64,25 +91,28 @@ class ConnectionStatusIcon extends StatefulWidget {
   /// 点击图标时的动作（打开网络连接设置）。
   final VoidCallback? onTap;
 
-  /// 点击图标时的动作，**带断连条数**。
+  /// 点击图标时的动作，**带已断连条数**。
   ///
   /// 主页传这个：断了就直奔「网络连接」页（重连那一行就在那里），没断才进
   /// 设置。给了它就不再看 [onTap]——两个回调同时生效会让同一图标点一次
   /// 推两页，与「同一问题第二个兜底」同性质。
   final void Function(int down)? onTapWithCount;
 
-  /// 当前断连条数（页面刚拿到时可以先给一个值，避免首帧图标闪一下）。
-  final int initialDown;
+  /// 首帧用的连接可用性（页面刚拿到时先给一个值，避免图标闪一下）。
+  final ConnectionHealth initialHealth;
 
   const ConnectionStatusIcon(
-      {super.key, this.onTap, this.onTapWithCount, this.initialDown = 0});
+      {super.key,
+      this.onTap,
+      this.onTapWithCount,
+      this.initialHealth = ConnectionHealth.empty});
 
   @override
   State<ConnectionStatusIcon> createState() => _ConnectionStatusIconState();
 }
 
 class _ConnectionStatusIconState extends State<ConnectionStatusIcon> {
-  late int down = widget.initialDown;
+  late ConnectionHealth health = widget.initialHealth;
 
   @override
   void initState() {
@@ -98,23 +128,26 @@ class _ConnectionStatusIconState extends State<ConnectionStatusIcon> {
   }
 
   Future<void> _load() async {
-    final n = await loadDisconnectedCount();
-    if (mounted && n != down) setState(() => down = n);
+    final h = await loadConnectionHealth();
+    if (!mounted) return;
+    if (h.down != health.down || h.total != health.total) {
+      setState(() => health = h);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final off = connectionIconDown(down);
+    final off = connectionIconDown(health);
     // 断连这一档是**叉号**（owner 2026-11-27 原话），不是断开的链环：
     // 右上角断连行用同一个图形，同一状态在两个位置写给用户的是同一个符号。
     return IconButton(
       key: const ValueKey('connection-status'),
-      tooltip: connectionIconTooltip(down),
+      tooltip: connectionIconTooltip(health),
       onPressed: widget.onTapWithCount != null
-          ? () => widget.onTapWithCount!(down)
+          ? () => widget.onTapWithCount!(health.down)
           : widget.onTap,
       icon: Icon(
-        connectionIconData(down),
+        connectionIconData(health),
         color: off ? kStatusBad : kStatusOk,
       ),
     );

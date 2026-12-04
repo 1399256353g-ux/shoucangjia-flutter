@@ -168,7 +168,22 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   /// 有未保存改动时，切换单元库或关闭面板前会提示。
   final Map<String, Set<String>> _draft = <String, Set<String>>{};
 
-  bool get _hasDraft => _draft.isNotEmpty;
+  /// 是否真有「未保存的改动」。
+  ///
+  /// owner 2026-12-04：「为什么每次改动完都要提示有一个改动未保存，
+  /// 不管什么情况都要提示」。根因有两层：
+  ///   1. 保存成功后 `_draft` 里那一条从没被清掉，`_draft.isNotEmpty` 永远为真；
+  ///   2. 即使清掉了，服务端重载后 `saved` 可能已经与草稿相同（自动合并
+  ///      把结果变成一致），此时「有草稿」也不等于「有改动」。
+  ///
+  /// 所以判定必须**逐条与当前已保存值比对**，而不是看表空不空。
+  bool get _hasDraft {
+    for (final e in _draft.entries) {
+      final saved = <String>{...?cards[e.key]?.libs};
+      if (!_setEquals(e.value, saved)) return true;
+    }
+    return false;
+  }
 
   /// 关面板前检查未保存的勾选。
   ///
@@ -354,6 +369,9 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       // 增量必然漏，重新取一次最省事也最不会错。
       bumpMountRevision();
       if (!mounted) return;
+      // 保存成功后必须清掉这一条草稿：否则面板关掉时 `_hasDraft` 仍为真，
+      // 每次都弹「还有未保存的选择」——owner 2026-12-04 报的就是这个。
+      setState(() => _draft.remove(unit));
       _toast('已保存');
     } catch (e) {
       if (!mounted) return;

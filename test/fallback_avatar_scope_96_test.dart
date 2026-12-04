@@ -50,7 +50,7 @@ void main() {
   group('2. 缓存键/写入都带发请求时那一份作用域', () {
     test('键走 node_key.scopedKey（分隔符只有一处）', () {
       final body = bodyOf(
-          'Future<void> _fetchFallbackAvatar(', 'Future<void> _open(String name)');
+          'Future<void> _fetchFallbackAvatar(', 'Future<void> _open(String name, {String rowKey');
       expect(body.contains('final scope = authorAvatarScopeKey;'), isTrue,
           reason: '取的是发请求那一刻的作用域');
       expect(RegExp(r'final key = scopedKey\(scope,').hasMatch(body), isTrue,
@@ -61,7 +61,7 @@ void main() {
 
     test('请求返回后连接变了就不写（不把旧服务器的图记给新连接）', () {
       final body = bodyOf(
-          'Future<void> _fetchFallbackAvatar(', 'Future<void> _open(String name)');
+          'Future<void> _fetchFallbackAvatar(', 'Future<void> _open(String name, {String rowKey');
       expect(body.contains('if (authorAvatarScopeKey != scope) return;'), isTrue);
       // 写入必须发生在这道判定之后。
       final guard = body.indexOf('if (authorAvatarScopeKey != scope) return;');
