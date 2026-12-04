@@ -141,16 +141,20 @@ void main() {
           reason: '两份字节完全相同的私有副本已收口');
       expect(main.contains('static String _unitNameIn('), isFalse);
       // 两个页面必须都走这一处，否则同一个单元库会在两页显示不同名字。
+      //
+      // owner 2026-12-04：推荐页也必须按**全部已装载库**汇总——接上第二个库
+      // 之后，`[meta!]` 那份只含当前库，面板里永远看不到第二个媒体库。
+      // 所以这个「只传当前库」的写法在 main.dart 里应为 0 处。
       expect(
           'authorFilterOptionsOfMetas(meta == null ? const [] : [meta!])'
               .allMatches(main)
               .length,
-          1);
+          0);
       // 这里数的是**调用点**，实现仍然只有 `authorFilterOptionsOfMetas` 一处：
-      //   作者总览页（0.9.419）、排行榜页（0.9.483）。
+      //   作者总览页、排行榜页、排行榜筛选面板、推荐页（0.9.490）。
       // 新增页面要同步这里；数字变大本身不是缺陷，多出一份实现才是。
       expect('authorFilterOptionsOfMetas(metas.values.toList())'
-          .allMatches(main).length, 3);
+          .allMatches(main).length, 4);
     });
   });
 }
