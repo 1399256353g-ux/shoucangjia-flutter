@@ -10222,6 +10222,41 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
   }
 
+  /// 把**全部已注册库**的元数据装进 [metas]（筛选面板选项的来源）。
+  ///
+  /// owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
+  ///
+  /// 在此之前作者页只装 `cfg.lib` 这一份，`_options` 读 `metas.values`，
+  /// 于是第二条连接对应的库永远不出现在筛选面板里。这里逐个补齐；单个库
+  /// 失败不影响其它库（缺一个总比整页空好），当前库装过就跳过。
+  Future<void> _loadAllRegisteredMetas() async {
+    List<Map<String, dynamic>> list = const <Map<String, dynamic>>[];
+    try {
+      final r = await http
+          .get(cfg.u('/api/libraries'), headers: cfg.headers)
+          .timeout(kTimeoutReadSlow);
+      if (r.statusCode == 200) {
+        final j = jsonOf(r);
+        if (j is Map) {
+          list = librariesWithDisplayNames(mapsOf(j['libraries']));
+        }
+      }
+    } catch (_) {}
+    final ids = <String>{
+      // 当前库始终在（上面已装过，下面会跳过重复请求）。
+      cfg.lib,
+      for (final e in list) '${e['id'] ?? ''}'.trim(),
+    }.where((e) => e.isNotEmpty).toList();
+    for (final id in ids) {
+      if (metas.containsKey(id)) continue;
+      try {
+        final m = await LibMeta.load(id);
+        metas[id] = m;
+      } catch (_) {}
+    }
+    if (mounted) setState(() {});
+  }
+
   Future<void> loadLibs() async {
     try {
       final meta = await LibMeta.load(cfg.lib);
@@ -10229,6 +10264,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       setState(() {
         metas[cfg.lib] = meta;
       });
+      // 其余已注册库（第二条连接）的元数据也装上：筛选面板靠它列出别的库。
+      await _loadAllRegisteredMetas();
       try {
         // 地址与 `lib=`、鉴权头必须同源。此前地址写 `cfg.base`（**激活连接**
         // 的 base），参数与账号却按 `cfg.lib`：用户切过连接但没切库时，
@@ -17844,8 +17881,28 @@ class _RecommendPageState extends State<RecommendPage> {
 
   Future<void> _loadMeta() async {
     typesLoading = true;
-    // 全部基础库的作者类型只需扫一遍默认注册库（服务端按 libid 逐基础库索引）。
-    final ids = [cfg.lib];
+    // owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
+    //
+    // 这里此前只扫 `cfg.lib` 一份元数据（注释说服务端按基础库索引、
+    // 扫一遍就够——那只对同一台服务器的库成立）。接上第二条连接后，
+    // 筛选面板的选项读 `metas.values`，第二个库永远不出现。
+    // 现在按**全部已注册库**装载；`ids` 仍用于类型索引（服务端按基础库
+    // 逐个索引，全部 id 都传也正确）。
+    final ids = <String>{cfg.lib};
+    try {
+      final lr = await http
+          .get(cfg.u('/api/libraries'), headers: cfg.headers)
+          .timeout(kTimeoutReadSlow);
+      if (lr.statusCode == 200) {
+        final lj = jsonOf(lr);
+        if (lj is Map) {
+          for (final e in librariesWithDisplayNames(mapsOf(lj['libraries']))) {
+            final id = '${e['id'] ?? ''}'.trim();
+            if (id.isNotEmpty) ids.add(id);
+          }
+        }
+      }
+    } catch (_) {}
     LibMeta? m;
     for (final id in ids) {
       try {
@@ -17863,9 +17920,12 @@ class _RecommendPageState extends State<RecommendPage> {
     });
   }
 
-  /// 筛选面板选项：只由 `author_filter_options` 一处汇总（本页作用域＝当前库）。
+  /// 筛选面板选项：只由 `author_filter_options` 一处汇总。
+  ///
+  /// 作用域＝**全部已装载库**（含第二条连接）：此前只传当前库那一份，
+  /// 面板里看不到别的媒体库/单元库。
   AuthorFilterOptions get _options =>
-      authorFilterOptionsOfMetas(meta == null ? const [] : [meta!]);
+      authorFilterOptionsOfMetas(metas.values.toList());
 
   bool _matches(dynamic raw, AuthorFilterState f) {
     if (raw is! Map) return false;
