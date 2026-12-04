@@ -2357,11 +2357,6 @@ class _SettingsPageState extends State<SettingsPage> {
     await _test(next);
   }
 
-  Future<void> _activate(ServerConn s) async {
-    setState(() => activeId = s.id);
-    await _persist();
-  }
-
   Future<void> _saveAndEnter() async {
     await _persist();
     if (!mounted) return;
@@ -2409,7 +2404,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _card(ServerConn s) {
-    final isActive = s.id == activeId;
     final live = s.enabled;
     final msg = testMsg[s.id];
     final ok = testOk[s.id];
@@ -2424,12 +2418,13 @@ class _SettingsPageState extends State<SettingsPage> {
             // 左上角变更为叉号」。断连这一档必须是**叉号**（close_rounded），
             // 与左上角连接状态图标同一图形；旧写法用 `link_off`（断开的链环），
             // 同一个状态在设置页与主页是两个图案，用户对不上。
-            Icon(
-                !live
-                    ? Icons.close_rounded
-                    : (isActive ? Icons.check_circle : Icons.dns_outlined),
-                size: 20,
-                color: !live ? kStatusBad : (isActive ? kStatusOk : null)),
+            // owner 2026-12-04：「网络连接里面哪里来的默认一说，哪里需要
+            // 默认一说」。多条连接同时参与聚合，不存在「默认/当前」那一条：
+            // 在线的都是已连接（同一个对钩），断开的都是叉号。此前按
+            // `isActive` 分出第三种图标（dns_outlined），等于在界面上暗示
+            // 「其中有一条是默认的」。
+            Icon(!live ? Icons.close_rounded : Icons.check_circle,
+                size: 20, color: !live ? kStatusBad : kStatusOk),
             const SizedBox(width: 8),
             Expanded(
                 child: Text(s.title,
@@ -2472,9 +2467,9 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 4),
           Wrap(spacing: 4, children: [
             if (live) ...[
-              TextButton(
-                  onPressed: () => _activate(s),
-                  child: Text(isActive ? '默认连接' : '设为默认')),
+              // owner 2026-12-04：这里原本有一个「默认连接 / 设为默认」——
+              // 多条连接是聚合关系，没有哪一条是默认的。整套概念已删除
+              // （连 `activeId` 的界面用法一起），只留测试/编辑/删除。
               TextButton(
                   onPressed: testing.contains(s.id) ? null : () => _test(s),
                   child: Text(testing.contains(s.id) ? '测试中…' : '测试')),
