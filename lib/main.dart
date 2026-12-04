@@ -710,9 +710,29 @@ class LibMeta {
   String topIdFor(String unitId) {
     if (unitId.isEmpty) return '';
     final tree = unitTree;
-    if (tree != null && tree.children.any((c) => c.isMediaRoot)) {
-      final own = mediaRootOfUnit(tree, unitId);
-      if (own != null) return own.id;
+    if (tree != null) {
+      if (tree.children.any((c) => c.isMediaRoot)) {
+        final own = mediaRootOfUnit(tree, unitId);
+        if (own != null) return own.id;
+      } else {
+        // owner 2026-12-04：单连接时树根自己就是媒体库（`tops` 返回
+        // `[tree]`）。此前这个分支只在多连接形态下反查归属，单连接选中
+        // 「媒体库」时匹配端拿到的 topId 是空串——筛选面板勾了媒体库，
+        // 列表一条都不变，看起来就是「筛选坏了」。
+        //
+        // 判定只看结构：这个单元库（或其祖先）是否在这棵树里。在树里
+        // 就归树根（媒体库），不在就继续走注册表兜底，不猜。
+        final forms = idFormsOf(unitId).toSet();
+        bool inTree(UnitLibrary u) {
+          if (idFormsOf(u.id).any(forms.contains)) return true;
+          return u.children.any(inTree);
+        }
+
+        if (inTree(tree)) {
+          final rootId = tree.id.trim().isEmpty ? 'secret' : tree.id;
+          return rootId;
+        }
+      }
     }
     final rel = relOf(unitId);
     final pre = 'node:$rel';
@@ -1227,6 +1247,20 @@ Map<String, String> unitToTopOfOf(Iterable<LibMeta> ms) {
   final out = <String, String>{};
   for (final m in ms) {
     m.unitToTopOf.forEach((k, v) => out.putIfAbsent(k, () => v));
+  }
+  return out;
+}
+
+/// 多份元数据的「基础库 → 单元库」合并表（筛选面板按媒体库分组用）。
+///
+/// 0.9.487：面板此前用 `AuthorLibNode.bigId`（旧分组 `big_id`）给基础库找
+/// 上级，而新服务端已不下发 `big_id`——每个基础库都落进「未归属媒体库」，
+/// 按媒体库分组等于没做。这里直接取每份 meta 自己的 `basicToUnit`
+/// （同一条归属链，不另算一套）。同一个 id 先到先得。
+Map<String, String> basicToUnitOf(Iterable<LibMeta> ms) {
+  final out = <String, String>{};
+  for (final m in ms) {
+    m.basicToUnit.forEach((k, v) => out.putIfAbsent(k, () => v));
   }
   return out;
 }
@@ -9050,6 +9084,7 @@ class _RankPageState extends State<RankPage> {
       units: opts.units,
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
+      basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       count: (f) =>
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
@@ -10516,8 +10551,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
-      // 媒体库分组靠这张「单元库 → 媒体库」表；查不到的进「未归属」档。
+      // 媒体库分组靠这两张表：单元库→媒体库、基础库→单元库。
       unitTopOf: unitToTopOfOf(metas.values),
+      basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
     );
@@ -17885,6 +17921,7 @@ class _RecommendPageState extends State<RecommendPage> {
       // 都落进「未归属媒体库」——按媒体库分组等于没做。推荐页手里的 meta
       // 本来就带整棵单元库树（`units` + `unitTree`），直接用它的归属表。
       unitTopOf: meta?.unitToTopOf ?? const {},
+      basicUnitOf: meta?.basicToUnit ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
       count: (f) => works.where((w) => _matches(w, f)).length,
@@ -18240,6 +18277,7 @@ class _SearchPageState extends State<SearchPage> {
       units: opts.units,
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
+      basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );

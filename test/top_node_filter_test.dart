@@ -77,12 +77,18 @@ void main() {
       basicToUnit: unitOfBasics(tree),
     );
     UnitBadgeRegistry.setFrom(tree);
-    expect(meta.topIdForBasic('b-leaf'), 'T1');
-    expect(meta.topIdForBasic('b-mid'), 'T1');
-    expect(meta.topIdForBasic('b-two'), 'T2');
+    // owner 2026-12-03：「树根的直接子节点就是单元库」。这是**单连接**树，
+    // 媒体库＝树根（id `secret`），T1/T2 是它的下级单元库。所以「顶级节点」
+    // 一维只应是 `secret`——此前这里断言 T1/T2，等于把单元库当成了媒体库。
+    // owner 2026-12-04：「筛选面板勾了媒体库一条都不变」——单连接时
+    // `topIdFor` 不给媒体库归属，就是那个 bug 的另一半。
+    expect(meta.topIdForBasic('b-leaf'), 'secret');
+    expect(meta.topIdForBasic('b-mid'), 'secret');
+    expect(meta.topIdForBasic('b-two'), 'secret');
     expect(meta.topIdForBasic('不存在的基础库'), '');
-    expect(meta.topIdFor('T1/MID/LEAF'), 'T1');
+    expect(meta.topIdFor('T1/MID/LEAF'), 'secret');
     expect(meta.topIdFor(''), '');
+    // 不在树里的 id 不猜归属（继续走注册表兜底，仍无命中就空串）。
     expect(meta.topIdFor('T9/unknown'), '');
   });
 

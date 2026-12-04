@@ -19,6 +19,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   List<AuthorLibNode> units = const [],
   List<AuthorLibNode> tops = const [],
   Map<String, String> unitTopOf = const {},
+  Map<String, String> basicUnitOf = const {},
   required List<String> grades,
   required int Function(AuthorFilterState) count,
 }) {
@@ -33,6 +34,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
       units: units,
       tops: tops,
       unitTopOf: unitTopOf,
+      basicUnitOf: basicUnitOf,
       grades: grades,
       count: count,
     ),
@@ -49,9 +51,16 @@ class _AuthorFilterSheet extends StatefulWidget {
   final List<AuthorLibNode> tops;
 
   /// 单元库 id → 媒体库 id（顶级节点 id）。
-  /// 面板按媒体库分组时靠它把单元库/基础库归到对应媒体库下；
+  /// 面板按媒体库分组时靠它把单元库归到对应媒体库下；
   /// 查不到的归「未归属媒体库」，不丢项。
   final Map<String, String> unitTopOf;
+
+  /// 基础库 id → 所属单元库 id（“基础库→单元库”归属链）。
+  ///
+  /// 0.9.487：分组此前用 `AuthorLibNode.bigId`（旧分组 `big_id`），而新服务端
+  /// 已不再下发这个字段——于是每个基础库都落进「未归属媒体库」，按媒体库
+  /// 分组等于没做。现在优先走这条链；链上没有时再回落旧 `big_id`。
+  final Map<String, String> basicUnitOf;
   final List<String> grades;
   final int Function(AuthorFilterState) count;
 
@@ -62,6 +71,7 @@ class _AuthorFilterSheet extends StatefulWidget {
     required this.units,
     this.tops = const [],
     this.unitTopOf = const {},
+    this.basicUnitOf = const {},
     required this.grades,
     required this.count,
   });
@@ -258,7 +268,11 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
           _chip(u.name, sel, () => f.toggleUnit(u.id)), sel);
     }
     for (final b in widget.basics) {
-      final owner = b.bigId.isEmpty ? null : widget.unitTopOf[b.bigId];
+      // 归属链：基础库 → 单元库 → 媒体库。旧写法只看 `bigId`，而新服务端
+      // 不下发 `big_id`，基础库于是全部落到「未归属媒体库」。
+      final unitId = widget.basicUnitOf[b.id] ??
+          (b.bigId.isNotEmpty ? b.bigId : '');
+      final owner = unitId.isEmpty ? null : widget.unitTopOf[unitId];
       final sel = f.basics.contains(b.id);
       put(owner, _chip(b.name, sel, () => f.toggleBasic(b.id)), sel);
     }

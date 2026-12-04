@@ -265,7 +265,14 @@ void main() {
       expect(meta.topIdFor('nope/U'), '');
     });
 
-    test('单连接旧形态（树里没有媒体库层）仍读全局表', () {
+    test('单连接形态：媒体库就是树根，结构判定优先于全局表', () {
+      // owner 2026-12-03：「树根的直接子节点就是单元库」。
+      // 这棵树是单连接形态（根 id `secret`、没有 `media:` 层），
+      // 所以媒体库＝树根自己，T1/T2 是它的下级单元库。
+      //
+      // 此前这条断言期望 T1——把单元库当成了媒体库，和首页/配色页的层级
+      // 判定相反。owner 2026-12-04：「筛选面板勾了媒体库一条都不变」
+      // 就是由这个错误归属直接导致的。
       final tree = _tree();
       final meta = LibMeta(
         basics: tree.allBasics,
@@ -275,8 +282,12 @@ void main() {
         units: flattenUnits(tree),
         basicToUnit: unitOfBasics(tree),
       );
+      // 全局表即使写着 T1，也不能把结构答案改掉。
       LibraryBadge.topOfUnit['T1/MID'] = 'T1';
-      expect(meta.topIdFor('T1/MID'), 'T1');
+      expect(meta.topIdFor('T1/MID'), 'secret');
+      expect(meta.topIdFor('T1'), 'secret');
+      // 树外 id 不猜。
+      expect(meta.topIdFor('nope/U'), '');
     });
   });
 }
