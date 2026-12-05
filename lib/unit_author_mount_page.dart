@@ -464,7 +464,14 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
           // 副标题走 `g.summary`（`authorMergeSummary` 的出口）——
           // 契约：面板不得自己拼「N 个文件夹」。基础库个数用 chip 展示，
           // 那是另一种事实（跨了几个库），不与摘要重复。
-          Text(g.summary, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          //
+          // L14 第三十六出口：这段摘要里有三处计数（`合并 N 个文件夹` /
+          // `含 M 个作者名` / `K 作品`），拆出、钉住、重组都会把它整段重写。
+          // 比例字形下 `9→10` 位数一变，后面紧跟的「个文件夹」「个作者名」
+          // 与分隔符起点就横挪。只换字体特性，11px / grey 原样。
+          Text(g.summary,
+              style: withTabularNumerals(
+                  const TextStyle(fontSize: 11, color: Colors.grey))),
           const SizedBox(height: 6),
           Wrap(spacing: 4, runSpacing: 4, children: [
             for (final lib in libs)
