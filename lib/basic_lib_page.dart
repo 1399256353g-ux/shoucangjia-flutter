@@ -262,8 +262,17 @@ class BasicLibPage extends StatefulWidget {
 
   /// 这一页上这颗基础库词条实际用的颜色：调用方给了就用，没给才自己算。
   /// 唯一取值处，渲染与测试共用，避免「卡片一处、页面另一处」。
-  int get effectiveBasicColor =>
-      basicColor ?? LibraryBadge.basicColorFor(basic.id, sourceUnitId);
+  int get effectiveBasicColor => _colorForBasic(basic.id);
+
+  /// 某个基础库在本页用的词条色（**唯一计算点**）。
+  ///
+  /// owner 2026-12-06：合并作者的卡片要按来源库逐条贴词条，于是这里要算
+  /// 不止一个库的颜色。但「怎么算」仍然只能有一份——否则同一批基础库在
+  /// 卡片、设置页、筛选面板会各拿一个色。
+  int _colorForBasic(String id) {
+    if (id == basic.id && basicColor != null) return basicColor!;
+    return LibraryBadge.basicColorFor(id, sourceUnitId);
+  }
 
   /// 删除单件作品（干跑 / 确认两段），由调用方注入。
   ///
@@ -469,6 +478,10 @@ class _BasicLibPageState extends State<BasicLibPage>
     if (basics.isEmpty) return;
     final picked = <String>{widget.basic.id}; // 默认带上本页这个库
     final nameCtl = TextEditingController();
+    // owner 2026-12-06：「win版新建作者还是没uid设置」。
+    // 作者总览页的建作者框早有 UID，基础库页这一处漏了——同一个动作两个
+    // 入口两套表单，用户在这里没法把新作者并到已有作者上。
+    final uidCtl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -486,6 +499,16 @@ class _BasicLibPageState extends State<BasicLibPage>
                   isDense: true,
                 ),
                 onChanged: (_) => setD(() {}),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('new-author-uid'),
+                controller: uidCtl,
+                decoration: const InputDecoration(
+                  labelText: 'UID（可选）',
+                  hintText: '填了就能与同 UID 的目录合并',
+                  isDense: true,
+                ),
               ),
               const SizedBox(height: 12),
               const Align(
@@ -551,7 +574,12 @@ class _BasicLibPageState extends State<BasicLibPage>
                 ...widget.headersOf(lib),
                 'Content-Type': 'application/json',
               },
-              body: jsonEncode({'lib': lib, 'name': nameCtl.text.trim()}),
+              body: jsonEncode({
+                'lib': lib,
+                'name': nameCtl.text.trim(),
+                // 留空不传：服务端按「没有手动 uid」处理。
+                if (uidCtl.text.trim().isNotEmpty) 'uid': uidCtl.text.trim(),
+              }),
             )
             .timeout(kTimeoutWrite);
         if (r.statusCode == 409) {
@@ -1014,17 +1042,15 @@ class _BasicLibPageState extends State<BasicLibPage>
                                   unitId: widget.sourceMediaId,
                                   kind: LibEntryKind.top,
                                 ),
-                              // 基础库词条夹在单元库与媒体库之间（三级都要贴到作者卡上，
-                              // owner 2026-11-27：「基础库词条啊！！！」）。此前本页作者卡
-                              // 只有媒体库与单元库两级，基础库这一级根本没贴。颜色取自
-                              // 本页唯一取值处（调用方给的或 basicColorFor），与卡片同一条链。
-                              if (widget.basic.name.trim().isNotEmpty)
-                                BadgeChipSpec(
-                                  label: widget.basic.name,
-                                  color: widget.effectiveBasicColor,
-                                  unitId: widget.basic.id,
-                                  kind: LibEntryKind.basic,
-                                ),
+                              // 基础库词条：**有几个来源库就贴几条**。
+                              //
+                              // owner 2026-12-06：「既然合并，那么作者词条应该都加上啊，
+                              // 有几个基础库就加几个」。
+                              //
+                              // 此前只贴了 `widget.basic` 一条——合并作者在 A/B/C 三个库
+                              // 都有目录，卡片上却只有当前这一页的库名，看不出「合并了哪些」。
+                              // 现在按合并行自带的 `_libs` 逐库贴；本页那个库始终在列。
+                              ..._basicChipsOf(a),
                             ],
                             grade: AuthorGrade.fromStats(_authorStats[name],
                                 works: intOf(a['works'])),
@@ -1177,6 +1203,49 @@ class _BasicLibPageState extends State<BasicLibPage>
       break;
     }
     return [widget.basic.id];
+  }
+
+  /// 这位作者在本单元库里涉及的基础库词条（**逐库一条**）。
+  ///
+  /// owner 2026-12-06：「既然合并，那么作者词条应该都加上啊，有几个基础库就加几个」。
+  ///
+  /// 来源是合并行自带的 `_libs`（服务端 `/api/unit/authors.json?unit=` 的
+  /// `files[]`），名字从 `siblingBasics` 查（同一单元库下的基础库列表，
+  /// 调用方已经传进来），颜色走与卡片同一条 `basicColorFor(id, 单元库id)`。
+  /// 查不到名字时退回库 id（不编造）。本页那个库始终排在最前。
+  List<BadgeChipSpec> _basicChipsOf(Map<String, dynamic> a) {
+    final name = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
+    final libs = _libsOf(name);
+    final byId = <String, BasicLib>{
+      for (final b in widget.siblingBasics) b.id: b,
+    };
+    final ordered = <String>[
+      widget.basic.id,
+      for (final id in libs)
+        if (id != widget.basic.id) id,
+    ];
+    final out = <BadgeChipSpec>[
+      // 本页这个库排第一，颜色走本页唯一取值处（调用方给的或自己算）。
+      if (widget.basic.name.trim().isNotEmpty)
+        BadgeChipSpec(
+          label: widget.basic.name,
+          color: widget.effectiveBasicColor,
+          unitId: widget.basic.id,
+          kind: LibEntryKind.basic,
+        ),
+    ];
+    for (final id in ordered) {
+      if (id.isEmpty || id == widget.basic.id) continue;
+      out.add(BadgeChipSpec(
+        label: byId[id]?.name.trim().isNotEmpty == true
+            ? byId[id]!.name
+            : libEntryTitle(id, ''),
+        color: widget._colorForBasic(id),
+        unitId: id,
+        kind: LibEntryKind.basic,
+      ));
+    }
+    return out;
   }
 
   Widget _authorAvatar({
