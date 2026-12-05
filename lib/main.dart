@@ -20589,6 +20589,13 @@ class _AuthorPageState extends State<AuthorPage> {
               // owner 2026-11-24：顶级单元库作为一级筛选维度。
               // 只有该作者的作品跨越多于一个顶级单元库（媒体库）时才出现，
               // 单库作者（常态）不多占一行。
+              // L14 第二百零四出口：作者页四排筛选词条（媒体库 / 目录 / 基础库 /
+              // 类型）的读数。这一排每换一次筛选、每扫到一位新作者都整行重写：
+              // `9` → `10`、`999` → `1k` 位数一变，后面紧跟的「全部 …」前缀与
+              // 数字之间的空隙、以及同一排相邻词条的起点一起横挪，点击时手指
+              // 下的词条会在两帧之间左右跳。同页排行榜参与数（第三十出口）、
+              // 删除监测页同类词条（第十七出口）已走唯一出口，作者页这四排是
+              // 漏抄。只换字体特性，12px 原样。
               if (_topFilterOptions.length > 1)
                 HorizontalChipBar(
                   key: const ValueKey('author-top-filter'),
@@ -20599,7 +20606,8 @@ class _AuthorPageState extends State<AuthorPage> {
                       child: FilterChip(
                           label: Text(
                               '全部媒体库 ${formatCount(works.length)}',
-                              style: const TextStyle(fontSize: 12)),
+                              style: withTabularNumerals(
+                                  const TextStyle(fontSize: 12))),
                           selected: topFilter.isEmpty,
                           showCheckmark: false,
                           onSelected: (_) => _setTopFilter('')),
@@ -20612,7 +20620,8 @@ class _AuthorPageState extends State<AuthorPage> {
                               key: ValueKey('author-top-${o.key}'),
                               label: Text(
                                   '${_topLabel(o.key)} ${formatCount(o.value)}',
-                                  style: const TextStyle(fontSize: 12)),
+                                  style: withTabularNumerals(
+                                      const TextStyle(fontSize: 12))),
                               selected: topFilter == o.key,
                               showCheckmark: false,
                               onSelected: (_) => _setTopFilter(o.key)),
@@ -20634,7 +20643,8 @@ class _AuthorPageState extends State<AuthorPage> {
                       child: FilterChip(
                           label: Text(
                               '全部文件夹 ${formatCount(works.length)}',
-                              style: const TextStyle(fontSize: 12)),
+                              style: withTabularNumerals(
+                                  const TextStyle(fontSize: 12))),
                           selected: _dirFilterOption == null,
                           showCheckmark: false,
                           onSelected: (_) => _setDirFilter('')),
@@ -20650,7 +20660,8 @@ class _AuthorPageState extends State<AuthorPage> {
                               label: Text(
                                   _dirLabel(o.option, o.count,
                                       showLib: _dirsSpanLibs),
-                                  style: const TextStyle(fontSize: 12)),
+                                  style: withTabularNumerals(
+                                      const TextStyle(fontSize: 12))),
                               selected: dirFilter == o.option.key,
                               showCheckmark: false,
                               onSelected: (_) => _setDirFilter(o.option.key)),
@@ -20669,7 +20680,8 @@ class _AuthorPageState extends State<AuthorPage> {
                     Center(
                       child: FilterChip(
                           label: Text('全部库 ${formatCount(works.length)}',
-                              style: const TextStyle(fontSize: 12)),
+                              style: withTabularNumerals(
+                                  const TextStyle(fontSize: 12))),
                           selected: libFilter.isEmpty,
                           showCheckmark: false,
                           onSelected: (_) => _setLibFilter('')),
@@ -20683,7 +20695,8 @@ class _AuthorPageState extends State<AuthorPage> {
                               key: ValueKey('author-lib-${o.key}'),
                               label: Text(
                                   '${libLabel(o.key)} ${formatCount(o.value)}',
-                                  style: const TextStyle(fontSize: 12)),
+                                  style: withTabularNumerals(
+                                      const TextStyle(fontSize: 12))),
                               selected: libFilter == o.key,
                               showCheckmark: false,
                               onSelected: (_) => _setLibFilter(o.key)),
@@ -20699,7 +20712,8 @@ class _AuthorPageState extends State<AuthorPage> {
                     Center(
                       child: FilterChip(
                           label: Text('全部 ${formatCount(works.length)}',
-                              style: const TextStyle(fontSize: 12)),
+                              style: withTabularNumerals(
+                                  const TextStyle(fontSize: 12))),
                           selected: typeFilter.isEmpty,
                           showCheckmark: false,
                           onSelected: (_) => _clearTypeFilter()),
@@ -20712,7 +20726,8 @@ class _AuthorPageState extends State<AuthorPage> {
                               label: Text(
                                   '${workFilterLabel(type)} '
                                   '${formatCount(typeCounts[type] ?? 0)}',
-                                  style: const TextStyle(fontSize: 12)),
+                                  style: withTabularNumerals(
+                                      const TextStyle(fontSize: 12))),
                               selected: typeFilter.contains(type),
                               showCheckmark: false,
                               onSelected: (typeCounts[type] ?? 0) == 0
