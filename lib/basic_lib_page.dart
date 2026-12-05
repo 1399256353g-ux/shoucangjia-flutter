@@ -1325,6 +1325,10 @@ class _BasicLibPageState extends State<BasicLibPage>
                 : () => setState(() {
                       manageAuthors = true;
                       selectedIds.clear();
+                      // 切到「作者」维度必须同时把标签页切到「作者」：
+                      // 否则页面还停在「作品」页，作者卡根本看不见，
+                      // 计数写着「共 N 个」却没有任何可点选的项。
+                      _tabs.index = 1;
                     }),
             child: Text('作者',
                 style: TextStyle(
