@@ -10266,6 +10266,11 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
     var lib = basics.first.id;
     final nameCtl = TextEditingController();
+    // owner 2026-12-05：「基础库作者创建功能支持输入手动uid，这样方便我添加合并」。
+    //
+    // 填了 uid 之后，这位作者会和「已有同 uid 的目录」并成一张卡——
+    // 这是手动添加合并的唯一入口（挂载面板已移除）。留空＝不合并。
+    final uidCtl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -10300,6 +10305,16 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                 ),
                 onChanged: (_) => setD(() {}),
               ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('author-create-uid'),
+                controller: uidCtl,
+                decoration: const InputDecoration(
+                  labelText: 'UID（可选）',
+                  hintText: '填了就能与同 UID 的目录合并',
+                  isDense: true,
+                ),
+              ),
             ]),
           ),
           actions: [
@@ -10332,7 +10347,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
               ...cfg.headersFor(lib),
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'lib': lib, 'name': nameCtl.text.trim()}),
+            body: jsonEncode({
+              'lib': lib,
+              'name': nameCtl.text.trim(),
+              // 留空不传：服务端按「没有手动 uid」处理。
+              if (uidCtl.text.trim().isNotEmpty) 'uid': uidCtl.text.trim(),
+            }),
           )
           .timeout(kTimeoutWrite);
       final j = jsonOf(r);
@@ -19231,6 +19251,9 @@ class _AuthorLibFetch {
   final bool ok;
   final List<Map<String, dynamic>> works;
   final String uid;
+
+  /// uid 的来源：`manual`（用户手填）/ `platform`（爬虫）/ `local`（本地指纹）。
+  final String uidSrc;
   final String bio;
   final String av;
 
@@ -19250,6 +19273,7 @@ class _AuthorLibFetch {
     required this.lib,
     required this.works,
     required this.uid,
+    this.uidSrc = '',
     required this.bio,
     required this.av,
     this.avManual = false,
@@ -19262,6 +19286,7 @@ class _AuthorLibFetch {
       : ok = false,
         works = const <Map<String, dynamic>>[],
         uid = '',
+        uidSrc = '',
         bio = '',
         av = '',
         avManual = false,
@@ -19289,6 +19314,94 @@ class _AuthorPageState extends State<AuthorPage> {
   ///
   /// owner 2026-11-27 追加用途：本机手动头像改按 uid 存，作者改名后仍能找到。
   String platformUid = '';
+
+  /// 当前 UID 是否来自「手动填写」。
+  ///
+  /// owner 2026-12-05：手动 uid 优先于爬虫/本地生成，界面上要能看出来
+  /// 这一条是你自己填的（改过色），而不是平台抓到的。
+  bool uidIsManual = false;
+
+  /// UID 那一行的前缀文案：手动 / 平台 / 本地 / 未设置。
+  String get uidSrcLabel {
+    if (platformUid.isEmpty) return 'UID';
+    if (uidIsManual) return 'UID（手动）';
+    if (platformUid.startsWith('local:')) return 'UID（本地）';
+    return '平台 UID';
+  }
+
+  /// 手动填写 / 清除 UID（服务端 `POST /api/author/uid`）。
+  ///
+  /// owner 2026-12-05：「基础库作者创建功能支持输入手动uid，这样方便我添加合并」。
+  /// 填了之后，同名/同 uid 的目录立刻并成一张卡，不需要重跑索引。
+  Future<void> _editUid() async {
+    final lib = primaryLib.isEmpty ? cfg.lib : primaryLib;
+    if (lib.isEmpty) {
+      _toast('请先选择库');
+      return;
+    }
+    final ctl = TextEditingController(text: platformUid);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('设置 UID'),
+        content: SizedBox(
+          width: 420,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text(
+                '同一个 UID 的目录会被视为同一位作者（合并成一张卡）。'
+                '留空并保存＝清除手动 UID，回到自动判定。',
+                style: kHintTextStyle),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('author-uid-field'),
+              controller: ctl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'UID',
+                hintText: '平台 sec_uid，或自建的 local:xxx',
+                isDense: true,
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('取消')),
+          FilledButton(
+            key: const ValueKey('author-uid-save'),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final r = await http
+          .post(
+            Uri.parse(joinApiUrl(cfg.baseFor(lib), '/api/author/uid')),
+            headers: {
+              ...cfg.headersFor(lib),
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'lib': lib,
+              'name': widget.name,
+              'uid': ctl.text.trim(),
+            }),
+          )
+          .timeout(kTimeoutWrite);
+      throwIfApiFailed(r.statusCode, jsonOf(r));
+      if (!mounted) return;
+      _toast(ctl.text.trim().isEmpty ? '已清除 UID' : '已保存 UID');
+      // 合并结果变了：整页重取。
+      await load();
+    } catch (e) {
+      if (!mounted) return;
+      failureToast(this, '设置 UID', errorText(e));
+    }
+  }
 
   /// J13：本机最近一次简介写入时间（服务端 authors.json 的 bioAt 未下发）。
   int bioAt = 0;
@@ -19833,6 +19946,7 @@ class _AuthorPageState extends State<AuthorPage> {
               if (w is Map) withWorkLib(w, lib),
           ],
           uid: '${info['uid'] ?? ''}'.trim(),
+          uidSrc: '${info['uidSrc'] ?? ''}'.trim(),
           bio: '${m is Map ? (m['bio'] ?? '') : ''}',
           av: '${m is Map ? (m['av'] ?? '') : ''}',
           avManual: boolOf(info['avManual']),
@@ -19862,7 +19976,12 @@ class _AuthorPageState extends State<AuthorPage> {
     int bioAtBest = 0;
     for (final f in fetched) {
       if (!f.ok) continue;
-      if (platformUid.isEmpty) platformUid = f.uid;
+      // UID 与「是否手动」一起取：手动 uid 优先（服务端已按 manual 落盘），
+      // 楼主页据此把这一条标成「手动」并允许改。
+      if (platformUid.isEmpty) {
+        platformUid = f.uid;
+        uidIsManual = f.uidSrc == 'manual';
+      }
       if (primaryLib.isEmpty) primaryLib = f.lib;
       // 头像：手动优先，同级比时间，都没时间时先到先得。
       if (f.av.trim().isNotEmpty) {
@@ -20450,25 +20569,39 @@ class _AuthorPageState extends State<AuthorPage> {
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                     ),
-                  // 平台 uid：只有爬虫同步过的库才带；拿不到就整行不显示
-                  // （owner：「无则留空」，不猜、不用作者名冒充）。
-                  if (platformUid.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Row(children: [
-                        const Text('平台 UID',
-                            style: TextStyle(fontSize: 11, color: Colors.grey)),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            platformUid,
-                            key: const ValueKey('author-platform-uid'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: withTabularNumerals(const TextStyle(
-                                fontSize: 11, color: Colors.grey)),
-                          ),
+                  // UID：合并的唯一依据。
+                  //
+                  // owner 2026-12-05：「uid没显示」「基础库作者创建功能支持
+                  // 输入手动uid，这样方便我添加合并」。
+                  //
+                  // 以前这一行只在 `platformUid` 非空时才画，而逐库接口的 uid
+                  // 经常是空的（实测生产库 `?lib=` 返回的条目 uid 全空），
+                  // 于是这一行几乎从不出现——用户看不到 uid，也没法补。
+                  // 现在**总是显示**：有值就展示（并标明来源），没值就给出
+                  // 「设置 UID」入口，填完立刻按 uid 合并。
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(children: [
+                      Text(uidSrcLabel,
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          platformUid.isEmpty ? '未设置' : platformUid,
+                          key: const ValueKey('author-platform-uid'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: withTabularNumerals(TextStyle(
+                              fontSize: 11,
+                              color: platformUid.isEmpty
+                                  ? Colors.grey
+                                  : (uidIsManual
+                                      ? Colors.lightBlueAccent
+                                      : Colors.grey))),
                         ),
+                      ),
+                      if (platformUid.isNotEmpty)
                         InkWell(
                           onTap: () async {
                             await Clipboard.setData(
@@ -20479,11 +20612,22 @@ class _AuthorPageState extends State<AuthorPage> {
                           borderRadius: BorderRadius.circular(4),
                           child: const Padding(
                             padding: EdgeInsets.all(3),
-                            child: Icon(Icons.copy, size: 13, color: Colors.grey),
+                            child:
+                                Icon(Icons.copy, size: 13, color: Colors.grey),
                           ),
                         ),
-                      ]),
-                    ),
+                      InkWell(
+                        key: const ValueKey('author-set-uid'),
+                        onTap: _editUid,
+                        borderRadius: BorderRadius.circular(4),
+                        child: const Padding(
+                          padding: EdgeInsets.all(3),
+                          child: Icon(Icons.badge_outlined,
+                              size: 13, color: Colors.grey),
+                        ),
+                      ),
+                    ]),
+                  ),
                   const SizedBox(height: 6),
                   Row(children: [
                     const Text('作者简介',

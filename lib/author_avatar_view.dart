@@ -58,9 +58,18 @@ import 'media_resize.dart' show kAvatarImageWidth, withImageWidth;
 }) {
   final m = manual.trim();
   if (manualCleared) return (path: '', lib: fallbackLib);
-  if (m.isEmpty) return (path: fallback, lib: fallbackLib);
-  final own = libOfMediaPath(m);
-  return (path: m, lib: own.isEmpty ? fallbackLib : own);
+  // owner 2026-12-05：「合并作者的头像在各处依旧显示不统一」。
+  //
+  // 根因就在这里：只有「手动覆盖」那条分支按路径前缀反查库归属，
+  // **兜底分支直接沿用调用方给的 fallbackLib**。合并作者的头像往往来自
+  // 别的库（A 库那张图、B 库那条记录），于是拿错 Authorization 去请求 →
+  // 401 → 各处都退回首字母占位，看起来就是「同一个作者头像不统一」。
+  //
+  // 现在两条分支都按**最终路径自己的前缀**取库，取不到才回落调用方给的库。
+  final path = m.isEmpty ? fallback.trim() : m;
+  if (path.isEmpty) return (path: '', lib: fallbackLib);
+  final own = libOfMediaPath(path);
+  return (path: path, lib: own.isEmpty ? fallbackLib : own);
 }
 
 /// 已经有**最终路径**时，它所属的库（取不到用调用方给的库）。

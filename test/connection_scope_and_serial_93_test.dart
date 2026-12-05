@@ -147,8 +147,13 @@ void main() {
           'works = mergeAuthorWorks(perLib);');
       expect(body.contains('for (final f in fetched)'), isTrue);
       expect(body.contains('if (!f.ok) continue;'), isTrue);
-      expect(body.contains('if (platformUid.isEmpty) platformUid = f.uid;'),
-          isTrue);
+      // owner 2026-12-05：uid 与「是否手动」必须一起取，所以这里不再是一行
+      // 赋值，而是一个 `if (platformUid.isEmpty) { ... }` 块。
+      expect(body.contains('if (platformUid.isEmpty) {'), isTrue,
+          reason: 'uid 仍按 _libs 顺序先到先得');
+      expect(body.contains('platformUid = f.uid;'), isTrue);
+      expect(body.contains("uidIsManual = f.uidSrc == 'manual';"), isTrue,
+          reason: '活取 uid 时要同时记下来源，界面才能标出「手动」');
       expect(body.contains('if (primaryLib.isEmpty) primaryLib = f.lib;'),
           isTrue);
       // 0.9.430：头像与简介**不再是**先到先得。
