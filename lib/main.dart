@@ -9811,26 +9811,33 @@ class AuthorGridCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   SizedBox(
                     height: 13,
+                    // L14 第二百零六出口：作者卡明细行（`播放 2000` /
+                    // `访问 12 次` / `12 个作品`）随统计刷新和排序键切换整行重写。
+                    // 比例字形下 `9`→`10`、`999`→`1k` 位数一变，居中这一行的
+                    // 数字宽度就变，整行文字重心左右抖。只换字体特性，
+                    // 10px / onSurfaceVariant 原样保留。
                     child: Text(subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 10, color: scheme.onSurfaceVariant)),
+                        style: withTabularNumerals(TextStyle(
+                            fontSize: 10, color: scheme.onSurfaceVariant))),
                   ),
                   SizedBox(
                     height: 12,
                     // 0.9.406：这一行与排序键同源（`cellLine`）。`cell.text`
                     // 为空的那一档（最近访问）用日期，语序仍是「类型在前」。
+                    // 同一张卡的第二行读数（`N 作品` / `播放 N` / `最近 MM-dd`）
+                    // 与上一行走同一条规则，同属第二百零六出口：9px 与颜色原样。
                     child: Text(
                         cellLine ?? '${formatCount(works)} 作品',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: withTabularNumerals(TextStyle(
                             fontSize: 9,
                             color: scheme.onSurfaceVariant
-                                .withValues(alpha: 0.7))),
+                                .withValues(alpha: 0.7)))),
                   ),
                 ],
               ),
