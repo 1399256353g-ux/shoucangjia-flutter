@@ -903,22 +903,32 @@ class LibMeta {
               // 后一台的库根名会把前一台覆盖掉（两张媒体库卡片同名）。名字是
               // **这份元数据**的属性，本地留一份；全局值只留给没有 meta 的
               // 旧页面（文件结构页）。
-              // 名字优先取**这一份注册表里这个库自己的 `name`**：
-              // 两个注册库可以指向同一个根目录（测试库就是把同一份目录
-              // 注册成两个 id），此时根目录名完全相同，靠目录名会得到两个
-              // 同名媒体库（甚至显示成 `_testlib` 这种目录名）。目录名只在
-              // 注册表给不出名字时兜底。
-              var ownTopName = '';
-              if (reg is Map) {
-                for (final e in listOf(reg['libraries'])) {
-                  if (e is Map && '${e['id']}' == lib) {
-                    ownTopName = '${e['name'] ?? ''}'.trim();
-                    break;
+              // 媒体库的名字＝**库根目录名**，不用注册表里的 `name`。
+              //
+              // owner 2026-12-05：「库词条设置，里面媒体库名字不也是抖音收藏吗」
+              // 「弄错了啊」。
+              //
+              // 上一版（0.9.493）为了区分「两个注册库指向同一目录」，改成优先
+              // 取注册名。真实服务器上注册表里躺着一条**遗留记录**
+              // `(douyin, 抖音收藏)`——那是旧收藏夹同步时代的元数据库，早就
+              // 不是媒体库了——于是媒体库词条被写成「抖音收藏」。为了修一个
+              // 测试环境的边角情况，把线上的媒体库名改错了，这是本末倒置。
+              //
+              // 现在回到唯一正确的来源：媒体库根目录名（`TopNodeName`）。
+              // 两个注册库指向同一目录时，它们本来就是同一个媒体库，
+              // 同名才是对的。
+              var ownTopName = TopNodeName.nameFromRoot(root);
+              if (ownTopName.isEmpty) {
+                // 只有连根目录都读不出来时，才退到注册名（并过兼容收敛）。
+                if (reg is Map) {
+                  for (final e in listOf(reg['libraries'])) {
+                    if (e is Map && '${e['id']}' == lib) {
+                      ownTopName = displayLibraryName(
+                          '${e['id'] ?? ''}', '${e['name'] ?? ''}');
+                      break;
+                    }
                   }
                 }
-              }
-              if (ownTopName.isEmpty) {
-                ownTopName = TopNodeName.nameFromRoot(root);
               }
               if (ownTopName.isNotEmpty) topName = ownTopName;
               TopNodeName.setFromRoot(root);
