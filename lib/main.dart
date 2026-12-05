@@ -7575,11 +7575,20 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          // L14 第二十九出口：主页/媒体库页顶部的聚合读数
+          // `聚合 N 条连接[ · 已断连 M 条] · K 个已注册库`。
+          // 每次刷新重连、增删连接或增删库都重写，三段计数各自位数一变
+          // （9→10 条连接、99→100 个库），紧跟的「条连接」「个已注册库」
+          // 起点就横挪，整行左右蹭；断连段出现/消失时后面两段还会再挪一次。
+          // 同页分节副标题（第二十三出口）、页头摘要（第二十二出口）已走
+          // 唯一出口，这一行是同一规则的漏抄。
+          // 只换字体特性，11px / grey 原样。
           child: Text(
               '聚合 ${servers.length} 条连接'
               '${disconnected > 0 ? ' · 已断连 $disconnected 条' : ''}'
               ' · ${libs.length} 个已注册库（同 id 只显示一次）',
-              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              style: withTabularNumerals(
+                  const TextStyle(fontSize: 11, color: Colors.grey))),
         ),
         if (unitTree != null)
           UnitLibraryHomeView(
