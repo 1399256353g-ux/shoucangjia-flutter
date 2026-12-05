@@ -693,10 +693,16 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                                 ? FontWeight.w700
                                 : FontWeight.w500,
                             color: isBasic ? Colors.grey : null)),
+                    // L14 第二百零三出口：目录行的「N 位作者」是这一行的第二行，
+                    // 重扫/改节点后重写一次；比例字形下 `9 位作者` → `10 位作者`、
+                    // `999 → 1k` 位数一变，后面的「位作者」起点就横挪，右侧的
+                    // 「基础库」/节点标记与它同行，视觉重心跟着晃。同页顶部两个计数
+                    // （已选 N 个节点、基础库 N 个）早已走唯一出口，这里是本页最后
+                    // 一条漏抄。只换字体特性，10px / grey 原样。
                     if (r.authors > 0)
                       Text('${formatCount(r.authors)} 位作者',
-                          style: const TextStyle(
-                              fontSize: 10, color: Colors.grey)),
+                          style: withTabularNumerals(const TextStyle(
+                              fontSize: 10, color: Colors.grey))),
                   ],
                 ),
               ),
