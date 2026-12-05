@@ -6423,7 +6423,18 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis)),
                               ]),
-                              subtitle: Text(c.subtitle),
+                              // L14 第二百零九出口：设置→同步源列表每行的副标题
+                              // `N 个作品 · 参与/不参与同步 …`。勾/取消同步、同步
+                              // 完成后条数重写：`9 个作品` → `10 个作品`、
+                              // `999 → 1k` 位数一变，后面「个作品」与分隔符、
+                              // 「参与同步」的起点一起横挪。同页顶部说明行
+                              // （第二十八出口）与单元库同步面板（第二十出口）
+                              // 早已走唯一出口，这行是最后一处漏抄。只换字体特性，
+                              // 字号/颜色继续由 ListTile 主题原样给。
+                              subtitle:
+                                  Text(c.subtitle,
+                                      style: withTabularNumerals(
+                                          const TextStyle())),
                               trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
