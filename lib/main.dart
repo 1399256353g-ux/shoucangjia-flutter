@@ -3318,9 +3318,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             emoji: LibraryBadge.basicEmojiFor(b.id, unitId),
             kind: LibEntryKind.basic),
       ]),
+      // L14 第三十四出口：设置页基础库词条副标题是 `N 作者 · M 作品`，
+      // 两个读数都跟着基础库下作者/作品的增减去重写。比例字形下
+      // `9→10` 位数一变，「作者」「作品」与分隔符的起点一起横挪；
+      // 同一页媒体库词条（第三十一/三十二出口）、单元库词条（第三十三出口）
+      // 都已走唯一出口，这一行是最后一条漏抄。只换字体特性，11px 原样。
       subtitle: Text(
           '${formatCount(b.authors)} 作者 · ${formatCount(b.works)} 作品',
-          style: const TextStyle(fontSize: 11)),
+          style: withTabularNumerals(const TextStyle(fontSize: 11))),
       trailing: Text(sourceLabel,
           style: TextStyle(
               fontSize: 12,
