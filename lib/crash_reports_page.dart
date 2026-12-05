@@ -106,9 +106,16 @@ class CrashReportsPage extends StatelessWidget {
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.bug_report_outlined),
+                // L14 第二十七出口：这一行随每条新错误重写（`最近 9 条错误`
+                // → `最近 10 条错误`），比例字形下位数一变，「条错误」起点
+                // 就横挪，与下面「只在内存里保留最近 50 条」左边界对不齐。
+                // 同一页的预热行（第九出口）/缩图缓存行（第十二出口）已走
+                // 唯一出口，此行为同一规则的漏抄。style 留空，仍从 ListTile
+                // 主题继承字号/颜色，只换字体特性。
                 title: Text(entries.isEmpty
                     ? '最近没有错误'
-                    : '最近 ${entries.length} 条错误'),
+                    : '最近 ${entries.length} 条错误',
+                    style: withTabularNumerals(const TextStyle())),
                 subtitle: const Text('只在内存里保留最近 50 条，重启后清空'),
               ),
               const Divider(height: 1),
@@ -133,10 +140,14 @@ class CrashReportsPage extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13),
                   ),
+                  // 同一条记录重复命中时尾部是 `×2` → `×10`，位数一变
+                  // 前面的时间/类型整体相对右移；时间本身也是数字。走唯一
+                  // 出口，11px / grey 原样。
                   subtitle: Text(
                     '${e.timeText} · ${e.kindLabel}'
                     '${e.hits > 1 ? ' · ×${e.hits}' : ''}',
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    style: withTabularNumerals(
+                        const TextStyle(fontSize: 11, color: Colors.grey)),
                   ),
                   childrenPadding:
                       const EdgeInsets.fromLTRB(16, 0, 16, 12),
