@@ -896,13 +896,21 @@ class _BasicLibPageState extends State<BasicLibPage>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabs,
-        children: [
-          _worksView(),
-          _authorsView(),
-        ],
-      ),
+      // 管理条必须挂在**两个标签页之上**：
+      // 此前它写在 `_worksView()` 里，切到「作者」页后整条消失——看不到
+      // 已选数量、也没有删除按钮，作者维度等于做不了。
+      body: Column(children: [
+        if (managing) _manageBar(authorsDim: manageAuthors),
+        Expanded(
+          child: TabBarView(
+            controller: _tabs,
+            children: [
+              _worksView(),
+              _authorsView(),
+            ],
+          ),
+        ),
+      ]),
     );
   }
 
