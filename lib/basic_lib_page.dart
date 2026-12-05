@@ -969,9 +969,14 @@ class _BasicLibPageState extends State<BasicLibPage>
                                       fontWeight: FontWeight.w600)),
                             ),
                           ),
+                          // L14 第二百零一出口：基础库作者卡底部的作品数。
+                          // 作品增删/被同步清理后这里重写一次；比例字形下
+                          // `9 作品` → `10 作品`、`999 → 1k` 位数一变，居中卡片
+                          // 里这行比上面的作者名窄，右端会跟着数字宽度横挪，
+                          // 整张卡的文字重心抖动。只换字体特性，9.5px / grey 原样。
                           Text('${formatCount(intOf(a['works']))} 作品',
-                              style: const TextStyle(
-                                  fontSize: 9.5, color: Colors.grey)),
+                              style: withTabularNumerals(const TextStyle(
+                                  fontSize: 9.5, color: Colors.grey))),
                           if (sub.isNotEmpty)
                             Text(sub,
                                 maxLines: 1,
