@@ -22,6 +22,7 @@ import 'loading_view.dart';
 import 'api_timeout.dart';
 import 'status_color.dart';
 import 'text_styles.dart';
+import 'text_numerals.dart';
 
 /// L5-D：单个单元库的爬虫配置页。
 ///
@@ -485,8 +486,14 @@ class _ScheduleSummary extends StatelessWidget {
     final mode = '${schedule['lastMode'] ?? ''}';
     final exit = schedule['lastExit'];
     final qh = intOf(schedule['quickRunsHour']);
-    final style = TextStyle(
-        fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant);
+    // L14 第二百零七出口：本卡片两行都是「会变的数字 + 紧跟的固定文案」——
+    // 第一行是上次运行的时间（`12-06 03:07`，小时/分钟位数会变）、
+    // 第二行是两个下次运行时间与本小时已快检次数（`本小时已快检 3 次`）。
+    // 计划刷新一次就整行重写，比例字形下 `3→10` 位数一变，后面
+    // 「次（每小时最多 3 次）」的起点就横挪；同一张卡两行左侧对齐，
+    // 宽度一跳整块摘要的重心都在动。只换字体特性，11px / onSurfaceVariant 原样。
+    final style = withTabularNumerals(TextStyle(
+        fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant));
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
