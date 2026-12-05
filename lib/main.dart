@@ -2956,11 +2956,18 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                         style: const TextStyle(
                             fontSize: 13, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
+                    // L14 第三十一出口：设置页每个媒体库分组的折叠摘要是
+                    // `已自定义 N 项 · 后缀 M · 外观 K 档`——组内改一处设置就重写一次。
+                    // 比例字形下 `9→10` 项、`9→10` 档位数一变，后面
+                    // 「项 / 后缀 / 外观」几个起点就横挪；`后缀 M`、`外观 K 档`
+                    // 两段出现/消失时还会再挪一次。同页分节标题（第二十三出口）、
+                    // 页头聚合读数（第二十九出口）已走唯一出口，这行是漏抄。
+                    // 只换字体特性，11px / grey 原样。
                     Text(summary,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 11, color: Colors.grey)),
+                        style: withTabularNumerals(const TextStyle(
+                            fontSize: 11, color: Colors.grey))),
                   ],
                 ),
               ),
