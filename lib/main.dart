@@ -9544,7 +9544,14 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                     // 周期条不再只是装饰：服务端统计目前是全量口径，就必须
                     // 在这一行说清，不能让用户以为「周榜」的数字只算这一周。
                     ' · ${kRankPeriods[period]}（当前为服务端全量口径）',
-                    style: const TextStyle(fontSize: 11, color: Colors.grey))),
+                    // L14 第三十出口：`N 个库参与[ · 已跳过 M 个离线库]`。
+                    // 拉取榜单、库上线/离线都会重写这一行：`9→10` 个库、
+                    // `9→10` 个离线库位数一变，紧跟的中文起点就横挪；
+                    // 「已跳过 M 个离线库」整段出现/消失时后面还会再挪一次。
+                    // 同页作者排行读数（第十六出口）已走唯一出口，此处是漏抄。
+                    // 只换字体特性，11px / grey 原样。
+                    style: withTabularNumerals(
+                        const TextStyle(fontSize: 11, color: Colors.grey)))),
           ]),
         ),
         Expanded(
