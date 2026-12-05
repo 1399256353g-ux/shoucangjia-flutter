@@ -962,7 +962,16 @@ class _BasicLibPageState extends State<BasicLibPage>
                   child: InkWell(
                     key: ValueKey('basic-author-${a['id'] ?? i}'),
                     borderRadius: BorderRadius.circular(kCardRadius),
-                    onTap: () => widget.onOpenAuthor(name, _libsOf(name)),
+                    // 管理态·作者维度：点卡＝选中/取消这位作者；
+                    // 其它情况仍是打开作者主页（不改变原有交互）。
+                    onTap: (managing && manageAuthors)
+                        ? () => setState(() {
+                              if (name.isEmpty) return;
+                              if (!selectedAuthors.remove(name)) {
+                                selectedAuthors.add(name);
+                              }
+                            })
+                        : () => widget.onOpenAuthor(name, _libsOf(name)),
                     child: Padding(
                       padding: kBasicAuthorCardPadding,
                       child: Column(
@@ -1567,7 +1576,9 @@ class _BasicLibPageState extends State<BasicLibPage>
                 typeLabel: _typeLabel(_workType(w)),
                 coverUrl: cover,
                 headers: widget.headersOf(widget.basic.id),
-                onTap: managing
+                // 只有「作品」维度才让作品卡可点选；切到「作者」维度后
+                // 点卡仍然是播放（否则会出现「选了作者、却把作品选中了」）。
+                onTap: (managing && !manageAuthors)
                     ? (wid.isEmpty
                         ? null
                         : () => setState(() {
