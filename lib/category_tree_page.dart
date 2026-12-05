@@ -14,6 +14,7 @@ import 'toast.dart';
 import 'loading_view.dart';
 import 'api_timeout.dart';
 import 'text_styles.dart';
+import 'text_numerals.dart';
 import 'ui_copy.dart';
 
 /// J14：通用分类树页面。
@@ -281,8 +282,14 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13)),
+            // 第二百零二出口：分类树节点的副标题是 `N 个分类 · M 位作者`
+            // （`CategoryNode.subtitle`），每次展开/筛选/重扫都会整段重写。
+            // `9→10` 位数一变，后面的「个分类」「位作者」与 ` · ` 分隔符
+            // 起点就横挪，同一行的两个计数也会错位。只换字体特性：
+            // 10px / grey 原样，文案与读数入口（`node.subtitle`）一字未动。
             subtitle: Text(node.subtitle,
-                style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                style: withTabularNumerals(
+                    const TextStyle(fontSize: 10, color: Colors.grey))),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
