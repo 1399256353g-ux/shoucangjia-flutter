@@ -3100,10 +3100,15 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         const SizedBox(width: 8),
         LibBadgeChip(label: name, color: color, unitId: id, kind: rowKind),
       ]),
+      // L14 第三十三出口：设置页单元库词条副标题是 `N 个基础库 · 分发说明`。
+      // 结构一变（某个单元库下接入/移除基础库）这里就重写；比例字形下
+      // `9→10` 位数一变，后面「个基础库」与分发说明的起点就横挪。同页
+      // 媒体库词条（第三十一出口）、分节标题（第二十三出口）已走唯一出口，
+      // 这一行是漏抄。只换字体特性，11px 原样。
       subtitle: Text(
           '${u.basicCount} 个基础库 · $distributeNote'
           '${emoji.isEmpty ? '' : ' · 后缀 $emoji'}',
-          style: const TextStyle(fontSize: 11)),
+          style: withTabularNumerals(const TextStyle(fontSize: 11))), 
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
