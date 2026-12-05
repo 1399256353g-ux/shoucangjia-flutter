@@ -2716,12 +2716,19 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // 预览用该层级真实外观（底色用中性色，只看边框/底纹）。
         LibBadgeChip(label: label, color: 0xFF8B5CF6, kind: kind),
       ]),
+      // L14 第三十二出口：四档词条外观（媒体库/单元库/基础库/作者）的
+      // 外观摘要行。这行把三个读数并排放在同一串里：`边宽 1.5 · 边框透明度
+      // 45% · 底纹浓度 12%`。改了任一层的外观设置，这四行就一起重写。
+      // 比例字形下 `1.0→1.5` 边宽、`9%→10%`、`99%→100%` 位数一变，后面
+      // 「边框透明度 / 底纹浓度 / 图案」几个中文起点就横挪；相邻的滑杆读数
+      // （第八出口）、分节标题（第二十三出口）都已走唯一出口，这里漏抄。
+      // 只换字体特性，11px 与结构一字未动。
       subtitle: Text(
           '边宽 ${st.borderWidth.toStringAsFixed(1)} · '
           '边框透明度 ${(st.borderAlpha * 100).round()}% · '
           '底纹浓度 ${(st.fillAlpha * 100).round()}% · '
           '图案 ${kEntryPatternNames[pat] ?? pat.name}',
-          style: const TextStyle(fontSize: 11)),
+          style: withTabularNumerals(const TextStyle(fontSize: 11))),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         if (custom)
           IconButton(
