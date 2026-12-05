@@ -1065,17 +1065,25 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   child: const Text('撤销'),
                 ),
                 const SizedBox(width: 8),
+                // L14：这一行的库数是**本组勾选状态的即时读数**——勾/取消
+                // 任一基础库就重写一次，`1 个库` → `10 个库` 位数一变，
+                // 右边紧挨着「保存/撤销」两个按钮，整行会跟着横挪。
+                // 走 text_numerals 唯一出口，11px / grey 原样。
                 Text(
                   '${member.length} 个库',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  style: withTabularNumerals(
+                      const TextStyle(fontSize: 11, color: Colors.grey)),
                 ),
               ]),
             ),
           if (card != null && card.works > 0)
             Padding(
               padding: const EdgeInsets.only(left: 2, bottom: 8),
+              // 同一张卡片的第二个计数（作品总数，`formatCount` 会换单位
+              // `999 → 1k`），与上面「N 个库」同配方，只换字体特性。
               child: Text('合计 ${formatCount(card.works)} 作品',
-                  style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
+                  style: withTabularNumerals(
+                      const TextStyle(fontSize: 10.5, color: Colors.grey))),
             ),
         ]),
       ),
