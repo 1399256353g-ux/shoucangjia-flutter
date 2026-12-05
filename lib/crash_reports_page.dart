@@ -401,7 +401,14 @@ class _CrashLogFileTileState extends State<_CrashLogFileTile> {
               : Icon(hasFile
                   ? Icons.description_outlined
                   : Icons.note_alt_outlined),
-          title: Text(hasFile ? '崩溃日志文件：$_info' : '崩溃日志文件：暂无'),
+          // L14 第二百零八出口：这一行标题带的是**会长的读数**——
+          // `_info` 为 `3.5 KB · 最近写入 12-06 05:12`，日志每写一条就变大，
+          // `999 KB → 1.0 MB`、`9.9 MB → 10.0 MB` 位数一变，紧跟的
+          // 「· 最近写入」和分钟读数就横挪。同页预热行（第九出口）、
+          // 缩图缓存行（第十二出口）、错误条数（第二十七出口）已走唯一出口，
+          // 这一行是同一规则的漏抄。style 留空，仍从 ListTile 主题继承字号/颜色。
+          title: Text(hasFile ? '崩溃日志文件：$_info' : '崩溃日志文件：暂无',
+              style: withTabularNumerals(const TextStyle())),
           subtitle: Text(
             '$path\n'
             '${hasFile ? '只读本机文件，不上传；点开可看最近内容' : '闪退后重开应用再看，日志写在应用所在机器的本地磁盘'}',
