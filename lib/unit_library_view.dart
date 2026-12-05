@@ -149,10 +149,17 @@ class LibCardInfo extends StatelessWidget {
                   color: Colors.white,
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
+          // L14 第三十七出口：库卡片底部统计行是 `N 作者 · M 作品` 两个计数
+          // （单元库卡与基础库卡共用本组件，两处一起收口）。同一个库多一位
+          // 作者/作品就重写一次：`9 作者` → `10 作者` 位数一变，紧跟的
+          // 「作者」「作品」与 ` · ` 分隔符的起点就横挪，卡片标题下的重心跟着跳。
+          // 设置页的同一条读数（第三十三/三十四出口）早已走唯一出口，卡片这
+          // 半边是漏抄。只换字体特性，10.5px / white70 原样。
           Text(stats,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10.5, color: Colors.white70)),
+              style: withTabularNumerals(
+                  const TextStyle(fontSize: 10.5, color: Colors.white70))),
           if (server.isNotEmpty || online != null)
             Row(children: [
               // owner 2026-11-25：在线绿点 / 离线红点，简约不占字。
