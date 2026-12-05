@@ -5025,6 +5025,11 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                   ),
                   // C2（owner 2026-11-24）：顶级单元库（＝媒体库根）一级筛选。
                   // 只在记录真的冲越多于一个媒体库时才出现；单库常态不多占一行。
+                  // L14 第二百零五出口：这一排词条的读数（`全部媒体库 N` /
+                  // `<库名> N`）。同一屏上方页头已走唯一出口，词条还是比例
+                  // 字形：换作用域/再同步时 `9→10`、`999→1k` 位数一变，词条
+                  // 宽度和同排下一枚的起点一起横挪，点按边界跟着跳。只换字体
+                  // 特性，12px 原样，读数入口仍是 formatCount。
                   if (_topOptions.length > 1)
                     HorizontalChipBar(
                       key: const ValueKey('deleted-top-filter'),
@@ -5035,7 +5040,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                           child: FilterChip(
                               label: Text(
                                   '全部媒体库 ${formatCount(scopeItems.length)}',
-                                  style: const TextStyle(fontSize: 12)),
+                                  style: withTabularNumerals(
+                                      const TextStyle(fontSize: 12))),
                               selected: topFilter.isEmpty,
                               showCheckmark: false,
                               onSelected: (_) => _setTopFilter('')),
@@ -5048,7 +5054,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                                   key: ValueKey('deleted-top-${o.key}'),
                                   label: Text(
                                       '${_topLabel(o.key)} ${formatCount(o.value)}',
-                                      style: const TextStyle(fontSize: 12)),
+                                      style: withTabularNumerals(
+                                          const TextStyle(fontSize: 12))),
                                   selected: topFilter == o.key,
                                   showCheckmark: false,
                                   onSelected: (_) => _setTopFilter(o.key)),
