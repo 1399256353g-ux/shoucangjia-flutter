@@ -2573,7 +2573,6 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     try {
       final m = await LibMeta.load(cfg.lib);
       if (!mounted) return;
-      final root = m.unitTree;
       setState(() {
         meta = m;
         // 顶级 SECRET 只承载「无归属基础库」兜底，不参与逐库配色。
@@ -2581,9 +2580,16 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
           for (final u in m.units)
             if (u.id != 'secret') u
         ];
-        // P1：顶级单元库＝媒体库根＝SECRET 的直接子节点（结构事实，不看名字）。
+        // owner 2026-12-05：「库词条设置还没改过来」。
+        //
+        // 这里此前取 `root.children` 当媒体库——**单连接时树根自己就是媒体库**，
+        // 它的 children 是单元库，于是本页把 3 个单元库全写成「媒体库 · X」，
+        // 真正的媒体库根本不在列表里。
+        //
+        // 层级判定与首页/筛选面板同一处：`LibMeta.tops`（单连接＝树根，
+        // 多连接＝`media:` 那一层）。不在本页另写一套。
         tops = [
-          for (final u in (root?.children ?? const <UnitLibrary>[]))
+          for (final u in m.tops)
             if (!u.isEmpty) u
         ];
         basics = [
