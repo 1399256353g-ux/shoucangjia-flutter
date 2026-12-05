@@ -1280,7 +1280,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     final shown = filtered;
     return Column(children: [
       _worksTopBar(shown),
-      if (managing) _manageBar(authorsDim: false),
       if (shown.isEmpty)
         Expanded(
           child: Center(
