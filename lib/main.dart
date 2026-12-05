@@ -6341,7 +6341,12 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
                             child: Text(
                                 '账号共 $accountCount 个同步源 · $enabled 个参与同步。'
                                 '关闭后不参与同步，也不出现在主页/库选择页；名称与账号一致。',
-                                style: kHintTextStyle),
+                                // L14 第二十八出口：本页两处读数——账号里的同步源
+                                // 总数与「参与同步」的条数——每勾/取消一个就重写
+                                // （`9→10`）。比例字形下位数一变，紧跟的「个同步源」
+                                // 「个参与同步」起点就横挪，整段说明跟着左右蹭。
+                                // 只换字体特性，12px / grey 由 kHintTextStyle 原样保留。
+                                style: withTabularNumerals(kHintTextStyle)),
                           ),
                         ]),
                       ),
