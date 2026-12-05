@@ -43,6 +43,8 @@ import 'author_badge_row.dart';
 import 'library_badge.dart';
 import 'lib_names.dart';
 import 'error_text.dart';
+import 'status_color.dart';
+import 'confirm_dialog.dart';
 import 'toast.dart';
 import 'loading_view.dart';
 import 'api_timeout.dart';
@@ -263,6 +265,16 @@ class BasicLibPage extends StatefulWidget {
   int get effectiveBasicColor =>
       basicColor ?? LibraryBadge.basicColorFor(basic.id, sourceUnitId);
 
+  /// 删除单件作品（干跑 / 确认两段），由调用方注入。
+  ///
+  /// owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」。
+  ///
+  /// 删除必须走**同一套**服务端逻辑（回收站 + 手动名单可撤销），所以这里
+  /// 只收一个回调，不在本页再写一份 `POST /api/work/delete`——那会变成
+  /// 第二条删除实现，两边规则一漂移就会出现「这页删进了回收站、那页直删」。
+  final Future<Map<String, dynamic>?> Function(String lib, String id,
+      {bool confirm})? onDeleteWork;
+
   const BasicLibPage({
     super.key,
     required this.basic,
@@ -279,6 +291,7 @@ class BasicLibPage extends StatefulWidget {
     this.sourceMediaColor = LibraryBadge.gray,
     this.basicColor,
     this.siblingBasics = const <BasicLib>[],
+    this.onDeleteWork,
   });
 
   @override
@@ -300,6 +313,13 @@ class _BasicLibPageState extends State<BasicLibPage>
 
   List<Map<String, dynamic>> authors = [];
   List<dynamic> works = [];
+
+  /// 本库原始作者索引（`/api/lib/<id>/index.json`）。
+  ///
+  /// 作者列表展示用的是**单元库合并行**（`_merged`），但批量删作者要按
+  /// 作者 id 取本库作品，而合并行的 id 不是本库索引 id。所以保留这份原始
+  /// 索引，删作者时用它把「名字 → 本库作者 id → 本库作品 id」映射出来。
+  Map<String, dynamic>? _libIndex;
 
   /// 作者搜索词：仅本地过滤当前基础库的作者，不发请求（owner 2026-11-22）。
   String _authorQuery = '';
@@ -330,6 +350,25 @@ class _BasicLibPageState extends State<BasicLibPage>
   bool loadingWorks = true;
   bool loadingMore = false;
   String? err;
+
+  // ── 管理（多选）状态 ────────────────────────────────────────────────
+  //
+  // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」
+  // 「删除合并作者时，可选择删一处基础库还是删全部，删除有二次确认」。
+  //
+  // 只在本页做选择与确认；真正的删除走调用方注入的 `onDeleteWork`，
+  // 与服务端回收站/撤销是同一套，不在本页另写第二条删除链。
+  bool managing = false;
+
+  /// 已选作品 id。
+  final Set<String> selectedIds = <String>{};
+
+  /// 已选作者名（作者维度批量删除用）。
+  final Set<String> selectedAuthors = <String>{};
+
+  /// 当前管理的是哪一维：作品 / 作者。
+  bool manageAuthors = false;
+  bool batchBusy = false;
 
   /// 「卡片快速刷新」第 4 步：本库索引被重建后，作品/作者都回到第一页重拉。
   late final ValueNotifier<int> _libRev = ValueNotifier<int>(0);
@@ -545,6 +584,9 @@ class _BasicLibPageState extends State<BasicLibPage>
       if (r.statusCode != 200) throw httpErrorText(r.statusCode);
       // 解析放到 isolate：避免大 payload 在 UI 线程卡顿/掉帧。
       var j = await compute(_parseWorksPayload, r.bodyBytes);
+      // 留一份**本库原始索引**：批量删作者时要用它把作者名映射回作者 id，
+      // 再按 id 取该作者的全部作品（合并行的 id 不是本库索引 id，不能直接用）。
+      _libIndex = Map<String, dynamic>.from(j);
       // 全量类型计数必须**在换成本库作者行之前**取：kinds 只在单库索引里，
       // `_mergedAuthorsInLib` 产出的合并行没有这个字段。
       final fullCounts = typeCountsFromKinds(listOf(j['authors']));
@@ -801,6 +843,19 @@ class _BasicLibPageState extends State<BasicLibPage>
             maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           const HomeAction(),
+          // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」。
+          IconButton(
+            key: const ValueKey('basic-manage'),
+            tooltip: managing ? '退出管理' : '管理',
+            icon: Icon(managing ? Icons.close : Icons.checklist_rtl),
+            onPressed: () => setState(() {
+              managing = !managing;
+              if (!managing) {
+                selectedIds.clear();
+                selectedAuthors.clear();
+              }
+            }),
+          ),
           // owner 2026-11-28：「新建作者怎么还没添加，加到基础库首页右上角，
           // 新建时可以选择在哪些基础库有作品，列出所属单元库下所有基础库以供
           // 选择，选择后本地自动创建好文件夹」。
@@ -1208,6 +1263,7 @@ class _BasicLibPageState extends State<BasicLibPage>
     final shown = filtered;
     return Column(children: [
       _worksTopBar(shown),
+      if (managing) _manageBar(authorsDim: false),
       if (shown.isEmpty)
         Expanded(
           child: Center(
@@ -1223,6 +1279,258 @@ class _BasicLibPageState extends State<BasicLibPage>
       else
         Expanded(child: _worksGrid(shown)),
     ]);
+  }
+
+  // ── 管理条：作品 / 作者两种维度 ─────────────────────────────────────
+  //
+  // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」
+  // 「删除合并作者时，可选择删一处基础库还是删全部，删除有二次确认」。
+  Widget _manageBar({required bool authorsDim}) {
+    final n = manageAuthors ? selectedAuthors.length : selectedIds.length;
+    final totalNow = manageAuthors ? authors.length : filtered.length;
+    final allSel = n > 0 && n >= totalNow;
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Row(children: [
+          TextButton(
+            key: const ValueKey('basic-manage-dim-works'),
+            onPressed: manageAuthors
+                ? () => setState(() {
+                      manageAuthors = false;
+                      selectedAuthors.clear();
+                    })
+                : null,
+            child: Text('作品',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight:
+                        manageAuthors ? FontWeight.normal : FontWeight.bold)),
+          ),
+          TextButton(
+            key: const ValueKey('basic-manage-dim-authors'),
+            onPressed: manageAuthors
+                ? null
+                : () => setState(() {
+                      manageAuthors = true;
+                      selectedIds.clear();
+                    }),
+            child: Text('作者',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight:
+                        manageAuthors ? FontWeight.bold : FontWeight.normal)),
+          ),
+          const SizedBox(width: 4),
+          Text('已选 ${formatCount(n)}',
+              style: withTabularNumerals(const TextStyle(fontSize: 12))),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('共 ${formatCount(totalNow)} 个',
+                style: withTabularNumerals(
+                    const TextStyle(fontSize: 11, color: Colors.grey))),
+          ),
+          TextButton(
+            key: const ValueKey('basic-manage-select-all'),
+            onPressed: () => setState(() {
+              if (manageAuthors) {
+                if (allSel) {
+                  selectedAuthors.clear();
+                } else {
+                  selectedAuthors.addAll([for (final a in authors) _authorNameOf(a)]
+                      .where((e) => e.isNotEmpty));
+                }
+              } else {
+                if (allSel) {
+                  selectedIds.clear();
+                } else {
+                  selectedIds.addAll([
+                    for (final w in filtered)
+                      if (w is Map && '${w['id'] ?? ''}'.isNotEmpty)
+                        '${w['id']}'
+                  ]);
+                }
+              }
+            }),
+            child: Text(allSel ? '取消全选' : '全选',
+                style: const TextStyle(fontSize: 12)),
+          ),
+          TextButton.icon(
+            key: const ValueKey('basic-manage-delete'),
+            onPressed: (batchBusy || n == 0) ? null : _deleteSelected,
+            icon: const Icon(Icons.delete_outline, size: 16, color: kStatusBad),
+            label: const Text('删除',
+                style: TextStyle(fontSize: 12, color: kStatusBad)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  String _authorNameOf(Map<String, dynamic> a) =>
+      '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
+
+  /// 本库作者索引里，这个作者名对应的本库作者 id。
+  String _authorIdIn(String name, Map<String, dynamic>? index) {
+    for (final a in listOf(index == null ? null : index['authors'])) {
+      if (a is! Map) continue;
+      final n = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
+      if (n == name) return '${a['id'] ?? ''}'.trim();
+    }
+    return '';
+  }
+
+  /// 某个作者在指定基础库里的作品 id（按作者 id 取 `/api/a/<id>.json`）。
+  Future<List<String>> _workIdsOfAuthor(String lib, String authorId) async {
+    if (authorId.isEmpty) return const <String>[];
+    try {
+      final r = await http
+          .get(widget.urlOf('/api/a/$authorId.json', lib: lib),
+              headers: widget.headersOf(lib))
+          .timeout(kTimeoutRead);
+      if (r.statusCode != 200) return const <String>[];
+      final j = jsonOf(r);
+      return [
+        for (final w in listOf(j is Map ? j['works'] : null))
+          if (w is Map && '${w['id'] ?? ''}'.trim().isNotEmpty)
+            '${w['id']}'.trim(),
+      ];
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  /// 某作者在**别的基础库**里的作者 id（先问该库的作者索引）。
+  Future<String> _authorIdInLib(String name, String lib) async {
+    try {
+      final r = await http
+          .get(widget.urlOf('/api/authors.json', lib: lib),
+              headers: widget.headersOf(lib))
+          .timeout(kTimeoutReadHeavy);
+      if (r.statusCode != 200) return '';
+      return _authorIdIn(name, jsonMapOf(r));
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 删除选中项：作品维度按 id 逐条；作者维度先取全部作品，合并作者可选
+  /// 「只删本库」或「删除全部」。两者都要再过一次二次确认。
+  Future<void> _deleteSelected() async {
+    if (batchBusy) return;
+    final del = widget.onDeleteWork;
+    if (del == null) {
+      _snack('这个入口不支持删除');
+      return;
+    }
+    setState(() => batchBusy = true);
+    try {
+      final targets = <({String lib, String id})>[];
+      if (manageAuthors) {
+        final names = selectedAuthors.toList();
+        final cross = names.any((n) => _libsOf(n).length >= 2);
+        var alsoAll = false;
+        if (cross) {
+          if (!mounted) return;
+          final pick = await showDialog<String>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: const Text('删除合并作者'),
+              content: const Text(
+                  '选中的作者在多个基础库都有目录。要只删除本库这一处，'
+                  '还是把所有库里的作品都删掉？\n'
+                  '两种都会先做预检，删前再确认一次。',
+                  style: kHintTextStyle),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('取消')),
+                TextButton(
+                    key: const ValueKey('basic-del-here'),
+                    onPressed: () => Navigator.pop(c, 'here'),
+                    child: const Text('只删本库')),
+                FilledButton(
+                    key: const ValueKey('basic-del-all'),
+                    onPressed: () => Navigator.pop(c, 'all'),
+                    child: const Text('删除全部')),
+              ],
+            ),
+          );
+          if (pick == null) return;
+          alsoAll = pick == 'all';
+        }
+        for (final name in names) {
+          final id = _authorIdIn(name, _libIndex);
+          for (final wid in await _workIdsOfAuthor(widget.basic.id, id)) {
+            targets.add((lib: widget.basic.id, id: wid));
+          }
+          if (!alsoAll) continue;
+          for (final lib in _libsOf(name)) {
+            if (lib == widget.basic.id) continue;
+            final other = await _authorIdInLib(name, lib);
+            for (final wid in await _workIdsOfAuthor(lib, other)) {
+              targets.add((lib: lib, id: wid));
+            }
+          }
+        }
+      } else {
+        for (final id in selectedIds) {
+          targets.add((lib: widget.basic.id, id: id));
+        }
+      }
+      if (targets.isEmpty) {
+        _snack('没有可删除的作品');
+        return;
+      }
+      var files = 0;
+      final errors = <String>[];
+      for (final t in targets) {
+        final j = await del(t.lib, t.id);
+        if (j == null) {
+          errors.add(kNoResponseText);
+          continue;
+        }
+        if (!serviceSaidOk(j)) {
+          errors.add(failureTextOf(j));
+          continue;
+        }
+        files += intOf(j['count']);
+      }
+      if (errors.isNotEmpty) {
+        _snack(failureLine('预检', errors.first));
+        return;
+      }
+      if (!mounted) return;
+      final ok = await confirmAction(
+        context,
+        title: '批量删除',
+        message: '将删除 ${targets.length} 个作品（$files 个文件）。\n'
+            '文件会移到库内回收站，可在「内容维护」里撤销。',
+        confirmLabel: '确认删除',
+      );
+      if (!ok) return;
+      var done = 0;
+      final errs = <String>[];
+      for (final t in targets) {
+        final j = await del(t.lib, t.id, confirm: true);
+        if (j != null && serviceSaidOk(j)) {
+          done++;
+        } else {
+          errs.add(failureTextOf(j));
+        }
+      }
+      selectedIds.clear();
+      selectedAuthors.clear();
+      await _loadAuthors();
+      await _loadWorks(reset: true);
+      _snack(errs.isEmpty
+          ? '已删除 $done 个作品'
+          : '已删除 $done 个，${failureLine('部分删除', errs.first)}');
+    } finally {
+      if (mounted) setState(() => batchBusy = false);
+    }
   }
 
   Widget _worksGrid(List<dynamic> filtered) {
@@ -1250,16 +1558,43 @@ class _BasicLibPageState extends State<BasicLibPage>
             }
             final w = filtered[i];
             final cover = _coverOf(w);
-            return WorkCard(
-              key: ValueKey('basic-work-${w is Map ? w['id'] : i}'),
-              title: w is Map ? '${w['ti'] ?? ''}' : '',
-              typeLabel: _typeLabel(_workType(w)),
-              coverUrl: cover,
-              headers: widget.headersOf(widget.basic.id),
-              onTap: widget.onPlay == null
-                  ? null
-                  : () => widget.onPlay!(filtered, i),
-            );
+            final wid = w is Map ? '${w['id'] ?? ''}' : '';
+            final picked = managing && !manageAuthors && selectedIds.contains(wid);
+            return Stack(children: [
+              WorkCard(
+                key: ValueKey('basic-work-${w is Map ? w['id'] : i}'),
+                title: w is Map ? '${w['ti'] ?? ''}' : '',
+                typeLabel: _typeLabel(_workType(w)),
+                coverUrl: cover,
+                headers: widget.headersOf(widget.basic.id),
+                onTap: managing
+                    ? (wid.isEmpty
+                        ? null
+                        : () => setState(() {
+                              if (!selectedIds.remove(wid)) {
+                                selectedIds.add(wid);
+                              }
+                            }))
+                    : (widget.onPlay == null
+                        ? null
+                        : () => widget.onPlay!(filtered, i)),
+              ),
+              // 管理态的选中角标（点整张卡即切换，不遮住卡片点击面）。
+              if (managing)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IgnorePointer(
+                    child: Icon(
+                      picked
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: picked ? kStatusOk : Colors.white70,
+                    ),
+                  ),
+                ),
+            ]);
           },
         );
       }),

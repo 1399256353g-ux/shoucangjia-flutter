@@ -7385,6 +7385,10 @@ class _LibraryPageState extends State<LibraryPage> {
         siblingBasics: (unit?.allBasics.isNotEmpty == true)
             ? unit!.allBasics
             : <BasicLib>[b],
+        // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」。
+        // 删除走服务端同一套接口（回收站 + 可在内容维护里撤销），
+        // 不在基础库页另写第二条删除链。
+        onDeleteWork: postWorkDelete,
       ),
     ));
   }
