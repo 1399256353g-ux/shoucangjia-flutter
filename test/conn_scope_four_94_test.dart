@@ -49,16 +49,24 @@ String _body(String src, String startMark, String endMark) {
 }
 
 void main() {
-  group('1. 作者挂载面板的地址与账号同源', () {
-    test('地址取该库所属连接，不再写裸 cfg.base', () {
+  group('1. 作者挂载面板已移除（自动按 uid 合并）', () {
+    test('作者页不再有手动挂载入口', () {
       final main = _code('lib/main.dart');
-      final body = _body(
-          main, 'Future<void> _openAuthorMount() async {', 'await load();');
-      expect(body.contains('base: cfg.baseFor(lib)'), isTrue,
+      // owner 2026-12-05：「你做不好挂载设置就删了吧，自动合并同名」。
+      expect(main.contains('showAuthorMountSheet'), isFalse,
+          reason: '手动挂载面板已移除，只剩自动合并');
+      expect(main.contains('author-mount-btn'), isFalse,
+          reason: '入口按钮已移除');
+      expect(main.contains('_openAuthorMount'), isFalse);
+    });
+
+    test('作者页取数仍按各自库的连接取头（不串连接）', () {
+      final main = _code('lib/main.dart');
+      final body = _body(main, 'Future<List<String>> _libsWithMounts() async {',
+          'Future<void> load() async {');
+      expect(body.contains('cfg.baseFor(lib)'), isTrue,
           reason: '地址必须与 headersFor(lib) 同源');
-      expect(body.contains('headers: cfg.headersFor(lib)'), isTrue);
-      expect(body.contains('base: cfg.base,'), isFalse,
-          reason: '裸 cfg.base 是激活连接的地址，跨连接时与账号不是同一台');
+      expect(body.contains('cfg.headersFor(lib)'), isTrue);
     });
   });
 

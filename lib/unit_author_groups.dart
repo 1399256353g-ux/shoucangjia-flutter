@@ -377,6 +377,15 @@ class UnitAuthorCard {
   final bool split;
   final bool auto;
 
+  /// 作者身份键：`dy:<平台uid>` 或 `local:<本地指纹>`，空串表示没有。
+  ///
+  /// owner 2026-12-05：「以后合并认uid」。改名不再产生新作者——平台 uid
+  /// 不变就是同一个人；没有平台 uid 时用本地指纹兜底（同一单元库内稳定）。
+  final String uid;
+
+  /// uid 来源：`platform`（爬虫抓到，优先级最高）/ `local`（本地生成）。
+  final String uidSrc;
+
   const UnitAuthorCard({
     this.groupId = '',
     required this.name,
@@ -387,6 +396,8 @@ class UnitAuthorCard {
     this.bio = '',
     this.split = false,
     this.auto = false,
+    this.uid = '',
+    this.uidSrc = '',
   });
 
   /// 是否已经是一个多成员合并组。
@@ -423,6 +434,8 @@ class UnitAuthorCard {
       bio: '${v['bio'] ?? ''}'.trim(),
       split: boolOf(v['split']),
       auto: boolOf(v['auto']),
+      uid: '${v['uid'] ?? ''}'.trim(),
+      uidSrc: '${v['uidSrc'] ?? ''}'.trim(),
     );
   }
 }

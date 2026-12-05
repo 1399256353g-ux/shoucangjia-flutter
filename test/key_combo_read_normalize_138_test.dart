@@ -115,7 +115,7 @@ void main() {
     test('源码：清本机不发服务端请求；两个开关默认都为真', () {
       final src = File('lib/main.dart').readAsStringSync();
       final f = src.substring(src.indexOf('Future<void> _restoreAutoAvatar('),
-          src.indexOf('owner 2026-11-25：作者文件夹挂载入口'));
+          src.indexOf('Future<void> _editBio() async {'));
       expect(f.contains('bool clearServer = true'), isTrue);
       expect(f.contains('bool clearLocal = true'), isTrue);
       expect(f.contains('if (clearServer &&'), isTrue);

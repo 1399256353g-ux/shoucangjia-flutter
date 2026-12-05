@@ -72,7 +72,6 @@ import 'author_filter.dart';
 import 'author_filter_options.dart';
 import 'author_drag.dart';
 import 'author_merge.dart';
-import 'author_mount_sheet.dart';
 import 'ui_copy.dart';
 import 'toast.dart';
 import 'author_dir_filter.dart';
@@ -127,7 +126,6 @@ import 'unit_author_groups.dart'
         authorDirError,
         authorMountsUrl,
         AuthorMounts,
-        AuthorMountGroup,
         unitAuthorCreateUrl,
         unitAuthorsUrl,
         UnitAuthorCard,
@@ -9707,6 +9705,11 @@ class AuthorGridCard extends StatelessWidget {
   final VoidCallback? onTap;
 
   /// 卡片底部那一行（与格子同源）。
+  /// 作者身份来源：`platform`（爬虫平台 uid）/ `local`（本地生成）/ 空串。
+  ///
+  /// owner 2026-12-05：「不同种类的 uid 用不同的字体颜色表示」。
+  final String uidSrc;
+
   ///
   ///  - 作品数档：`20 作品`（沿用旧文案，压缩数字）；
   ///  - 数字档（播放/水滴/访问次数）：`播放 12`——类型在前、数字在后；
@@ -9737,6 +9740,7 @@ class AuthorGridCard extends StatelessWidget {
     required this.works,
     required this.subtitle,
     this.cell,
+    this.uidSrc = '',
     this.onTap,
   });
 
@@ -9770,12 +9774,22 @@ class AuthorGridCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   SizedBox(
                     height: 16,
+                    // owner 2026-12-05：「不同种类的 uid 用不同的字体颜色表示」。
+                    //   平台 uid（爬虫抓到，权威）→ 正常前景色
+                    //   本地 uid（自动生成）    → 弱化的灰蓝，一眼能看出
+                    //                              「这个名字还没被平台确认过」
                     child: Text(name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: uidSrc == 'platform'
+                                ? scheme.onSurface
+                                : uidSrc == 'local'
+                                    ? scheme.primary.withValues(alpha: 0.72)
+                                    : scheme.onSurface)),
                   ),
                   const SizedBox(height: 2),
                   SizedBox(
@@ -10550,10 +10564,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           for (final c in cardsByUnit[unitRel]!) {
             final name = c.name.trim();
             if (name.isEmpty) continue;
-            // 行键带单元库：同名作者在不同单元库必须是不同的行。
-            // 分隔符不在这里手写——`node_key.scopedKey` 是唯一拼装口
-            // （页面里出现控制字符字面量，就说明又有人自己拼了一次）。
-            final key = scopedKey(unitId, name);
+            // owner 2026-12-05：「以后合并认uid」。
+            //
+            // 身份键＝单元库 + **uid**（服务端已按 uid 合并好卡，这里只保证
+            // 同一单元库内不会因为改名而多出一行）。没有 uid 时才回落到名字。
+            // 分隔符不在这里手写——`node_key.scopedKey` 是唯一拼装口。
+            final identity = c.uid.isNotEmpty ? c.uid : 'name:$name';
+            final key = scopedKey(unitId, identity);
             final base = auMap[name];
             final libs = [for (final f in c.files) f.lib];
             rows[key] = <String, dynamic>{
@@ -10563,6 +10580,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
               if (c.bio.isNotEmpty) 'bio': c.bio,
               '_name': name,
               '_unit': unitId,
+              '_uid': c.uid,
+              '_uidSrc': c.uidSrc,
             };
             rowLibs[key] = libs.isEmpty
                 ? (base == null ? const <String>[] : stringsOf(base['libs']))
@@ -10935,6 +10954,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       stats: _s(name),
       works: intOf(e.value['n']),
       subtitle: _authorSub(e),
+      uidSrc: '${e.value['_uidSrc'] ?? ''}',
       // 0.9.406：卡片上的明细行与格子同源（同一个 `sort` 键）。
       cell: _cell(e),
       onTap: () => _open(name, rowKey: e.key),
@@ -19587,52 +19607,6 @@ class _AuthorPageState extends State<AuthorPage> {
     showToast(this, clearServer && clearLocal ? '已恢复自动头像' : '已清除',
         replace: true);
   }
-
-  /// owner 2026-11-25：作者文件夹挂载入口（作者主页）。
-  ///
-  /// owner 原话：「这套机制怎么想挂载入口也应该在作者主页吧，单元库点进去
-  /// 再选哪个作者吗？搞笑」。挂载是**作者维度**的操作——打开某个人，才该
-  /// 看到他在哪些基础库/文件夹里、是否已合并。
-  ///
-  /// 地址与鉴权头必须同源（与作品、头像、简介同一口径）。
-  ///
-  /// 0.9.334：此前写的是 `base: cfg.base` + `headers: cfg.headersFor(lib)`——
-  /// 地址取**当前连接**、账号取**作者所属库那条连接**。从另一台服务器的
-  /// 单元库进入作者页时（`primaryLib` 属于 B，`cfg.base` 还是 A），面板是
-  /// 拿 A 的地址配 B 的密码去问挂载列表：401 或空列表，而“这个作者没有
-  /// 任何挂载”与“请求本身发错了”长得一模一样，界面上看不出区别。
-  Future<void> _openAuthorMount() async {
-    final lib = primaryLib.isEmpty ? cfg.lib : primaryLib;
-    // owner 2026-12-04：「合并选项检测陈列的是全媒体库的！一再强调不要跨
-    // 单元库」。把作者所在单元库一起传过去：服务端只在该单元库下的基础库
-    // 里找候选，面板不可能再陈列其它单元库的库。
-    //
-    // 单元库 rel 由「基础库 → 单元库」归属链反查（`LibMeta.units` 里那一层
-    // 才带 rel；`basicToUnit` 给的是 id）。查不到就传空串，服务端按库名兜底。
-    var unitRel = '';
-    final m = meta;
-    if (m != null) {
-      final unitId = m.unitOfBasic(lib);
-      for (final u in m.units) {
-        if (u.id == unitId) {
-          unitRel = u.rel;
-          break;
-        }
-      }
-    }
-    await showAuthorMountSheet(
-      context: context,
-      authorName: widget.name,
-      base: cfg.baseFor(lib),
-      headers: cfg.headersFor(lib),
-      unitRel: unitRel,
-    );
-    // 面板里可能做过合并/拆分：关掉后一律重载，不依赖它是否回传结果
-    // （用户也可能中途按返回键关掉，那条路径不会有返回值）。
-    if (!mounted) return;
-    await load();
-  }
-
   /// J13：编辑简介（0–500 字，留空=清空），写回 authors.json。
   Future<void> _editBio() async {
     final ctrl = TextEditingController(text: bio);
@@ -19777,59 +19751,12 @@ class _AuthorPageState extends State<AuthorPage> {
       if (r.statusCode != 200) return base;
       final m = AuthorMounts.fromJson(jsonOf(r));
 
-      // owner 2026-12-01：「挂载还是不能自由选择拆分合并，改动后不能即时生效」。
+      // owner 2026-12-05：「现在按uid自动了，单元库内限制就去掉吧」。
       //
-      // 根因就在这里：此前只读 `m.items`（该作者的**全部**目录），完全不看
-      // `m.groups`。于是拆分只是把组拆成两组，条目集合没变 → 这一页照样
-      // 把所有库并进来，用户看到的就是「拆了也不生效」。
-      //
-      // 正确顺序：先看作者是否落在某个**组**里。是 → 只加载该组的库；
-      // 不是（还没归组的同名目录）→ 才按同单元库自动合并。
-      final entryLib = base.isEmpty ? '' : base.first;
-      // 这个作者在入口库里的目录名：分组匹配必须同时比对「库 + 目录」。
-      //
-      // 此前只比 `f.lib == entryLib`——同一基础库里往往还有**别的作者**的分组
-      // （服务端 `/api/author/mounts` 返回的是该单元库里所有涉及本作者的组，
-      // 但只要某个组包含入口库就会被选中），于是会拿别人的组当作自己的，
-      // 打开后作品集变成另一组的内容。实测症状就是「各处作者卡显示的作品不一样」。
-      String entryDir = '';
-      for (final it in m.items) {
-        if (it.lib == entryLib && it.authorDir.isNotEmpty) {
-          entryDir = it.authorDir;
-          break;
-        }
-      }
-      AuthorMountGroup? hit;
-      if (entryDir.isNotEmpty) {
-        for (final g in m.groups) {
-          if (g.files.any((f) => f.lib == entryLib && f.authorDir == entryDir)) {
-            hit = g;
-            break;
-          }
-        }
-      }
-      // owner 2026-12-02：「每个库自己的文件夹不能取消挂载，这样就导致好像
-      // 各处还是分离的」。
-      //
-      // 根因就在下面这段的回退顺序：以前只看「有没有组包含入口库」，
-      // 没有就落到「自动合并」——而用户**刚把入口库取消勾选**，分组里自然
-      // 不含它，于是每次都走自动合并把所有库又拉回来。
-      // 表现为：取消勾选、提示已保存、回到作者页——还是合并的。
-      //
-      // 正确语义：只要这位作者在本单元库里**已经有显式分组记录**，就完全
-      // 按分组说话，不再自动合并：
-      //   入口库在某个组里 → 只加载该组的库；
-      //   入口库不在任何组里 → 它就是独立的一份，只加载它自己。
-      // 只有**一个组都没有**时（从未被人为分过组）才回落到同名自动合并。
-      if (m.groups.isNotEmpty) {
-        if (hit != null) {
-          return <String>{for (final f in hit.files) f.lib}.toList();
-        }
-        return base;
-      }
-
-      // 没有任何组：同名作者按同单元库自动合并（旧行为，保持不变）。
-      if (m.items.length < 2 || !m.sameUnitOnly) return base;
+      // 合并只认 uid（平台 uid 优先，没有时用本地指纹），不再限制在同一个
+      // 单元库内：同一个 uid 出现在哪几个基础库，就把那几个库的作品并起来。
+      // 手动挂载/拆分面板已从界面移除，这里不再看 `m.groups`。
+      if (m.items.length < 2) return base;
       for (final it in m.items) {
         if (it.lib.isNotEmpty) seen.add(it.lib);
       }
@@ -20594,15 +20521,9 @@ class _AuthorPageState extends State<AuthorPage> {
     return Scaffold(
       appBar: AppBar(title: Text('@${widget.name}'), actions: [
         const HomeAction(),
-        // owner 2026-11-25：作者文件夹挂载入口放在作者主页（不是单元库页）。
-        // 挂载是作者维度的事：打开某人才看得到他分布在哪些库/文件夹。
-        // 单个库的作者也可能需要并入别处，所以不受 loading/多选状态限制。
-        IconButton(
-          key: const ValueKey('author-mount-btn'),
-          tooltip: '作者文件夹挂载（这个作者在哪些库/文件夹）',
-          icon: const Icon(Icons.folder_shared_outlined),
-          onPressed: _openAuthorMount,
-        ),
+        // owner 2026-12-05：「你做不好挂载设置就删了吧，自动合并同名」。
+        // 手动挂载/拆分入口已移除：只剩按 uid/同名自动合并这一条规则，
+        // 界面上不再提供会与自动规则打架的手动开关。
         if (loading)
           const SizedBox.shrink()
         else if (selectingWorks) ...[
