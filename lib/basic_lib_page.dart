@@ -990,7 +990,16 @@ class _BasicLibPageState extends State<BasicLibPage>
                 final name = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
                 final sub = _kindsLabel(a);
                 final scheme = Theme.of(c).colorScheme;
-                return Material(
+                // 管理态·作者维度的选中标识：与作品网格的 `picked` 同一判据
+                // （集合里有没有这个名字）、同一组图标/尺寸/颜色，不另立样式。
+                // owner 2026-12-06：「作者卡批量管理选择时没有标识让我知道这张卡
+                // 已经被选中或是没被选中」——此前点卡只静默改集合，卡片本身
+                // 没有任何变化。非管理态一个像素都不变。
+                final picked = managing &&
+                    manageAuthors &&
+                    name.isNotEmpty &&
+                    selectedAuthors.contains(name);
+                final card = Material(
                   color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
                   // 与作者总览卡同一个圆角（`card_metrics.kCardRadius`），
                   // 此前这里是第三份字面量 12。
@@ -1094,6 +1103,24 @@ class _BasicLibPageState extends State<BasicLibPage>
                     ),
                   ),
                 );
+                return Stack(children: [
+                  card,
+                  // 角标叠在卡片上、不接收点击（与作品卡同一个位置与尺寸）。
+                  if (managing && manageAuthors)
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: IgnorePointer(
+                        child: Icon(
+                          picked
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 20,
+                          color: picked ? kStatusOk : Colors.white70,
+                        ),
+                      ),
+                    ),
+                ]);
               },
             ),
             if (hasIndexBar)
