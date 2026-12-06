@@ -8155,8 +8155,15 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       subtitle: Text('$id · ${_libSummary(sid, id, cfgOfLib)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: 11, color: failed ? kStatusWarn : null)),
+          // L14 第二百一十二出口：这一行是 `/爬虫设置` 每张库卡的第二行，
+          // `id · <频率> · 脚本 N 个`。`N` 随服务端在该库根生成/删除模板脚本
+          // 而变（`9 个 → 10 个`），整行还要跟着「读取失败/频率」重排。
+          // 比例字形下位数一变，「个」与后面整段右侧留白就横挪；同一页的
+          // 分节副标题（第二十三出口）、页头聚合读数（第二十九出口）
+          // 都已走唯一出口，这一行是同一规则的漏抄。只换字体特性，
+          // 11px 与两种状态色（kStatusWarn / 默认）原样。
+          style: withTabularNumerals(
+              TextStyle(fontSize: 11, color: failed ? kStatusWarn : null))),
       trailing: PopupMenuButton<String>(
         onSelected: (v) async {
           if (v == 'crawler') {
