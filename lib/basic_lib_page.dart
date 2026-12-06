@@ -1075,13 +1075,20 @@ class _BasicLibPageState extends State<BasicLibPage>
                           Text('${formatCount(intOf(a['works']))} 作品',
                               style: withTabularNumerals(const TextStyle(
                                   fontSize: 9.5, color: Colors.grey))),
+                          // L14 第二百一十九出口：作者卡最底一行的类型分布
+                          // （`视频 12 · 图文 3 · 合集 1`，读数入口 `_kindsLabel`）。
+                          // 它紧贴在上一行的作品数（第二百零一出口，已等宽）下面，
+                          // 同一张居中卡片、同一字号同一颜色：作者新增/清理作品后
+                          // `9 → 10`、`999 → 1k` 位数一变，这一行的字符格宽度跟着变，
+                          // 与上一行的数字列对不齐，整张卡的右端一起抖。
+                          // 只换字体特性，9.5px / grey 与文案、读数入口一字未动。
                           if (sub.isNotEmpty)
                             Text(sub,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                    fontSize: 9.5, color: Colors.grey)),
+                                style: withTabularNumerals(const TextStyle(
+                                    fontSize: 9.5, color: Colors.grey))),
                         ],
                       ),
                     ),
