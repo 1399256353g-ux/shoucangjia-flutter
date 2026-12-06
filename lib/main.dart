@@ -9692,11 +9692,18 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                               subtitle: Text(
                                   rankDetailLine(
                                       plays: r.plays, drops: r.drops),
-                                  style: TextStyle(
+                                  // L14 第二百一十四出口：各库榜明细行
+                                  // `播放 2000 · 水滴 4` 两处都是会变的读数，
+                                  // 每次统计刷新整行重写（`999→1000`、`9→10`）。
+                                  // 比例字形下位数一变，后面的「· 水滴」起点就
+                                  // 横挪；同一行的分数格子（第三出口）已走唯一
+                                  // 出口。只换字体特性，10px / onSurfaceVariant
+                                  // 原样保留。
+                                  style: withTabularNumerals(TextStyle(
                                       fontSize: 10,
                                       color: Theme.of(context)
                                           .colorScheme
-                                          .onSurfaceVariant)),
+                                          .onSurfaceVariant))),
                               trailing: RankScoreCell(
                                   label: rankMetricLabel(metric),
                                   value: score,
@@ -9992,10 +9999,15 @@ class AuthorRankTile extends StatelessWidget {
         // 压成同一个读数。它不是「同一读数两处写法」，是另一个用途。
         //
         // 顺序与右侧分数格子统一：类型在前、数字在后（`rank_metric.dart`）。
+        // L14 第二百一十四出口：作者榜明细行（`播放 2000 · 水滴 4 · 作品 3`）
+        // 三项都是会变的读数，切排序键/刷新统计都整行重写。比例字形下
+        // `999→1000`、`9→10` 位数一变，后面两项与分隔符的起点就横挪。
+        // 右侧分数格子（第三出口）早已等宽，同一行左边却在跳，是同一规则
+        // 的漏抄；各库榜那行一并收口。只换字体特性，10px / 颜色原样。
         Text(rankDetailLine(plays: plays, drops: drops, works: works),
-            style: TextStyle(
+            style: withTabularNumerals(TextStyle(
                 fontSize: 10,
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                color: Theme.of(context).colorScheme.onSurfaceVariant))),
       ]),
       // 分数格子宽度固定、类型在上数字在下：切指标时数字不左右挪
       // （此前 `💧 4` 与 `2000` 宽度不同，整列数字对不齐）。
