@@ -1714,7 +1714,14 @@ class _BasicLibPageState extends State<BasicLibPage>
                         : () => widget.onPlay!(filtered, i)),
               ),
               // 管理态的选中角标（点整张卡即切换，不遮住卡片点击面）。
-              if (managing)
+              //
+              // 只在**作品维度**出现：作者维度下作品维度的选中集合已被清空
+              // （`basic-manage-dim-authors` 里 `selectedIds.clear()`），点作品卡
+              // 也仍是播放、不进选择。此前这里只判 `managing`，切到作者维度后
+              // 每张作品卡都顶着「未选中」空心圈，看着像能点选、点下去却开始
+              // 播放——与作者卡（`managing && manageAuthors` 才画角标）不一致。
+              // 判据与 `picked` 同一个条件，只画在真正可选的维度上。
+              if (managing && !manageAuthors)
                 Positioned(
                   top: 4,
                   right: 4,
