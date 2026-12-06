@@ -43,7 +43,13 @@ class AuthorFilterBar extends StatelessWidget {
                   height: 14,
                   child: InlineSpinner())
               : const Icon(Icons.filter_alt_outlined, size: 16),
-          label: Text(filter.isActive ? '筛选 ${filter.activeCount}' : '筛选'),
+          // L14 第二百一十五出口：按钮文案里的已选条件数（`筛选 3`）。
+          // 每勾/取消一个筛选项就重写一次，`9→10` 位数一变按钮就变宽，
+          // 紧跟其后的摘要文字与右侧「清空筛选」按钮一起横挪；同一行
+          // 右侧摘要（第十八出口）早已走唯一出口，这一处是漏抄。
+          // 只换字体特性，字号/颜色继续由按钮主题给。
+          label: Text(filter.isActive ? '筛选 ${filter.activeCount}' : '筛选',
+              style: withTabularNumerals(const TextStyle())),
           style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
         ),
         const SizedBox(width: 8),

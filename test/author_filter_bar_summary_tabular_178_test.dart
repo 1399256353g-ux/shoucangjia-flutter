@@ -35,7 +35,12 @@ void main() {
     });
 
     test('11px 与 onSurfaceVariant 是已认可现状，不得顺手改', () {
-      final hit = src.indexOf('withTabularNumerals(');
+      // 第二百一十五批：同一文件里「筛选 N」按钮也走同一出口，它排在本行之前。
+      // 这里原本取**文件里第一个** withTabularNumerals，等于把「摘要那一处」
+      // 绑在「全文件唯一一处」上；按本条契约的本意改成就近取摘要写法之后那一处。
+      final summaryHit = src.indexOf('filter.isActive ? (summary ?? filter.summary()) : hint');
+      expect(summaryHit, greaterThan(0), reason: '摘要写法变了，测试需同步更新');
+      final hit = src.indexOf('withTabularNumerals(', summaryHit);
       expect(hit, greaterThan(0));
       final tail = src.substring(hit, (hit + 300).clamp(0, src.length));
       expect(tail.contains('fontSize: 11'), isTrue);
