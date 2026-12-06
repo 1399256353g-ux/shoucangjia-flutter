@@ -20601,13 +20601,18 @@ class _AuthorPageState extends State<AuthorPage> {
                     basicIds: _libs,
                     works: works.length,
                   ),
-                  // 跨库同名作者合并：多库时才提示「来自 N 个库」。
+                  // 跨库合并作者：多库时才提示「来自 N 个库」。
+                  //
+                  // owner 2026-12-06：「主页词条下面的合并作者介绍改为
+                  // 同uid作者已合并，可按基础库分类显示作品」。
+                  // 合并依据是 uid（不是同名）——文案必须说同一件事，
+                  // 否则用户会以为改了名就会拆开。
                   if (authorSourceSummary(_libs).isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         '${authorSourceSummary(_libs)}'
-                        ' · 同名作者已合并 · 可按库里作品分开看',
+                        ' · 同 UID 作者已合并 · 可按基础库分类显示作品',
                         key: const ValueKey('author-merge-hint'),
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
