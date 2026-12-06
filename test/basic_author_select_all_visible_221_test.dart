@@ -41,7 +41,7 @@ void main() {
     });
 
     test('可见名单只来自 _shownAuthors（与卡片同一个 getter）', () {
-      final top = src.indexOf('Widget _manageBar({required bool authorsDim})');
+      final top = src.indexOf('Widget _manageBar()');
       expect(top, greaterThan(0));
       final body = window(src, top, 1400);
       expect(body.contains('for (final a in _shownAuthors) _authorNameOf(a)'),

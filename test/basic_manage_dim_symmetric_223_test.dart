@@ -10,6 +10,10 @@
 // 本批只补一句 `_tabs.index = 0`：与作者按钮的 `_tabs.index = 1` 互为镜像，
 // 不改点击行为、不改选中集合语义、不改删除链、非管理态零像素变化。
 //
+// 后续（第 224 批）把 `manageAuthors` 收敛为 `_tabs.index == 1` 的只读
+// getter：两个按钮不再各写一份维度状态，对称性由此成为结构保证。本测试的
+// 断言随之改为「按钮只切页」，「维度 = 标签页」由 224 批的契约覆盖。
+//
 // 只断言源码事实（不截图、不启页面、不碰媒体）。
 import 'dart:io';
 
@@ -33,7 +37,8 @@ void main() {
       final works = src.indexOf("ValueKey('basic-manage-dim-works')");
       expect(works, greaterThan(0), reason: '作品维度按钮不见了，测试需同步更新');
       final body = window(src, works, 700);
-      expect(body.contains('manageAuthors = false'), isTrue);
+      expect(body.contains('manageAuthors ='), isFalse,
+          reason: '维度已由标签页推出（第 224 批），按钮不得再另存一份状态');
       expect(body.contains('_tabs.index = 0'), isTrue,
           reason: '切回作品维度必须把页面切回作品页，否则眼前是选不了的作者卡');
     });
@@ -42,7 +47,8 @@ void main() {
       final authors = src.indexOf("ValueKey('basic-manage-dim-authors')");
       expect(authors, greaterThan(0));
       final body = window(src, authors, 700);
-      expect(body.contains('manageAuthors = true'), isTrue);
+      expect(body.contains('manageAuthors ='), isFalse,
+          reason: '两维对称：都不再写独立状态');
       expect(body.contains('_tabs.index = 1'), isTrue,
           reason: '作者维度的跳页行为不得被本轮改动带偏');
     });

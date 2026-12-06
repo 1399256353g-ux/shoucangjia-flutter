@@ -376,7 +376,14 @@ class _BasicLibPageState extends State<BasicLibPage>
   final Set<String> selectedAuthors = <String>{};
 
   /// 当前管理的是哪一维：作品 / 作者。
-  bool manageAuthors = false;
+  ///
+  /// 维度不再另存一份可变状态，直接由标签页决定：管理条挂在两个标签页
+  /// **之上**，用户既能点管理条上的两个按钮，也能直接点/左右滑 Tab。
+  /// 此前 `manageAuthors` 是独立字段，只有那两个按钮会写它——直接切 Tab
+  /// 时页面已经换了，管理条却还按旧维度计数、全选、删除，作用在另一维的
+  /// 选中集合上（第 223 批只修了按钮那一条路径）。现在只有一个来源，
+  /// 管理条与眼前卡片不可能再对不上。
+  bool get manageAuthors => _tabs.index == 1;
   bool batchBusy = false;
 
   /// 「卡片快速刷新」第 4 步：本库索引被重建后，作品/作者都回到第一页重拉。
@@ -445,9 +452,24 @@ class _BasicLibPageState extends State<BasicLibPage>
     _loadAuthorStats();
   }
 
-  /// 作者 tab 切进来时才预热：停在作品页时不必先占解码额度。
+  /// 标签页变化：管理条维度由标签页决定（`manageAuthors`），所以这里
+  /// 必须重建；同时清掉「离开的那一维」的选中集合，与原来两个维度按钮的
+  /// 语义一致（切维度不带走上一维的勾选）。
+  ///
+  /// 管理按钮退出管理态时清空的两个集合不变；这里只在管理态下做事，
+  /// 非管理态零副作用。
   void _onTabChanged() {
-    if (_tabs.index == 1) _scheduleAuthorPrefetch();
+    if (_tabs.index == 1) {
+      _scheduleAuthorPrefetch();
+    }
+    if (!managing) return; // 非管理态：管理条不存在，标签页切换本身就会重建页面。
+    setState(() {
+      if (_tabs.index == 1) {
+        selectedIds.clear();
+      } else {
+        selectedAuthors.clear();
+      }
+    });
   }
 
   /// 三份数据（作者列表 / `av` / 兜底图）任一到手都可能补齐首屏头像，
@@ -928,7 +950,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       // 此前它写在 `_worksView()` 里，切到「作者」页后整条消失——看不到
       // 已选数量、也没有删除按钮，作者维度等于做不了。
       body: Column(children: [
-        if (managing) _manageBar(authorsDim: manageAuthors),
+        if (managing) _manageBar(),
         Expanded(
           child: TabBarView(
             controller: _tabs,
@@ -1404,7 +1426,7 @@ class _BasicLibPageState extends State<BasicLibPage>
   //
   // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」
   // 「删除合并作者时，可选择删一处基础库还是删全部，删除有二次确认」。
-  Widget _manageBar({required bool authorsDim}) {
+  Widget _manageBar() {
     final n = manageAuthors ? selectedAuthors.length : selectedIds.length;
     // 「共 N 个」与「全选」都按**当前可见**名单算：作品维度一直用 `filtered`
     // （类型筛选后的可见列表），作者维度此前直接拿 `authors`——作者搜索框
@@ -1426,14 +1448,11 @@ class _BasicLibPageState extends State<BasicLibPage>
         child: Row(children: [
           TextButton(
             key: const ValueKey('basic-manage-dim-works'),
+            // 维度由标签页决定（见 `manageAuthors`），这里只切页 + 清掉
+            // 另一维的选中集合；切页后管理条与卡片自动同维。
             onPressed: manageAuthors
                 ? () => setState(() {
-                      manageAuthors = false;
                       selectedAuthors.clear();
-                      // 与「作者」按钮对称：切回作品维度必须把标签页切回
-                      // 「作品」。此前只清了选中集合，页面仍停在作者页——
-                      // 管理条写着「共 N 个」可点选，眼前的作者卡却全部
-                      // 不可选（点一下是打开作者主页），看起来像管理坏了。
                       _tabs.index = 0;
                     })
                 : null,
@@ -1448,11 +1467,8 @@ class _BasicLibPageState extends State<BasicLibPage>
             onPressed: manageAuthors
                 ? null
                 : () => setState(() {
-                      manageAuthors = true;
                       selectedIds.clear();
-                      // 切到「作者」维度必须同时把标签页切到「作者」：
-                      // 否则页面还停在「作品」页，作者卡根本看不见，
-                      // 计数写着「共 N 个」却没有任何可点选的项。
+                      // 管理条维度跟着标签页走：切到「作者」页就是作者维度。
                       _tabs.index = 1;
                     }),
             child: Text('作者',
