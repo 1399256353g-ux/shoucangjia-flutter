@@ -178,9 +178,11 @@ void main() {
           .contains('readPrefStringList('), isTrue);
       expect(_code('lib/folder_structure_page.dart')
           .contains('savePrefStringList('), isTrue);
-      final main = _code('lib/main.dart');
-      expect(main.contains('readPrefStringList('), isTrue);
-      expect(main.contains('savePrefStringList('), isTrue);
+      // 0.9.545：不感兴趣集合的读写搬到了 `hidden_works.dart`（main 只调用），
+      // 第三个调用点随之换文件——判据仍是「列表偏好只有一个读写入口」。
+      final hidden = _code('lib/hidden_works.dart');
+      expect(hidden.contains('readPrefStringList('), isTrue);
+      expect(hidden.contains('savePrefStringList('), isTrue);
     });
   });
 
@@ -196,7 +198,9 @@ void main() {
       // 0.9.381：三把本机偏好键（含这一把）搬到了 `lib/pref_keys.dart` 的
       // 同一处，`main` 只 import 转发——「只有一份」的判定从「只写在 main」
       // 改为「只写在 pref_keys」，仍然只有一份。
-      expect(_code('lib/main.dart').contains('kHiddenWorksPrefsKey'), isTrue);
+      // 0.9.545：键的**使用**也搬到了 hidden_works（main 只调用 store）。
+      expect(_code('lib/hidden_works.dart').contains('kHiddenWorksPrefsKey'),
+          isTrue);
       expect(_code('lib/pref_keys.dart')
           .contains('const String kHiddenWorksPrefsKey = \'hidden_works_v1\''), isTrue);
     });

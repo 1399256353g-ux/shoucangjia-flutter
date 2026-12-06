@@ -20,7 +20,6 @@ import 'package:window_manager/window_manager.dart';
 
 import 'api_timeout.dart';
 import 'api_url.dart';
-import 'pref_keys.dart' show kHiddenWorksPrefsKey;
 import 'basic_auth.dart';
 import 'rank_medal.dart';
 import 'time_labels.dart';
@@ -136,6 +135,7 @@ import 'unit_library_view.dart';
 import 'header_collapse.dart';
 import 'work_card.dart';
 import 'work_key.dart';
+import 'hidden_works.dart';
 import 'multi_server.dart';
 import 'meta_source.dart';
 import 'node_key.dart';
@@ -234,6 +234,8 @@ Future<void> main() async {
   }
   // 作者头像索引：卡片、作者主页、播放页共用同一份兜底数据。
   ensureAuthorAvatarsLoaded();
+  // 本机「不感兴趣」集合：列表装配只读内存态，进页面前先载入一次。
+  unawaited(ensureHiddenWorksLoaded());
   perf.step('crash_guard');
   MediaKit.ensureInitialized();
   perf.step('media_kit');
@@ -5473,10 +5475,10 @@ class CustomizationHubPage extends StatelessWidget {
 /// 读写入口（`readPrefStringList` / `savePrefStringList`），不直接碰 sp。
 /// 放在设置页同级的文件作用域（不在播放页 State 里），设置页才能调用。
 Future<int> clearHiddenWorks() async {
-  final list = await readPrefStringList(kHiddenWorksPrefsKey);
-  if (list.isEmpty) return 0;
-  await savePrefStringList(kHiddenWorksPrefsKey, const <String>[]);
-  return list.length;
+  await ensureHiddenWorksLoaded();
+  final n = hiddenWorks.value.length;
+  if (n == 0) return 0;
+  return clearHiddenWorksStore();
 }
 
 /// 0.9.394：「已隐藏的作品」清空入口（本机偏好，不碰服务端）。
@@ -11924,6 +11926,16 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   /// 乱序模式下的目标下标；按当前作品在乱序序列里的位置前后移动。
+  /// 上一条/下一条的同一判据：能播，且不在本机隐藏集合里。
+  ///
+  /// 隐藏集合是唯一可读源（`hidden_works.dart`），这里不再自己维护一份。
+  bool _canPlayIndex(int i) {
+    final w = _workAt(i);
+    if (!workPlayable(w)) return false;
+    return !isWorkHidden(
+        lib: _libFor(w), id: '${(w is Map ? w['id'] : null) ?? ''}');
+  }
+
   int _shuffleTarget(int delta) {
     final n = widget.works.length;
     if (n <= 1) return -1;
@@ -11941,7 +11953,7 @@ class _PlayerPageState extends State<PlayerPage>
     for (var k = 0; k < order.length; k++) {
       pos = (pos + delta + order.length) % order.length;
       final idx = order[pos];
-      if (workPlayable(_workAt(idx))) return idx;
+      if (_canPlayIndex(idx)) return idx;
     }
     return -1;
   }
@@ -12003,8 +12015,8 @@ class _PlayerPageState extends State<PlayerPage>
       vsync: this,
       duration: const Duration(milliseconds: kOverlayAnimMs),
       value: 1);
-  // 本机「不感兴趣」集合（键 `kHiddenWorksPrefsKey`，刷新列表后不再出现）。
-  final Set<String> _hiddenKeys = <String>{};
+  // 本机「不感兴趣」集合不在这里：唯一源是 `hidden_works.dart`
+  // （本文件此前只写不读，点完照常出现）。
   // P0 §3：进度条是否处于「按住/拖动」态（与拖动 seek 合并为一次按下）。
   bool _seeking = false;
   double speed = 1.0;
@@ -13789,7 +13801,7 @@ class _PlayerPageState extends State<PlayerPage>
             current: base,
             count: widget.works.length,
             step: delta,
-            playable: (i) => workPlayable(_workAt(i)));
+            playable: (i) => _canPlayIndex(i));
     if (target < 0 || target == base) {
       // A2：最后一条再往后走时向来源页续拉新一批，成功后重试一次。
       if (delta > 0 &&
@@ -13938,12 +13950,10 @@ class _PlayerPageState extends State<PlayerPage>
       _toast('缺少作品标识，无法隐藏');
       return;
     }
-    setState(() => _hiddenKeys.add(key));
+    // 唯一读写源：内存集合与落盘都在 hidden_works（列表装配处订阅它）。
+    await hideWork(lib: _libFor(w), id: '${(w is Map ? w['id'] : null) ?? ''}');
+    if (mounted) setState(() {});
     _toast('已隐藏该作品');
-    // 列表偏好只有一个读写入口；读-改-写不再自己拿 sp。
-    final list = <String>{...await readPrefStringList(kHiddenWorksPrefsKey)}
-      ..add(key);
-    await savePrefStringList(kHiddenWorksPrefsKey, list.toList());
     if (mounted && cur < widget.works.length - 1) _step(1);
   }
 
@@ -21384,8 +21394,31 @@ class _WorkGridState extends State<WorkGrid> {
   @override
   void initState() {
     super.initState();
-    _shown = initialGridCount(widget.works.length);
+    // 本机「不感兴趣」集合是唯一可读源（`hidden_works.dart`）：集合一变，
+    // 本网格立刻重排，而不是等下次进页面。
+    hiddenWorks.addListener(_onHiddenChanged);
+    _shown = initialGridCount(_visible.length);
     _scroll.addListener(_maybeLoadMore);
+  }
+
+  void _onHiddenChanged() {
+    if (!mounted) return;
+    setState(() {
+      _shown = initialGridCount(_visible.length);
+      _prefetchedFor = null;
+    });
+    _schedulePrefetch();
+  }
+
+  /// 装配出口：本机已隐藏的作品在这里一次性去掉（`hidden_works` 唯一实现）。
+  List<dynamic> get _visible =>
+      filterWorksHidden(widget.works, libOf: _libFor);
+
+  @override
+  void dispose() {
+    hiddenWorks.removeListener(_onHiddenChanged);
+    _disposeScrollIfOwned();
+    super.dispose();
   }
 
   @override
@@ -21410,7 +21443,7 @@ class _WorkGridState extends State<WorkGrid> {
         _shown = initialGridCount(widget.works.length);
       }
     }
-    if (_shown > widget.works.length) _shown = widget.works.length;
+    if (_shown > _visible.length) _shown = _visible.length;
     _schedulePrefetch();
   }
 
@@ -21420,7 +21453,7 @@ class _WorkGridState extends State<WorkGrid> {
   /// （同 `withImageWidth` URL + 同 `ResizeImage` 宽度），缓存键一致才命中。
   void _schedulePrefetch() {
     if (!mounted) return;
-    final works = widget.works;
+    final works = _visible;
     if (works.isEmpty || identical(_prefetchedFor, works)) return;
     // 尺寸未知（首帧还没经过 `LayoutBuilder`）时先不预热，也不记「已预热」：
     // 否则会用窗口尺寸顶替一次，再也不会被纠正。
@@ -21432,7 +21465,7 @@ class _WorkGridState extends State<WorkGrid> {
   }
 
   void _prefetchFirstScreen() {
-    final works = widget.works;
+    final works = _visible;
     if (works.isEmpty) return;
     // 网格尺寸未知（首帧前）不预热：拿窗口尺寸顶替一次就会多拉一整行，
     // 而且 `_prefetchedFor` 已经记下「这份列表预热过了」，再也不会被纠正。
@@ -21474,15 +21507,13 @@ class _WorkGridState extends State<WorkGrid> {
     );
   }
 
-  @override
-  void dispose() {
+  void _disposeScrollIfOwned() {
     if (_ownsScroll) _scroll.dispose();
-    super.dispose();
   }
 
   void _maybeLoadMore() {
     if (!_scroll.hasClients) return;
-    if (_shown >= widget.works.length) {
+    if (_shown >= _visible.length) {
       widget.onEndReached?.call();
       return;
     }
@@ -21491,7 +21522,7 @@ class _WorkGridState extends State<WorkGrid> {
         pixels: p.pixels,
         maxScrollExtent: p.maxScrollExtent,
         viewportDimension: p.viewportDimension)) {
-      setState(() => _shown = nextGridCount(_shown, widget.works.length));
+      setState(() => _shown = nextGridCount(_shown, _visible.length));
     }
   }
 
@@ -21506,7 +21537,7 @@ class _WorkGridState extends State<WorkGrid> {
   }
 
   Widget _buildGrid(BuildContext context) {
-    final works = widget.works;
+    final works = _visible;
     if (works.isEmpty) {
       return const Center(
           child: Text('暂无作品', style: TextStyle(color: Colors.grey)));

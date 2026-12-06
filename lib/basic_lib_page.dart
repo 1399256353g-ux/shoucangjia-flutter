@@ -28,6 +28,7 @@ import 'stable_order.dart';
 import 'media_priority.dart';
 import 'scroll_decode.dart';
 import 'work_card.dart';
+import 'hidden_works.dart';
 import 'work_forms.dart';
 import 'work_cover.dart';
 import 'author_grade.dart';
@@ -420,6 +421,7 @@ class _BasicLibPageState extends State<BasicLibPage>
     // 挂载分组在别的页面被改过时，本页握着的作者列表就是旧的——
     // 订阅全局信号，一响就重新取作者（分组决定「谁和谁算一个人」）。
     mountRevision.addListener(_onMountChanged);
+    hiddenWorks.addListener(_onHiddenWorksChanged);
     _libRev.value = LibDataRevision.revisionOf(widget.basic.id);
     _loadAuthors();
     _loadAvatars();
@@ -430,6 +432,7 @@ class _BasicLibPageState extends State<BasicLibPage>
   @override
   void dispose() {
     mountRevision.removeListener(_onMountChanged);
+    hiddenWorks.removeListener(_onHiddenWorksChanged);
     LibDataRevision.listenable(widget.basic.id)
         .removeListener(_onLibDataChanged);
     _tabs.removeListener(_onTabChanged);
@@ -440,6 +443,15 @@ class _BasicLibPageState extends State<BasicLibPage>
     _authorSearch.dispose();
     _tabs.dispose();
     super.dispose();
+  }
+
+  /// 本机隐藏集合变了（播放页点了「不感兴趣」）：清缓存重排作品网格。
+  void _onHiddenWorksChanged() {
+    if (!mounted) return;
+    setState(() {
+      _filteredCache = null;
+      _pruneSelectionToVisible();
+    });
   }
 
   /// 挂载分组变了（别的页面刚改过）：重取作者列表与头像。
@@ -1820,8 +1832,12 @@ class _BasicLibPageState extends State<BasicLibPage>
   /// build 与首屏预热只读缓存，避免每次重排整张列表（基础库上千件）。
   List<dynamic>? _filteredCache;
 
-  List<dynamic> get filtered => _filteredCache ??=
-      sortWorks(filterWorksByType(works, _typeFilter), _sortMode);
+  /// 本机「不感兴趣」的作品在这里一次性去掉（唯一实现见 `hidden_works`）；
+  /// 隐藏集合一变就清缓存重排，不等下次进页面。
+  List<dynamic> get filtered => _filteredCache ??= sortWorks(
+      filterWorksHidden(filterWorksByType(works, _typeFilter),
+          libOf: (w) => widget.basic.id),
+      _sortMode);
 
   /// 类型菜单里的读数：全量口径优先，索引不可用时退回已载入条数。
   int _countOf(String type) => _typeCountsFull.isNotEmpty

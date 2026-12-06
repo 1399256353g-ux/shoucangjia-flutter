@@ -125,13 +125,19 @@ void main() {
 
   group('项 3 · 已隐藏作品可撤销', () {
     test('源码：清理走统一读写入口，不直接碰 sp', () {
+      // 0.9.545：读写与内存态收到 `hidden_works.dart`（此前只写不读，
+      // 隐藏了也不消失）。main 的清理入口只调用它，不自己拿 sp。
       final src = File('lib/main.dart').readAsStringSync();
       final f = src.substring(
-          src.indexOf('Future<int> clearHiddenWorks()'), src.indexOf('Future<void> _confirmClearHiddenWorks'));
-      expect(f.contains('readPrefStringList(kHiddenWorksPrefsKey)'), isTrue);
-      expect(f.contains('savePrefStringList(kHiddenWorksPrefsKey'), isTrue);
+          src.indexOf('Future<int> clearHiddenWorks()'),
+          src.indexOf('Future<void> _confirmClearHiddenWorks'));
+      expect(f.contains('clearHiddenWorksStore()'), isTrue);
       expect(f.contains('SharedPreferences'), isFalse);
       expect(f.contains('getInstance'), isFalse);
+      final store = File('lib/hidden_works.dart').readAsStringSync();
+      expect(store.contains('readPrefStringList(kHiddenWorksPrefsKey)'), isTrue);
+      expect(store.contains('savePrefStringList(kHiddenWorksPrefsKey'), isTrue);
+      expect(store.contains('getInstance'), isFalse);
     });
 
     test('源码：设置页有入口且写入键只有一处定义', () {
