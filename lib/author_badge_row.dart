@@ -71,6 +71,9 @@ class BadgeChipSpec {
 ///  - 常态只显示媒体库 + 单元库两级（层级一眼可辨，不占地方）
 ///  - 有基础库词条时，末尾给一个小展开键（`▾N`）
 ///  - 点媒体库词条同样展开全部下级（两种入口，任一都能看到全部）
+///  - 展开后同一位置换成「收起」键（`▴N`）：此前只进不出，展开完没有任何
+///    办法折回常态，只能等换作品自动重置（owner 2026-12-07：词条只有展开
+///    没有隐藏按钮）
 class CollapsibleBadgeWrap extends StatefulWidget {
   final List<BadgeChipSpec> chips;
   final WrapAlignment alignment;
@@ -188,20 +191,32 @@ class _CollapsibleBadgeWrapState extends State<CollapsibleBadgeWrap> {
                   maxWidth: widget.chipMaxWidth,
                 ),
         if (hasHidden)
-          _BadgeExpandChip(count: hiddenCount, onTap: _expand),
+          _BadgeToggleChip(count: hiddenCount, expanded: false, onTap: _expand)
+        else if (canFold)
+          _BadgeToggleChip(
+            count: basics.length,
+            expanded: true,
+            onTap: () => setState(() => _expanded = false),
+          ),
       ],
     );
   }
 }
 
-/// 折叠时在末尾显示的小展开键：`▾N`。
+/// 折叠/展开键：折叠态 `▾N`，展开态 `▴N`。
 ///
 /// 尺寸比词条更小、无底纹，避免它自己被当成一个「词条」参与层级辨识。
-class _BadgeExpandChip extends StatelessWidget {
+/// 两个方向共用同一套几何，切换时这一格不跳尺寸，卡片高度不重算。
+class _BadgeToggleChip extends StatelessWidget {
   final int count;
+  final bool expanded;
   final VoidCallback onTap;
 
-  const _BadgeExpandChip({required this.count, required this.onTap});
+  const _BadgeToggleChip({
+    required this.count,
+    required this.expanded,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -212,9 +227,9 @@ class _BadgeExpandChip extends StatelessWidget {
     final fg = Theme.of(context).colorScheme.onSurface;
     return Semantics(
       button: true,
-      label: '展开 $count 个基础库词条',
+      label: expanded ? '收起 $count 个基础库词条' : '展开 $count 个基础库词条',
       child: InkWell(
-        key: const ValueKey('badge-expand'),
+        key: ValueKey(expanded ? 'badge-collapse' : 'badge-expand'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(kEntryRadius),
         // owner 2026-11-29：「那个展开剩余词条的小按钮统一成和词条一样的        // 宽度形状大小」。展开键改成与词条**同一套几何**：同一圆角/内边距/边框
@@ -238,7 +253,8 @@ class _BadgeExpandChip extends StatelessWidget {
                   width: LibraryBadge.styleFor(LibEntryKind.basic).borderWidth),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.expand_more, size: 11, color: fg.withValues(alpha: 0.75)),
+              Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 11, color: fg.withValues(alpha: 0.75)),
               Text('$count',
                   style: TextStyle(
                       fontSize: 9,
