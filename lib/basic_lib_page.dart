@@ -1430,6 +1430,11 @@ class _BasicLibPageState extends State<BasicLibPage>
                 ? () => setState(() {
                       manageAuthors = false;
                       selectedAuthors.clear();
+                      // 与「作者」按钮对称：切回作品维度必须把标签页切回
+                      // 「作品」。此前只清了选中集合，页面仍停在作者页——
+                      // 管理条写着「共 N 个」可点选，眼前的作者卡却全部
+                      // 不可选（点一下是打开作者主页），看起来像管理坏了。
+                      _tabs.index = 0;
                     })
                 : null,
             child: Text('作品',
