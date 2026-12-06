@@ -52,6 +52,7 @@ import 'author_index.dart'
         authorGroupStarts,
         authorIndexBarVisible,
         authorIndexLetters,
+        authorMatchesQuery,
         kAuthorGridPagePadding,
         kAuthorIndexBarWidth;
 import 'author_letter_bar.dart';
@@ -10086,6 +10087,15 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   Map<String, Set<String>> authorTypes = {};
   String sort = 'plays';
 
+  /// 作者名本地过滤（不发请求）。
+  ///
+  /// owner 2026-12-07（清单 2-4）：作者总览要能查找。基础库页作者 tab
+  /// 早已有搜索条，总览页却只能靠右侧首字母索引一页页滚——上千位作者时
+  /// 等于没有入口。判定复用 `authorMatchesQuery`（全角折叠、忽略首部 `@`），
+  /// 与基础库页同一口径，不另写一套匹配。
+  final TextEditingController _queryCtl = TextEditingController();
+  String _query = '';
+
   /// 作者网格自己的可用尺寸（0.9.300）。
   ///
   /// 此前首屏头像预热用 `MediaQuery.size`（整个窗口），而网格上压着
@@ -10172,6 +10182,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     authorFilter.removeListener(_rebuildForFilter);
     syncTimer?.cancel();
     _scroll.removeListener(_maybeLoadMore);
+    _queryCtl.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -10870,6 +10881,26 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     authorFilter.apply(res);
   }
 
+  /// 搜索词变化：重算可见列表并回到顶部。
+  ///
+  /// 与基础库页作者 tab 一样是**本地过滤**，不额外发请求；分页、首字母索引、
+  /// 头像预热全部读 `_ordered`，所以只在这里重算一次即可。
+  void _setQuery(String v) {
+    if (v == _query) return;
+    setState(() {
+      _query = v;
+      _applyOrder();
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _prefetchAvatars();
+  }
+
+  void _clearQuery() {
+    if (_query.isEmpty) return;
+    _queryCtl.clear();
+    _setQuery('');
+  }
+
   void _applyOrder({bool resetShown = true}) {
     // 排序键固定为**名字**：右侧首字母索引按名字分组连续排列才有意义，
     // 播放量降序时同一字母的作者散落全表，点 A 滚到的那一格后面又是 Z。
@@ -10878,9 +10909,15 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     // owner 2026-11-30：筛选在这里生效——`_ordered` 就是「筛选后的可见作者」，
     // 下游的分页、首字母索引、头像预热全都读它，不必各改一遍。
     final f = authorFilter.value;
-    final src = f.isActive
-        ? authors.where((e) => _matchesAuthor(e.key, f)).toList()
-        : authors;
+    final q = _query.trim();
+    Iterable<MapEntry<String, Map<String, dynamic>>> base =
+        f.isActive ? authors.where((e) => _matchesAuthor(e.key, f)) : authors;
+    if (q.isNotEmpty) {
+      // 匹配用**显示名**（`_nameOf`）：行键可能带单元库后缀，
+      // 拿它去比会把「同一作者的第二行」漏掉。
+      base = base.where((e) => authorMatchesQuery(_nameOf(e), q));
+    }
+    final src = base.toList(growable: false);
     _ordered = sortAuthorEntries(src,
         metric: _metric,
         works: (e) => intOf(e.value['n']),
@@ -10953,6 +10990,50 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 当前分页实际渲染条数（夹紧到总数）。
   int get _shownLen =>
       _shown <= 0 ? 0 : (_shown > _ordered.length ? _ordered.length : _shown);
+
+  /// 作者搜索框：几何与基础库页作者 tab 同一常量
+  /// （`kBasicAuthorSearchHeight`），两页搜索条不会一高一矮。
+  Widget _queryBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: SizedBox(
+        height: kBasicAuthorSearchHeight,
+        child: TextField(
+          key: const ValueKey('author-overview-search'),
+          controller: _queryCtl,
+          onChanged: _setQuery,
+          textInputAction: TextInputAction.search,
+          style: const TextStyle(fontSize: 12.5),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '搜索作者',
+            hintStyle: const TextStyle(fontSize: 12.5, color: Colors.grey),
+            prefixIcon: const Icon(Icons.search, size: 18),
+            prefixIconConstraints:
+                const BoxConstraints(minWidth: 34, minHeight: 34),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    key: const ValueKey('author-overview-search-clear'),
+                    tooltip: '清除',
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: _clearQuery,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 30, minHeight: 30),
+                  ),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            filled: true,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   String _authorSub(MapEntry<String, Map<String, dynamic>> e) {
     final s = _s(_nameOf(e));
@@ -11084,6 +11165,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           : err != null
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : Column(children: [
+                  _queryBar(),
                   SizedBox(
                     height: 46,
                     child: ListView(
@@ -11155,9 +11237,21 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   ),
                   Expanded(
                     child: _ordered.isEmpty
-                        ? const Center(
-                            child: Text('暂无作者数据',
-                                style: TextStyle(color: Colors.grey)))
+                        ? Center(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                Text(_query.trim().isEmpty ? '暂无作者数据' : '无匹配作者',
+                                    style: const TextStyle(color: Colors.grey)),
+                                if (_query.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  TextButton(
+                                      key: const ValueKey(
+                                          'author-overview-empty-clear'),
+                                      onPressed: _clearQuery,
+                                      child: const Text('清除搜索')),
+                                ],
+                              ]))
                         : Builder(builder: (context) {
                             // 分页渲染：首屏一页（60），滚动到底自动追加；
                             // 卡片固定高度，GridView 自身虚拟化。
