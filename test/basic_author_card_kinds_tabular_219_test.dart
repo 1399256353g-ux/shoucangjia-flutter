@@ -46,11 +46,13 @@ void main() {
           reason: '居中属于已认可现状');
     });
 
-    test('读数入口未改：仍是 _kindsLabel(a)，三段计数格式不变', () {
+    test('读数入口未改：仍是 _kindsLabel(a)，格式由唯一出口拼出', () {
       expect(src.contains('final sub = _kindsLabel(a);'), isTrue);
-      expect(src.contains(r"'视频 $v'"), isTrue);
-      expect(src.contains(r"'图文 $p'"), isTrue);
-      expect(src.contains(r"'合集 $c'"), isTrue);
+      // 0.9.546：卡片不再自己按 `v:`/`p:` 前缀分档（那会把 `p:album` 算成图文），
+      // 分类改由 `typeCountsFromKinds` + `workFilterLabel` 一处产出。
+      // 只断言「走的是那一处」与「仍是 ` · ` 连接」，不再断言局部分支变量。
+      expect(src.contains('typeCountsFromKinds([a])'), isTrue,
+          reason: '类型分类必须与类型筛选菜单同源');
       expect(src.contains("parts.join(' · ')"), isTrue);
     });
 

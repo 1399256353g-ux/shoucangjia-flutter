@@ -868,27 +868,23 @@ class _BasicLibPageState extends State<BasicLibPage>
     }
   }
 
+  /// 作者卡最底一行：类型分布（`视频 12 · 图片 3 · 合集 1`）。
+  ///
+  /// 分类映射**只有一处**：`typeCountsFromKinds` → `workFilterType`。
+  ///
+  /// 此前这里按 `v:` / `p:` 前缀自己分档：`p:album`（图片合集）与
+  /// `p:single`（单图）都被算进「图文」。而同一屏的类型筛选菜单走
+  /// `typeCountsFromKinds`，把前者算成「合集」、后者算成「图片」——
+  /// 同一个作者、同一份 `kinds`，卡片与菜单给出两套互不相等的数。
+  ///
+  /// 现在这张卡只负责排版：顺序取 `workFilterOrder`、文字取
+  /// `workFilterLabel`、计数取 `typeCountsFromKinds([a])`，与菜单同源。
   static String _kindsLabel(Map<String, dynamic> a) {
-    final k = a['kinds'];
-    if (k is! Map || k.isEmpty) return '';
-    int v = 0, p = 0, c = 0;
-    for (final e in k.entries) {
-      final key = '${e.key}';
-      final n = intOf(e.value);
-      if (key.startsWith('v:')) {
-        if (key.endsWith('chapters')) {
-          c += n;
-        } else {
-          v += n;
-        }
-      } else if (key.startsWith('p:')) {
-        p += n;
-      }
-    }
+    final c = typeCountsFromKinds([a]);
+    if (c.isEmpty) return '';
     final parts = <String>[
-      if (v > 0) '视频 $v',
-      if (p > 0) '图文 $p',
-      if (c > 0) '合集 $c',
+      for (final t in workFilterOrder)
+        if ((c[t] ?? 0) > 0) '${workFilterLabel(t)} ${c[t]}',
     ];
     return parts.join(' · ');
   }
