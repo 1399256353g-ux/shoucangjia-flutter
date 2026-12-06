@@ -203,6 +203,24 @@ class WatchProgressStore {
   static Timer? _flush;
   static final Map<String, int> _lastWriteAt = <String, int>{};
 
+  /// 最近一次发出的写入时间戳（毫秒），见 [_nextStamp]。
+  static int _lastStamp = 0;
+
+  /// 单调递增的写入时间戳。
+  ///
+  /// 旧实现直接取 `DateTime.now().millisecondsSinceEpoch`：批量导入、同步清理、
+  /// 同一帧内连续写几条时，这些记录常常落在**同一毫秒**。`pruneWatchProgress`
+  /// 只能退到按 key 排序，于是「刚写进去的那条」可能因为键名靠前被当成最旧淘汰，
+  /// 比它更早写的反而留下——用户看到的就是「刚看过的作品没有记忆」，
+  /// CI 上表现为「超过上限被淘汰的那条，其通知器也一起消失」这一用例偶发失败。
+  /// 这里保证后一次写入的时间戳至少比上一次大 1ms：写入顺序即淘汰顺序。
+  /// 系统时钟回拨时同样成立（不退回旧值）。
+  static int _nextStamp() {
+    final wall = DateTime.now().millisecondsSinceEpoch;
+    _lastStamp = wall > _lastStamp ? wall : _lastStamp + 1;
+    return _lastStamp;
+  }
+
   static Map<String, WatchProgress> get items => Map.unmodifiable(_items);
 
   /// 只加载一次；页面初始化时调用，重复调用安全。
@@ -215,6 +233,10 @@ class WatchProgressStore {
     // 读盘只有 `readPrefString` 一处（缺键 / 读失败都是 null，解析层退化为空表）。
     _items = pruneWatchProgress(
         parseWatchProgress(await readPrefString(kWatchProgressPrefsKey)));
+    // 盘上的最大值接上单调戳，避免重启后新写入的时间戳反而比旧记录小。
+    for (final p in _items.values) {
+      if (p.updatedAt > _lastStamp) _lastStamp = p.updatedAt;
+    }
     revision.value++;
   }
 
@@ -236,7 +258,7 @@ class WatchProgressStore {
   }) {
     final key = watchProgressKey(lib: lib, id: id);
     if (key.isEmpty || positionMs < 0) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nextStamp();
     final prev = _items[key];
     final shouldWrite = force ||
         prev == null ||
@@ -274,7 +296,7 @@ class WatchProgressStore {
       positionMs: dur > 0 ? dur : (prev?.positionMs ?? 0),
       durationMs: dur,
       done: true,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      updatedAt: _nextStamp(),
     );
     _items = pruneWatchProgress(_items);
     _syncAuxMaps();
@@ -337,6 +359,7 @@ class WatchProgressStore {
     _keyRev.clear();
     _loaded = false;
     _lastWriteAt.clear();
+    _lastStamp = 0;
     _flush?.cancel();
     _flush = null;
     revision.value++;
