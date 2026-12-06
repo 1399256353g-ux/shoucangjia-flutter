@@ -7724,12 +7724,19 @@ class _LibraryPageState extends State<LibraryPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          // L14 第二百一十出口：同一张库里这已经是第三行读数——上面两行
+          // （`id · N 条 / M 个同步源`、爬虫配置页的运行记录）早已走唯一出口，
+          // 这一行却还是比例字形。行里嵌着两处会变的数字：`· 04:10 ·`
+          // 的抓取时刻（改频率就整段换）与 `脚本 N 个`（服务端在库根生成/删除
+          // 模板时增删）。比例字形下 `9 个` → `10 个` 位数一变，后面的
+          // 「个 · 索引正常/缺失」起点就横挪；同一列三行左对齐，只有这一行
+          // 在跳更显眼。只换字体特性，11px 与两种状态色（灰 / kStatusBad）原样。
           Text(
               '爬虫：${boolOf(cr['enabled']) ? '已启用' : '未启用'} · ${cr['schedule'] ?? '04:10'} · 脚本 ${scripts.length} 个 · ${boolOf(l['indexOk']) ? '索引正常' : '索引缺失'}',
-              style: TextStyle(
+              style: withTabularNumerals(TextStyle(
                   fontSize: 11,
                   color:
-                      boolOf(l['indexOk']) ? Colors.grey : kStatusBad)),
+                      boolOf(l['indexOk']) ? Colors.grey : kStatusBad))),
         ],
       ),
       isThreeLine: true,
