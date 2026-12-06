@@ -27,6 +27,8 @@ String window(String src, int from, [int span = 900]) =>
 void main() {
   group('基础库管理条：作者全选按可见名单', () {
     final src = codeOf('lib/basic_lib_page.dart');
+    // 第 225 批起「共 N 个 / 全选」按可见集合算，判据可能跨行，比较前先压平空白。
+    final flat = src.replaceAll(RegExp(r'\s+'), ' ');
     // 管理条的唯一位置：两种维度切换按钮都在这里。
     final anchor =
         src.indexOf("key: const ValueKey('basic-manage-select-all')");
@@ -36,7 +38,7 @@ void main() {
       expect(anchor, greaterThan(0), reason: '管理条不见了，测试需同步更新');
       final around = window(src, anchor, 1200);
       expect(
-          around.contains('selectedAuthors.addAll(visibleAuthorNames)'), isTrue,
+          around.contains('selNow.addAll(visibleIds)'), isTrue,
           reason: '全选必须只加当前可见的作者');
     });
 
@@ -48,10 +50,10 @@ void main() {
           isTrue,
           reason: '不得再遍历全量 authors，否则搜索过滤后仍会选中看不见的人');
       expect(
-          body.contains(
-              'manageAuthors ? visibleAuthorNames.length : filtered.length'),
+          flat.contains(
+              'manageAuthors ? visibleAuthorNames.toSet() : <String>{'),
           isTrue,
-          reason: '「共 N 个」要与可见张数一致');
+          reason: '「共 N 个」要与可见张数一致（第 225 批改为可见集合口径）');
       // 不再有「全量 authors 直接全选」的旧写法。
       expect(
           body.contains('for (final a in authors) _authorNameOf(a)'), isFalse,
@@ -63,11 +65,10 @@ void main() {
       expect(del, greaterThan(0));
       final body = window(src, del, 1200);
       expect(body.contains('final names = selectedAuthors.toList();'), isTrue);
-      final worksAnchor =
-          src.indexOf("key: const ValueKey('basic-manage-dim-works')");
-      expect(worksAnchor, greaterThan(0));
-      expect(
-          window(src, worksAnchor, 2600).contains('for (final w in filtered)'),
+      final bar = src.indexOf('Widget _manageBar() {');
+      expect(bar, greaterThan(0));
+      // 作品维度仍按 `filtered`（类型筛选后的可见列表）算全选集合。
+      expect(window(src, bar, 3000).contains('for (final w in filtered)'),
           isTrue,
           reason: '作品维度本来就按 filtered 全选，改作者维度不得动它');
     });

@@ -742,6 +742,7 @@ class _BasicLibPageState extends State<BasicLibPage>
     setState(() {
       _authorQuery = v;
       _invalidateAuthorShown();
+      _pruneSelectionToVisible();
     });
     if (_authorScroll.hasClients) _authorScroll.jumpTo(0);
     _scheduleAuthorPrefetch();
@@ -1437,9 +1438,18 @@ class _BasicLibPageState extends State<BasicLibPage>
             .where((e) => e.isNotEmpty)
             .toList(growable: false)
         : const <String>[];
-    final totalNow =
-        manageAuthors ? visibleAuthorNames.length : filtered.length;
-    final allSel = n > 0 && n >= totalNow;
+    // 「共 N 个 / 全选」的唯一口径：按当前可见名单算集合，再问「这些是否
+    // 都已在选中集合里」。旧写法拿**全局已选数**和可见总数比大小，选中
+    // 集合里若留着屏幕外的条目，筛选一窄就会误判成「已全选」。
+    final visibleIds = manageAuthors
+        ? visibleAuthorNames.toSet()
+        : <String>{
+            for (final w in filtered)
+              if (w is Map && '${w['id'] ?? ''}'.isNotEmpty) '${w['id']}'
+          };
+    final totalNow = visibleIds.length;
+    final Set<String> selNow = manageAuthors ? selectedAuthors : selectedIds;
+    final allSel = visibleIds.isNotEmpty && visibleIds.every(selNow.contains);
     final cs = Theme.of(context).colorScheme;
     return Material(
       color: cs.surfaceContainerHighest,
@@ -1489,22 +1499,11 @@ class _BasicLibPageState extends State<BasicLibPage>
           TextButton(
             key: const ValueKey('basic-manage-select-all'),
             onPressed: () => setState(() {
-              if (manageAuthors) {
-                if (allSel) {
-                  selectedAuthors.clear();
-                } else {
-                  selectedAuthors.addAll(visibleAuthorNames);
-                }
+              // 两个维度同一件事：可见集合全选 / 全不选。
+              if (allSel) {
+                selNow.clear();
               } else {
-                if (allSel) {
-                  selectedIds.clear();
-                } else {
-                  selectedIds.addAll([
-                    for (final w in filtered)
-                      if (w is Map && '${w['id'] ?? ''}'.isNotEmpty)
-                        '${w['id']}'
-                  ]);
-                }
+                selNow.addAll(visibleIds);
               }
             }),
             child: Text(allSel ? '取消全选' : '全选',
@@ -1836,6 +1835,7 @@ class _BasicLibPageState extends State<BasicLibPage>
     setState(() {
       if (!_typeFilter.add(type)) _typeFilter.remove(type);
       _filteredCache = null;
+      _pruneSelectionToVisible();
     });
     _prefetchFirstScreen();
   }
@@ -1845,8 +1845,28 @@ class _BasicLibPageState extends State<BasicLibPage>
     setState(() {
       _typeFilter.clear();
       _filteredCache = null;
+      _pruneSelectionToVisible();
     });
     _prefetchFirstScreen();
+  }
+
+  /// 选中集合只在**当前可见范围**内成立。
+  ///
+  /// 管理条把「已选 / 共 N 个 / 全选 / 删除」压在同一行：若类型筛选、作者
+  /// 搜索把条目藏起来而选中集合原样留着，就会出现「已选 5 / 共 2 个」——
+  /// 全选按钮按旧的「总数 ≤ 已选数」判据冒充「取消全选」，点下去连屏幕外
+  /// 的勾选一起清掉；删除键又会删到看不见的条目。这里让选中集合跟随可见
+  /// 范围收缩：只减不增，不替用户多选，也不会在不可见时被删。
+  void _pruneSelectionToVisible() {
+    final ids = <String>{
+      for (final w in filtered)
+        if (w is Map && '${w['id'] ?? ''}'.isNotEmpty) '${w['id']}'
+    };
+    selectedIds.retainWhere(ids.contains);
+    final names = <String>{
+      for (final a in _shownAuthors) _authorNameOf(a)
+    }..remove('');
+    selectedAuthors.retainWhere(names.contains);
   }
 
   /// owner 2026-11-22：类型筛选、排序、总数压成一行（约 40dp），
