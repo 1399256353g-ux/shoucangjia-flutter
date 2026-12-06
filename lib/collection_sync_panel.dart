@@ -244,10 +244,16 @@ class _CollectionSyncPanelState extends State<CollectionSyncPanel> {
             contentPadding: EdgeInsets.zero,
             dense: true,
             title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            // L14 第二百一十六出口：每行副标题是 `N 个作品 · 参与同步…`，
+            // 同步源的作品数随服务端同步进展变化（`999 → 1k`），比例字形下
+            // 位数一变，后面「个作品」与「 · 参与同步」的起点就横挪。
+            // 同一区块的摘要行（第二十出口）早已走唯一出口，这一行是漏抄。
+            // 只换字体特性，字号/颜色仍由 ListTile 主题继承。
             subtitle: Text(
               c.subtitleWith(isDefault: defaultIdx == c.idx),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style: withTabularNumerals(const TextStyle()),
             ),
             value: c.sync,
             onChanged: loading || saving ? null : (v) => _toggle(c, v),
