@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 
 import 'author_grade.dart';
 import 'library_badge.dart';
+import 'text_numerals.dart';
 
 /// 一个词条的**全部已解析参数**：文字、底色、库 id、层级外观、后缀。
 ///
@@ -255,11 +256,18 @@ class _BadgeToggleChip extends StatelessWidget {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(expanded ? Icons.expand_less : Icons.expand_more,
                   size: 11, color: fg.withValues(alpha: 0.75)),
+              // L14 第二百一十九出口：折叠/展开键末尾的条数（`▾2` / `▴2`）
+              // 是同一格里唯一的读数，勾掉一个基础库就 `2 → 1`、再同步回
+              // `10` 位数一变。比例字形下 1 比 0 窄，这一格的宽度跟着变——
+              // 而 owner 2026-11-29 要求「展开键与词条同一套宽度形状大小」、
+              // 2026-12-07 又要求两个方向共用同一格，位数一变就把这条约束
+              // 顶掉，整排词条跟着重排。只换字体特性，9px / 1.2 行高 / 75%
+              // 前景色原样；数字来源与语义文案一字未动。
               Text('$count',
-                  style: TextStyle(
+                  style: withTabularNumerals(TextStyle(
                       fontSize: 9,
                       height: 1.2,
-                      color: fg.withValues(alpha: 0.75))),
+                      color: fg.withValues(alpha: 0.75)))),
             ]),
           ),
         ),
