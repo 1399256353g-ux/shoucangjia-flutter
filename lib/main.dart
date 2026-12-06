@@ -10057,6 +10057,21 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 排序方式持久化的键：进页面先恢复上次选择，不再每次都回到「播放量」。
   static const _sortPrefsKey = 'author_sort_v1';
 
+  /// 落盘存的是 `_sorts` 的**值**（选项文案），读回时也要按值比。
+  ///
+  /// 0.9.547（第 232 批）：`_loadSort` 此前拿这个值去 `_sorts.containsKey()`
+  /// ——键是 `plays` / `visits` / `works`…，存进去的却是「播放量」「作品数」。
+  /// 校验永远不成立，函数在最前面就 return，排序选择每次都退回「播放量」
+  /// （选中态看着生效，重进页面又回到第一项）。同一段注释里写着「存的是值
+  /// 不是键」，校验却按键查——两处口径相反。这里把值→键的换算收成一处，
+  /// 存、读、显示用的都是同一个 `<key, label>` 表。
+  static String? _sortKeyForValue(String value) {
+    for (final e in _sorts.entries) {
+      if (e.value == value) return e.key;
+    }
+    return null;
+  }
+
   List<MapEntry<String, Map<String, dynamic>>> authors = [];
   Map<String, dynamic> stats = {};
   // 0.9.8：作者数据源改为全部基础库（`/api/authors.json?lib=all`）。
@@ -10108,9 +10123,11 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   Future<void> _loadSort() async {
     final v = await readPrefString(_sortPrefsKey);
-    if (!mounted || v == null || !_sorts.containsKey(v) || v == sort) return;
+    // 存的是选项值；换算成排序键再与当前 `sort` 比。
+    final key = v == null ? null : _sortKeyForValue(v);
+    if (!mounted || key == null || key == sort) return;
     setState(() {
-      sort = v;
+      sort = key;
       _applyOrder();
     });
   }
