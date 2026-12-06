@@ -1406,7 +1406,17 @@ class _BasicLibPageState extends State<BasicLibPage>
   // 「删除合并作者时，可选择删一处基础库还是删全部，删除有二次确认」。
   Widget _manageBar({required bool authorsDim}) {
     final n = manageAuthors ? selectedAuthors.length : selectedIds.length;
-    final totalNow = manageAuthors ? authors.length : filtered.length;
+    // 「共 N 个」与「全选」都按**当前可见**名单算：作品维度一直用 `filtered`
+    // （类型筛选后的可见列表），作者维度此前直接拿 `authors`——作者搜索框
+    // 过滤之后点「全选」，被过滤掉、屏幕上看不见的作者也一起进选中集合，
+    // 删除时就会删到没打算删的人。可见名单取自作者网格同一个 getter。
+    final visibleAuthorNames = manageAuthors
+        ? [for (final a in _shownAuthors) _authorNameOf(a)]
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false)
+        : const <String>[];
+    final totalNow =
+        manageAuthors ? visibleAuthorNames.length : filtered.length;
     final allSel = n > 0 && n >= totalNow;
     final cs = Theme.of(context).colorScheme;
     return Material(
@@ -1462,8 +1472,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                 if (allSel) {
                   selectedAuthors.clear();
                 } else {
-                  selectedAuthors.addAll([for (final a in authors) _authorNameOf(a)]
-                      .where((e) => e.isNotEmpty));
+                  selectedAuthors.addAll(visibleAuthorNames);
                 }
               } else {
                 if (allSel) {
