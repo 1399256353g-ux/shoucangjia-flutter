@@ -2483,10 +2483,18 @@ class _SettingsPageState extends State<SettingsPage> {
           if (msg != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
+              // L14 第二百一十七出口：测试连接后的结果行在**同一张卡里**
+              // 紧贴上面两行（地址、账号）左对齐。成功时写
+              // `连接成功 · N 同步源 · M 基础库 · 1234ms`，三个数字随时会变
+              // （换服务端、库增减、耗时每次都不同）：比例字形下 `9→10`、
+              // `999ms→1234ms` 位数一变，后面「个同步源 / 个基础库 / ms」的
+              // 起点就横挪，整行跟着左右蹭，与上面两行的左边界对不齐。
+              // 失败行（`failureLine`）是同一格里的另一种取值，一并走唯一出口。
+              // 只换字体特性，11px 与两种状态色（kStatusOk / kStatusBad）原样。
               child: Text(msg,
-                  style: TextStyle(
+                  style: withTabularNumerals(TextStyle(
                       fontSize: 11,
-                      color: ok == true ? kStatusOk : kStatusBad)),
+                      color: ok == true ? kStatusOk : kStatusBad))),
             ),
           const SizedBox(height: 4),
           Wrap(spacing: 4, children: [
