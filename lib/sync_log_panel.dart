@@ -435,8 +435,16 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                           ? null
                           : () => _retry(r, r.failedIds),
                       icon: const Icon(Icons.replay, size: 16),
+                      // L14 第二百一十一出口：轮次卡底部的「全部重试（N）」
+                      // 读数随每次重试递减（本批失败项逐条重试成功一条少一条），
+                      // 也可能因为服务端补报失败而变长。比例字形下 `9`→`10`
+                      // 位数一变，按钮里的「全部重试（」与右括号一起横移，
+                      // 按钮自身宽度也跟着跳。同组读数（标题行、轮次摘要、
+                      // 「仅显示前 N 条」）已走唯一出口，这里补上最后一条。
+                      // 只换字体特性，12px 与按钮主题色原样。
                       label: Text('全部重试（${r.failedIds.length}）',
-                          style: const TextStyle(fontSize: 12)),
+                          style: withTabularNumerals(
+                              const TextStyle(fontSize: 12))),
                     ),
                   ),
                 ),
