@@ -1809,7 +1809,12 @@ class _BasicLibPageState extends State<BasicLibPage>
                     loadingWorks
                         ? '全部'
                         : '全部 ${formatCount(total > 0 ? total : works.length)}',
-                    style: const TextStyle(fontSize: 12)),
+                    // L14 第二百一十八出口：类型菜单的「全部 N」与下面四类读数
+                    // 都是会变的计数（筛选/同步后整项重写，`999→1k`、`9→10`），
+                    // 比例字形下位数一变右侧文字与行尾留白就横挪；同一行右侧的
+                    // 作品计数（`basic-works-count`）早已走唯一出口，这里是漏抄。
+                    // 只换字体特性，12px 原样。
+                    style: withTabularNumerals(const TextStyle(fontSize: 12))),
               ),
               for (final type in _typeOrder)
                 CheckboxMenuButton(
@@ -1824,7 +1829,8 @@ class _BasicLibPageState extends State<BasicLibPage>
                       _countsReady
                           ? '${_typeLabel(type)} ${_countOf(type)}'
                           : _typeLabel(type),
-                      style: const TextStyle(fontSize: 12)),
+                      style:
+                          withTabularNumerals(const TextStyle(fontSize: 12))),
                 ),
             ],
             builder: (ctx, controller, _) => TextButton.icon(
@@ -1832,7 +1838,9 @@ class _BasicLibPageState extends State<BasicLibPage>
               onPressed: () =>
                   controller.isOpen ? controller.close() : controller.open(),
               icon: const Icon(Icons.tune, size: 16),
-              label: Text(typeLabel, style: const TextStyle(fontSize: 12)),
+              // `类型 N` 的 N 是勾选的类型数，逐次变化；按钮宽度不该跟着跳。
+              label: Text(typeLabel,
+                  style: withTabularNumerals(const TextStyle(fontSize: 12))),
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 minimumSize: const Size(0, 32),
