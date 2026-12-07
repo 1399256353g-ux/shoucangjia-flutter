@@ -20,6 +20,7 @@ import 'media_resize.dart';
 import 'toast.dart';
 import 'confirm_dialog.dart';
 import 'loading_view.dart';
+import 'text_numerals.dart';
 
 /// 菜单执行成功后告诉卡片该怎么显示：
 /// - [url] 非空：直接换成这张封面；
@@ -196,9 +197,14 @@ Future<CoverMenuOutcome?> _pickHistory(
                 child: Row(children: [
                   const Icon(Icons.history, size: 18),
                   const SizedBox(width: 8),
+                  // L14 第二百四十二出口：版本列表长度是这一行里唯一的读数。
+                  // 换库/换单元库后整段重拉，`9 个版本` → `10 个版本` 位数一变，
+                  // 标题宽度跟着变；同一弹层的网格列数由可用宽决定，标题这一行
+                  // 与卡片左边界是同一屏并列的固定参照。只换字体特性，
+                  // 14px / w600 原样，读数入口与文案一字未动。
                   Text('使用过往封面（${res.versions.length}）',
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w600)),
+                      style: withTabularNumerals(const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w600))),
                 ]),
               ),
               Expanded(
