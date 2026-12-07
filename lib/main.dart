@@ -8450,11 +8450,19 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
                       ),
                   ]),
                   const SizedBox(height: 6),
+                  // L14 第二百三十六出口：库根爬虫配置页的「当前：…」回显。
+                  // 档位 chip 每点一次这里就整行重写：`每 9 分钟` → `每 10 分钟`、
+                  // `每 99 小时` → `每 100 小时` 位数一变，后面的「抓取一次」
+                  // 与「（仍可手动同步）」起点就横挪；上面那排 chip 会跟着重排，
+                  // 手指下的读数在两帧之间左右跳。单元库爬虫页同类回显
+                  // （第二百三十五出口）已走唯一出口，这一处是同一规则的漏抄。
+                  // 只换字体特性，11px / grey 原样，文案与读数入口未动。
                   Text(
                       intervalMin == 0
                           ? '当前：${everyMinutesLabel(0)}（仍可手动同步）'
                           : '当前：${everyMinutesLabel(intervalMin)}抓取一次',
-                      style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      style: withTabularNumerals(
+                          const TextStyle(fontSize: 11, color: Colors.grey))),
                   TextFormField(
                     initialValue: note,
                     decoration: const InputDecoration(labelText: '备注'),
