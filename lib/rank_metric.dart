@@ -71,10 +71,15 @@ class RankScoreCell extends StatelessWidget {
             Text(note!.trim(),
                 maxLines: 1,
                 overflow: TextOverflow.clip,
-                style: TextStyle(
+                // L14 第二百四十八出口：这一行是「最近访问」档的日期读数
+                // （`11-28`）。分数格子宽度固定（kRankScoreWidth），但日期
+                // 仍按比例字形排，右对齐下 `9-5` 与 `12-28` 的每位数宽不同，
+                // 同一列逐行参差；切换排序键时它还会与下面的数字一起重排。
+                // 与同格数值走同一出口，9px / onSurfaceVariant 原样。
+                style: withTabularNumerals(TextStyle(
                     fontSize: 9,
                     height: 1.1,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    color: Theme.of(context).colorScheme.onSurfaceVariant))),
           Text(text ?? '$value',
               maxLines: 1,
               overflow: TextOverflow.clip,
