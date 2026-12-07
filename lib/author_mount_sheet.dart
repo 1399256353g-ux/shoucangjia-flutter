@@ -882,7 +882,12 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                 : '$scope · $_serverAvatarFile',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+            // L14：多库时 `scope` 是 `N 个基础库`（同一份读数在单元库挂载页
+            // 已经走唯一出口）。加/拆一个库就重写一次：比例字形下 `9 个` →
+            // `10 个` 位数一变，后面紧跟的「· 文件名」或「当前用爬虫/自动结果」
+            // 起点就横挪。只换字体特性，10.5px / grey 原样。
+            style: withTabularNumerals(
+                const TextStyle(fontSize: 10.5, color: Colors.grey)),
           ),
           if (_avatarErr != null)
             Padding(
