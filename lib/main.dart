@@ -8603,8 +8603,9 @@ class _MaintenancePageState extends State<MaintenancePage> {
                   _row('媒体目录', '${data['base']}'),
                   _row('索引', '${boolOf(data['indexOk']) ? '正常' : '缺失/损坏'}'),
                   _row('作品/同步源',
-                      '${data['total'] ?? 0} / ${data['collections'] ?? 0}'),
-                  _row('索引文件', '${data['cFiles'] ?? 0} 个'),
+                      '${data['total'] ?? 0} / ${data['collections'] ?? 0}',
+                      numeric: true),
+                  _row('索引文件', '${data['cFiles'] ?? 0} 个', numeric: true),
                   _row('缺失', _list(data['missing'])),
                   _row('孤儿', _list(data['orphans'])),
                   _row('损坏', _list(data['bad'])),
@@ -8619,13 +8620,16 @@ class _MaintenancePageState extends State<MaintenancePage> {
                       Text('媒体一致性巡检',
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                     ]),
-                    _row('媒体文件', '${deep['checked'] ?? 0} 个'),
+                    _row('媒体文件', '${deep['checked'] ?? 0} 个', numeric: true),
                     _row('缺失 / 空文件',
-                        '${deep['missing'] ?? 0} / ${deep['zero'] ?? 0}'),
+                        '${deep['missing'] ?? 0} / ${deep['zero'] ?? 0}',
+                        numeric: true),
                     _row('封面',
-                        '${deep['thumbs'] ?? 0} 个，缺失 ${deep['thumbMissing'] ?? 0}'),
-                    _row('音频缺失', '${deep['audioMissing'] ?? 0}'),
-                    _row('耗时', '${deep['ms'] ?? 0} ms'),
+                        '${deep['thumbs'] ?? 0} 个，缺失 ${deep['thumbMissing'] ?? 0}',
+                        numeric: true),
+                    _row('音频缺失', '${deep['audioMissing'] ?? 0}',
+                        numeric: true),
+                    _row('耗时', '${deep['ms'] ?? 0} ms', numeric: true),
                     if (listOf(deep['dead']).isNotEmpty)
                       _row(
                           '失效明细',
@@ -8658,13 +8662,18 @@ class _MaintenancePageState extends State<MaintenancePage> {
     );
   }
 
-  Widget _row(String k, String v) => Padding(
+  /// [numeric] 只给「会随重新扫描变化的读数」行：等宽数字，避免
+  /// 位数一变（`9` → `10`）整行在固定 110 标签右侧重新排版。
+  /// 路径类行保持原字形。
+  Widget _row(String k, String v, {bool numeric = false}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
               width: 110,
               child: Text(k, style: const TextStyle(color: Colors.grey))),
-          Expanded(child: SelectableText(v)),
+          Expanded(
+              child: SelectableText(v,
+                  style: numeric ? withTabularNumerals(const TextStyle()) : null)),
         ]),
       );
 }
