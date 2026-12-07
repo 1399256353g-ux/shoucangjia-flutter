@@ -20796,7 +20796,14 @@ class _AuthorPageState extends State<AuthorPage> {
                         '${authorSourceSummary(_libs)}'
                         ' · 同 UID 作者已合并 · 可按基础库分类显示作品',
                         key: const ValueKey('author-merge-hint'),
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        // L14 第二百四十七出口：这一行以 `来自 N 个库` 开头，
+                        // N 是该作者在几个基础库里有目录——挂一个基础库就
+                        // 9→10。比例字形下这行自己变宽，紧跟的
+                        // 「 · 同 UID 作者已合并 · 可按基础库分类显示作品」
+                        // 整段起点跟着横挪；同页词条行与 UID 行早已走唯一出口。
+                        // 只换字体特性，11px / grey 原样。
+                        style: withTabularNumerals(
+                            const TextStyle(fontSize: 11, color: Colors.grey)),
                       ),
                     ),
                   // UID：合并的唯一依据。
