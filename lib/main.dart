@@ -5279,9 +5279,14 @@ class _RecommendCountTileState extends State<_RecommendCountTile> {
           controller: ctrl,
           autofocus: true,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
+          // 不能是 const：helperText 要对两个常量做字符串插值。
+          decoration: InputDecoration(
             labelText: '每次推荐作品数',
-            helperText: '0–500，0 或留空 = 默认 40',
+            // 上限与默认值直接读常量：此前这里与下面 subtitle 各写一遍
+            // `0–500` / `默认 40`，改 kRecommendMaxCount / kRecommendDefaultCount
+            // 时对话框仍说旧数字，用户照着填会被静默夹紧。
+            helperText:
+                '0–$kRecommendMaxCount，0 或留空 = 默认 $kRecommendDefaultCount',
           ),
         ),
         actions: [
@@ -5297,7 +5302,8 @@ class _RecommendCountTileState extends State<_RecommendCountTile> {
     final v = await RecommendCountSettings.save(ctrl.text);
     if (!mounted) return;
     setState(() {});
-    showToast(this, v == 0 ? '已设为默认 40' : '已设为 $v 个');
+    showToast(this,
+        v == 0 ? '已设为默认 $kRecommendDefaultCount' : '已设为 $v 个');
   }
 
   @override
@@ -5306,7 +5312,11 @@ class _RecommendCountTileState extends State<_RecommendCountTile> {
     return ListTile(
       leading: const Icon(Icons.auto_awesome_outlined),
       title: const Text('推荐数量'),
-      subtitle: Text(v == 0 ? '默认 40 个 · 续播自动追加' : '$v 个 · 0–500 · 续播自动追加'),
+      // 同一份「默认值 / 上限」不再硬编码：与上面 helperText 共用常量，
+      // 只换数字来源，文案措辞与字号一字未动。
+      subtitle: Text(v == 0
+          ? '默认 $kRecommendDefaultCount 个 · 续播自动追加'
+          : '$v 个 · 0–$kRecommendMaxCount · 续播自动追加'),
       onTap: _edit,
     );
   }
