@@ -60,9 +60,16 @@ class _CacheSettingsPageState extends State<CacheSettingsPage> {
       body: ListView(children: [
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+          // owner 2026-12-07（2-5）：「缓存设置页去掉『固定 E 盘』文案」。
+          //
+          // 缓存位置由 `DiziCache.rootDir` 决定（Windows 现在是 `E:\Dizi\cache\
+          // covers`，但同一项需求 2-6 已列入「缓存目录支持自定义位置」）。
+          // 把「固定落 E 盘 / 不会写 C 盘」写死在说明里，等于让页面替实现承诺
+          // 一件它并不保证的事；改为指向页面上真正的事实来源——下方「缓存目录」
+          // 那一行直接显示 `DiziCache.rootDir` 的实际值。
           child: Text(
-              '封面与缩略图缓存只写入本 App 的缓存目录；Windows 固定落 E 盘，'
-              '不会写 C 盘。超出上限按「最久未使用」淘汰。',
+              '封面与缩略图缓存只写入本 App 的缓存目录（见下方「缓存目录」），'
+              '不会写入媒体库。超出上限按「最久未使用」淘汰。',
               style: kHintTextStyle),
         ),
         ListTile(
