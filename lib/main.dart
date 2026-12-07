@@ -16145,7 +16145,15 @@ class _PlayerPageState extends State<PlayerPage>
               ListTile(
                 leading: const Icon(Icons.play_circle_outline),
                 title: const Text('继续观看'),
-                subtitle: Text('上次看到 ${formatMenuPosition(menu.resumeAtMs)}'),
+                // L14 第二百二十一出口：长按菜单「继续观看」的副标题是
+                // `上次看到 12:34`，换一条作品就换一个位置。比例字形下
+                // `9:59` → `10:12` 位数一变，这行字就从「上次看到」后面
+                // 左右横挪；同页选集弹层的 `第几/共几集`（第七出口）、
+                // 任务栏集数（第五出口）早已走唯一出口，这一处是漏抄。
+                // 只换字体特性，字号/颜色仍由 ListTile 主题继承。
+                subtitle: Text(
+                    '上次看到 ${formatMenuPosition(menu.resumeAtMs)}',
+                    style: withTabularNumerals(const TextStyle())),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   _resumePlayback(menu.resumeAtMs);
