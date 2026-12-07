@@ -1313,11 +1313,22 @@ class _BasicLibPageState extends State<BasicLibPage>
       for (final id in libs)
         if (id != widget.basic.id) id,
     ];
+    // 本页这个库自己的词条文案：名字去空白后仍空就回落 id（唯一出口
+    // `libEntryTitle`），两处都空时不贴空词条。
+    final ownLabel = libEntryTitle(widget.basic.id, widget.basic.name);
     final out = <BadgeChipSpec>[
       // 本页这个库排第一，颜色走本页唯一取值处（调用方给的或自己算）。
-      if (widget.basic.name.trim().isNotEmpty)
+      //
+      // 0.9.563：这里原先写 `if (widget.basic.name.trim().isNotEmpty)` + 裸
+      // `label: widget.basic.name`，与下面兄弟库那条（`libEntryTitle`）
+      // 是两套回落口径。服务端把名字下发成空串时，合并卡上**本页这个库**
+      // 直接消失，而同一位作者在播放页/作者总览卡上（`LibBadges` →
+      // `libEntryTitle`）却有这一条词条——同一个库在一张卡上有、另一张卡
+      // 没有，看起来就是「他挂载的库里少了一个」。名字空→回落 id 的判定
+      // 只允许 `libEntryTitle` 一处，本页排第一也走它。
+      if (ownLabel.isNotEmpty)
         BadgeChipSpec(
-          label: widget.basic.name,
+          label: ownLabel,
           color: widget.effectiveBasicColor,
           unitId: widget.basic.id,
           kind: LibEntryKind.basic,
@@ -1326,9 +1337,9 @@ class _BasicLibPageState extends State<BasicLibPage>
     for (final id in ordered) {
       if (id.isEmpty || id == widget.basic.id) continue;
       out.add(BadgeChipSpec(
-        label: byId[id]?.name.trim().isNotEmpty == true
-            ? byId[id]!.name
-            : libEntryTitle(id, ''),
+        // 兄弟库同样只走 `libEntryTitle`：名字空→回落 id、去序号开关都在那里，
+        // 不再自己判 `name.trim().isNotEmpty`（同一条规则不要第三份抄写）。
+        label: libEntryTitle(id, byId[id]?.name),
         color: widget._colorForBasic(id),
         unitId: id,
         kind: LibEntryKind.basic,
