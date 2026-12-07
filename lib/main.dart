@@ -11131,7 +11131,11 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     _ordered = sortAuthorEntries(src,
         metric: _metric,
         works: (e) => intOf(e.value['n']),
-        name: (e) => e.key,
+        // 排序键必须是**显示名**：行键是 `scopedKey(unitId, uid | name:名字)`，
+        // 拿它当名字排，所有行都按单元库前缀聚在一起（`lib-013␁…` 一律落 L），
+        // 与下一行注释声称的「按名字排」完全不符——字母顺序、右侧索引条、
+        // 以及 `_jumpToLetter` 的目标下标会一起错。
+        name: (e) => _nameOf(e),
         byName: true);
     if (resetShown) {
       _shown = _initialShown(_ordered.length);
@@ -11480,8 +11484,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                               // 与基础库页同一套：排序切到名字（分组必须按名字
                               // 连续，否则字母跳到的是别的组），条带出现时网格
                               // 右侧让位，跳转偏移走 `authorGridOffsetForIndex`。
+                              // 索引字母必须取自**显示名**（与 `_applyOrder` 的
+                              // 排序键同一个来源）：行键带单元库前缀，按行键算
+                              // 字母全部落进同一个分组，索引条只剩一个字母、
+                              // 永远不显示，点字母也定位不到。
                               final names = <String>[
-                                for (final e in _ordered) e.key,
+                                for (final e in _ordered) _nameOf(e),
                               ];
                               final letters = authorIndexLetters(names);
                               final starts = authorGroupStarts(names);
