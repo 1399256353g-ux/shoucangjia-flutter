@@ -898,11 +898,19 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
                   ? null
                   : _pickAvatarFile,
               icon: const Icon(Icons.photo_library_outlined, size: 16),
+              // L14 第二百三十八出口：头像卡主按钮上的「N 个可选」是这张
+              // 卡片里唯一带数字的文案——从库里登记/注销一张候选图（或换作者、
+              // 换库）就整段重写。比例字形下 `9 个可选 → 10 个可选` 位数一变，
+              // 按钮宽度跟着跳，紧排在它后面的「恢复自动」一起横挪；同一张卡的
+              // 两个计数（上面的「N 个库」、下面的「合计 N 作品」）早已走唯一
+              // 出口，这里是同一规则的漏抄。只换字体特性，字号/颜色仍由按钮
+              // 主题给，读数入口（`_avatarFiles.length`）与三种文案一字未动。
               label: Text(_avatarFiles.isEmpty
                   ? (_serverAvatarOtherExt
                       ? '库里没有可注册的图（现有头像不在白名单内）'
                       : '库里没有可选头像文件')
-                  : '设置头像（${_avatarFiles.length} 个可选）'),
+                  : '设置头像（${_avatarFiles.length} 个可选）',
+                  style: withTabularNumerals(const TextStyle())),
             ),
             if (_serverAvatarFile.isNotEmpty)
               TextButton.icon(
