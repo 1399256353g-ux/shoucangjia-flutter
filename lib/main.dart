@@ -5493,8 +5493,9 @@ class CustomizationHubPage extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.visibility_off_outlined),
           title: const Text('已隐藏的作品'),
-          subtitle: const Text('播放页「不感兴趣」存于本机，可一键恢复显示'),
-          onTap: () => _confirmClearHiddenWorks(context),
+          subtitle: const Text('播放页「不感兴趣」存于本机 · 可逐条选择恢复'),
+          onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const HiddenWorksPage())),
         ),
         ListTile(
           leading: const Icon(Icons.cleaning_services_outlined),
@@ -5547,6 +5548,164 @@ Future<void> _confirmClearHiddenWorks(BuildContext context) async {
   final n = await clearHiddenWorks();
   if (!context.mounted) return;
   showToastIn(context, n == 0 ? '没有被隐藏的作品' : '已恢复 $n 个被隐藏的作品');
+}
+
+/// 恢复「不感兴趣」的选择界面（owner 清单 2-7）。
+///
+/// 原来设置里只有一个「全部恢复」：误点一条也要把所有隐藏一起放开。
+/// 现在逐条列举、可多选恢复，同时保留「全部恢复」入口（动作仍是
+/// [clearHiddenWorks]，不新增第二条清空链路）。
+///
+/// 行里只显示**库 id + 作品 id**：作品标题/作者名属于内容，隐私红线要求
+/// 不进列表文案（也不上传）。分组与排序的纯逻辑在 `hidden_works.dart`。
+class HiddenWorksPage extends StatefulWidget {
+  const HiddenWorksPage({super.key});
+
+  @override
+  State<HiddenWorksPage> createState() => _HiddenWorksPageState();
+}
+
+class _HiddenWorksPageState extends State<HiddenWorksPage> {
+  final Set<String> _selected = <String>{};
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ensureHiddenWorksLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// 选中集合只减不增：隐藏集合一变，已不存在的键自动摘掉。
+  void _prune() {
+    final live = hiddenWorks.value;
+    _selected.removeWhere((k) => !live.contains(k));
+  }
+
+  Future<void> _restoreSelected() async {
+    if (_busy || _selected.isEmpty) return;
+    setState(() => _busy = true);
+    final want = _selected.toList(growable: false);
+    final n = await restoreHiddenWorks(want);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _selected.removeAll(want);
+    });
+    showToastIn(context, n == 0 ? '选中的作品已不在隐藏列表' : '已恢复 $n 个作品');
+  }
+
+  Future<void> _restoreAll() async {
+    if (_busy) return;
+    // 「全部恢复」的确认框与清空动作仍走唯一入口 [_confirmClearHiddenWorks]
+    // （本页不另写一份对话框/清空链）。
+    setState(() => _busy = true);
+    await _confirmClearHiddenWorks(context);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _selected.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: hiddenWorks,
+      builder: (context, live, __) {
+        _prune();
+        final rows = hiddenEntriesOf(live);
+        final keys = [for (final r in rows) r.key];
+        final allSel = allHiddenSelected(_selected, keys);
+        final byLib = <String, List<HiddenEntry>>{};
+        for (final r in rows) {
+          byLib.putIfAbsent(r.libId, () => <HiddenEntry>[]).add(r);
+        }
+        final libs = byLib.keys.toList()..sort();
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('已隐藏的作品'),
+            actions: [
+              if (rows.isNotEmpty)
+                TextButton(
+                  key: const ValueKey('hidden-select-all'),
+                  onPressed: () => setState(() {
+                    final next = toggleAllHidden(_selected, keys,
+                        select: !allSel);
+                    _selected
+                      ..clear()
+                      ..addAll(next);
+                  }),
+                  child: Text(allSel ? '取消全选' : '全选'),
+                ),
+            ],
+          ),
+          body: rows.isEmpty
+              ? const Center(
+                  child: Text('没有被隐藏的作品', style: kHintTextStyle))
+              : ListView(
+                  padding: const EdgeInsets.only(bottom: 88),
+                  children: [
+                    for (final lib in libs) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                        child: Text(
+                          lib.isEmpty
+                              ? '未标注库'
+                              : libraryDisplayName(lib, lib),
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      for (final r in byLib[lib]!)
+                        CheckboxListTile(
+                          key: ValueKey('hidden-row-${r.key}'),
+                          dense: true,
+                          value: _selected.contains(r.key),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(r.workId,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: withTabularNumerals(
+                                  const TextStyle(fontSize: 12))),
+                          onChanged: (v) => setState(() {
+                            if (v == true) {
+                              _selected.add(r.key);
+                            } else {
+                              _selected.remove(r.key);
+                            }
+                          }),
+                        ),
+                    ],
+                  ],
+                ),
+          bottomNavigationBar: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: SafeArea(
+              top: false,
+              child: Row(children: [
+                OutlinedButton(
+                  key: const ValueKey('hidden-restore-all'),
+                  onPressed: rows.isEmpty || _busy ? null : _restoreAll,
+                  child: const Text('全部恢复'),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('hidden-restore-selected'),
+                    onPressed:
+                        _selected.isEmpty || _busy ? null : _restoreSelected,
+                    child: Text('恢复选中（${formatCount(_selected.length)}）'),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class ThemeSettingsPage extends StatelessWidget {
