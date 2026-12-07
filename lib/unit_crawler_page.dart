@@ -329,9 +329,16 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                         ),
                     ]),
                     const SizedBox(height: 8),
+                    // L14 第二百三十五出口：本页「当前：快检每 30 分钟 · 全量每
+                    // 6 小时 · 冷却 1 小时」是三个计数串成的一行（读数入口
+                    // `UnitCrawlerConfig.intervalLabel`），上面每点一个间隔
+                    // ChoiceChip 就整行重写。比例字形下 `9 → 10` 位数一变，
+                    // 紧跟其后的「分钟 / 小时 · 全量…」起点就横挪，同一行里
+                    // 三段读数各自跳。同页运行摘要（第二百零七出口）早已走
+                    // 唯一出口，这一行是漏抄。只换字体特性，11px / grey 原样。
                     Text('当前：${config.intervalLabel}',
-                        style:
-                            const TextStyle(fontSize: 11, color: Colors.grey)),
+                        style: withTabularNumerals(
+                            const TextStyle(fontSize: 11, color: Colors.grey))),
                     TextFormField(
                       initialValue: config.note,
                       enabled: hasScript,
