@@ -22,6 +22,7 @@ library;
 
 import 'author_filter.dart';
 import 'author_big_nodes.dart';
+import 'label_fallback.dart';
 import 'basic_lib.dart';
 import 'lib_names.dart';
 import 'source_lib.dart' show basicLibLabel;
@@ -74,9 +75,13 @@ AuthorFilterOptions authorFilterOptionsFrom({
   ];
 
   // 旧「历史分组」维度：名称来自 `bigNames`，都没有就回落 id（不猜）。
+  //
+  // 回落判定只走 `labelOrId`（去空白后仍空才回落 id）：这里原来手写
+  // `n == null || n.isEmpty`，是 `label_fallback.dart` 收口时漏下的最后一份
+  // 抄写——服务端把某个旧分组名下发成纯空格时，本函数把一条看不见的空白
+  // 画进筛选面板（另几处同名字段回落的是 id），同一份数据两个答案。
   final bigNodes = authorBigNodes(basicNodes, nameOf: (id) {
-    final n = bigNames[id];
-    return (n == null || n.isEmpty) ? id : n;
+    return labelOrId(id, bigNames[id]);
   });
 
   // 单元库：id 唯一，名称由 [unitNameOf] 决定（同一 id 先到先得）。
