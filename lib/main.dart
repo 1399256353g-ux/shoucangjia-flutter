@@ -16301,8 +16301,14 @@ class _PlayerPageState extends State<PlayerPage>
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
               child: Row(children: [
+                // L14 第二百四十出口：选集弹层标题里的集数（`选集（12）`）。
+                // 它与同一行右侧的 `第几 / 共几集`（第七出口，已等宽）是同一排
+                // 读数：章节列表重新拉取后两处一起重写，`9 集` → `10 集` 位数一变，
+                // 左侧标题宽度跳一下、`Spacer()` 之后的右侧读数起点跟着挪。
+                // 只换字体特性，加粗与默认字号原样；读数入口 `chs.length` 未动。
                 Text('选集（${chs.length}）',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                    style: withTabularNumerals(
+                        const TextStyle(fontWeight: FontWeight.w600))),
                 const Spacer(),
                 // L14 第七个出口：选集弹层右上角的 `第几/共几集` 读数，每切
                 // 一集就变一次；右对齐在 `Spacer()` 之后，比例字形下 `9/12` →
