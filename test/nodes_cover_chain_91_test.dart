@@ -142,26 +142,33 @@ void main() {
           reason: '有未保存改动时先确认，不静默丢弃');
     });
 
-    test('两个入口都传全部在线连接（不再是 first / 当前库）', () {
+    test('入口收进网络连接的每条连接，只交那一台（owner 2-1）', () {
+      // owner 2026-12-07：「文件结构设置入口移到网络连接各自媒体库条目内」。
+      // 主页顶部与库页右上角那两个「全局」入口已删除——它们进去后还要
+      // 自己找是哪台服务器；节点属于各自服务端的 `nodes.json`，入口跟着
+      // 连接走才是结构上的正确归属，页面里的切换能力保留。
       final src = _codeOf('lib/main.dart');
-      final first = src.indexOf('Future<void> _openFolders() async {');
-      final second = src.indexOf('Future<void> _openFolders() async {', first + 10);
-      expect(first, greaterThan(0));
-      expect(second, greaterThan(first), reason: '两个入口都要改');
-      final a = src.substring(first, first + 900);
-      final b = src.substring(second, second + 1500);
-      expect(a.contains('for (final s in servers)'), isTrue,
-          reason: '库页：把本页已知的在线连接全部交给页面');
-      expect(b.contains('loadServersFromPrefs()'), isTrue,
-          reason: '首页：从偏好读全部连接（不是只看 cfg）');
-      expect(b.contains('liveServers('), isTrue,
-          reason: '断连的连接不能出现在可切换列表里');
-      for (final body in [a, b]) {
-        expect(body.contains('servers.first.base'), isFalse,
-            reason: '又写死第一条连接了');
-        expect(body.contains('urlOf: (path)'), isFalse,
-            reason: '旧入口已删除');
-      }
+      expect(src.contains('Future<void> _openFolders() async {'), isFalse,
+          reason: '无参数的全局入口必须删掉，不能留成第二条通道');
+      final start = src.indexOf('Future<void> _openFolders(ServerConn s) async {');
+      expect(start, greaterThan(0), reason: '入口必须带上是哪一条连接');
+      final body = src.substring(start, start + 900);
+      expect(body.contains('sources: ['), isTrue);
+      expect(body.contains('id: s.id'), isTrue);
+      expect(body.contains('base: s.base'), isTrue);
+      expect(body.contains('basicAuthHeader(s.user, s.pass)'), isTrue,
+          reason: '鉴权头仍只有一个出处');
+      expect(body.contains('loadServersFromPrefs('), isFalse,
+          reason: '这条入口不负责替别台服务器读连接表');
+      // 入口出现在连接卡的按钮里，并与该连接的 id 绑定（同一张卡一个入口）。
+      expect(src.contains("onPressed: () => _openFolders(s),"), isTrue);
+      expect(src.contains("ValueKey('conn-folders-"), isTrue,
+          reason: '每张连接卡一个入口，键带连接 id');
+      // 两个旧的「全局」入口都不许复活。
+      expect(src.contains("tooltip: '文件结构 / 节点设置'"), isFalse);
+      expect(src.contains("tooltip: '文件结构 / 节点文件夹'"), isFalse,
+          reason: '主页顶部的 folders 动作也要删掉');
+      expect(src.contains("id: 'folders'"), isFalse);
     });
 
     test('连接表的读取收成一个函数（不再抄第六份）', () {

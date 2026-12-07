@@ -2071,6 +2071,27 @@ class _SettingsPageState extends State<SettingsPage> {
     connectionRevision.value++;
   }
 
+  /// 文件结构（勾选节点文件夹＝单元库）：入口挂在**每条连接**上。
+  ///
+  /// 页面本来就支持多连接切换，但这条入口常驻在主页顶部与库页右上角时，
+  /// 用户要先从一个「全局」入口进去再自己找是哪台服务器。节点属于各自
+  /// 服务端的 `nodes.json`（挂载不跨单元库），所以这里只交这一条连接。
+  Future<void> _openFolders(ServerConn s) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => FolderStructurePage(
+        sources: [
+          FolderSource(
+            id: s.id,
+            label: s.cardLabel,
+            base: s.base,
+            headersOf: () =>
+                {'Authorization': basicAuthHeader(s.user, s.pass)},
+          ),
+        ],
+      ),
+    ));
+  }
+
   Future<void> _test(ServerConn s) async {
     setState(() => testing.add(s.id));
     final sw = Stopwatch()..start();
@@ -2509,6 +2530,14 @@ class _SettingsPageState extends State<SettingsPage> {
               TextButton(
                   onPressed: testing.contains(s.id) ? null : () => _test(s),
                   child: Text(testing.contains(s.id) ? '测试中…' : '测试')),
+              // owner 清单 2-1（2026-12-07）：「文件结构设置入口移到网络连接
+              // 各自媒体库条目内」。节点文件夹写在各自服务端的 `nodes.json`，
+              // 只有这条连接能设；入口跟着连接走，进页就只带这一条（不跨库），
+              // 不再需要进页后再切服务器。
+              TextButton(
+                  key: ValueKey('conn-folders-${s.id}'),
+                  onPressed: () => _openFolders(s),
+                  child: const Text('文件结构')),
             ] else
               TextButton(
                   onPressed: () => _reconnect(s), child: const Text('连接')),
@@ -7240,29 +7269,6 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// 「文件结构」：列出库下全部文件夹，勾选哪些是节点文件夹（单元库）。
-  ///
-  /// 0.9.327：把**全部在线连接**交给页面。此前只传 `servers.first`，多连接
-  /// 时第二台服务器在「文件结构」里根本选不到，那台的节点文件夹永远设不了
-  /// （首页却照常画出它的卡片）。页面内可按服务器切换，保存写回当前那台。
-  Future<void> _openFolders() async {
-    if (servers.isEmpty) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => FolderStructurePage(
-        sources: [
-          for (final s in servers)
-            FolderSource(
-              id: s.id,
-              label: s.cardLabel,
-              base: s.base,
-              headersOf: () => {'Authorization': _authFor(s)},
-            ),
-        ],
-        onSaved: (_) async => load(),
-      ),
-    ));
-  }
-
   void _openUnit(UnitLibrary u) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (c) => UnitLibraryPage(
@@ -7617,10 +7623,6 @@ class _LibraryPageState extends State<LibraryPage> {
                     MaterialPageRoute(builder: (_) => const SettingsPage()));
                 await load();
               }),
-          IconButton(
-              icon: const Icon(Icons.account_tree_outlined),
-              tooltip: '文件结构 / 节点设置',
-              onPressed: _openFolders),
           IconButton(
               icon: const Icon(Icons.tune),
               tooltip: '已注册媒体库（管理）',
@@ -8777,47 +8779,6 @@ class _HomePageState extends State<HomePage> {
     } catch (_) {}
   }
 
-  /// 「文件结构」：勾选哪些目录是节点文件夹（单元库）。
-  ///
-  /// 0.9.327：与库页同一个入口口径——把磁盘上全部在线连接交给页面，
-  /// 由页面按服务器切换。此前只传 `cfg.base` / `cfg.headers`（当前库那条
-  /// 连接），第二台服务器在这页不可见。
-  Future<void> _openFolders() async {
-    final all = await loadServersFromPrefs();
-    final live = liveServers(all);
-    final sources = <FolderSource>[
-      for (final s in live)
-        FolderSource(
-          id: s.id,
-          label: s.cardLabel,
-          base: s.base,
-          headersOf: () => {'Authorization': basicAuthHeader(s.user, s.pass)},
-        ),
-    ];
-    // 一条在线连接都读不到时仍要能打开页面：用当前连接兜底（地址/账号
-    // 都来自 `cfg`，这是唯一还知道的一份）。
-    if (sources.isEmpty && cfg.base.isNotEmpty) {
-      sources.add(FolderSource(
-        id: cfg.serverIdFor(),
-        label: cfg.serverLabelFor(),
-        base: cfg.base,
-        headersOf: () => cfg.headers,
-      ));
-    }
-    if (sources.isEmpty) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => FolderStructurePage(
-        sources: sources,
-        // 保存成功已经会让首页重拉快照；返回时再 bump 一次是为了覆盖
-        // 「另一台服务器上改了节点、本页缓存还没过期」这一种——两处都只是
-        // 重读，不新增状态。
-        onSaved: (_) async {
-          if (mounted) setState(() => _libEpoch++);
-        },
-      ),
-    ));
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -8860,13 +8821,6 @@ class _HomePageState extends State<HomePage> {
                 active: true,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const SearchPage())),
-              ),
-              TopBarAction(
-                id: 'folders',
-                tooltip: '文件结构 / 节点文件夹',
-                icon: Icons.account_tree_outlined,
-                active: false,
-                onPressed: _openFolders,
               ),
               TopBarAction(
                 id: 'recommend',
