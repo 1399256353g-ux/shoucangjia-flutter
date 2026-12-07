@@ -30,8 +30,17 @@ void main() {
 
       final bar = tester.widget<TabBar>(find.byType(TabBar));
       expect(bar.tabs.length, 2);
-      expect((bar.tabs[0] as Tab).text, startsWith('作品'));
-      expect((bar.tabs[1] as Tab).text, startsWith('作者'));
+      // 第二百三十三批：tab 读数改走 `Tab(child:)`（为在标签自己的 context
+      // 里补等宽数字），`Tab.text` 已为 null。顺序改按 key 判定，文案仍用
+      // 渲染出来的 Text 断言——断的是用户看到的那一行，不是构造参数。
+      expect((bar.tabs[0] as Tab).key, const ValueKey('basic-tab-works'));
+      expect((bar.tabs[1] as Tab).key, const ValueKey('basic-tab-authors'));
+      String labelOf(Key k) => tester
+          .widget<Text>(find.descendant(
+              of: find.byKey(k), matching: find.byType(Text)))
+          .data!;
+      expect(labelOf(const ValueKey('basic-tab-works')), startsWith('作品'));
+      expect(labelOf(const ValueKey('basic-tab-authors')), startsWith('作者'));
       expect(bar.controller!.index, 0, reason: '默认页应是作品');
       expect(find.byKey(const ValueKey('basic-tab-works')), findsOneWidget);
       expect(find.byKey(const ValueKey('basic-tab-authors')), findsOneWidget);

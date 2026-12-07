@@ -944,14 +944,38 @@ class _BasicLibPageState extends State<BasicLibPage>
         bottom: TabBar(
           controller: _tabs,
           tabs: [
+            // L14 第二百二十一出口：两个标签页的读数（`作品 N` / `作者 N`）。
+            // 作品页从「已载入 60」涨到「300」、作者页从 99 涨到 100 时，
+            // 比例字形下每个数字的字符格宽度不同，两个居中标签会随加载进度
+            // 左右横挪；同页作者卡（第二百零一/二百一十九出口）、底部统计行
+            // （第三十七出口）都已走唯一出口，tab 这一处是漏抄。
+            //
+            // 不能写成 `Tab(text: ...)`：`Tab` 内部自己建 `Text`，样式由
+            // `_TabStyle` 的 `DefaultTextStyle` 提供（含选中/未选中的颜色插值），
+            // 在外面另给一个 `TextStyle` 会把颜色动画顶掉。所以用 `child:`
+            // 在标签自己的 context 里取那份继承样式，只补字体特性。
             Tab(
-                key: const ValueKey('basic-tab-works'),
-                text:
-                    '作品 ${worksCountTabLabel(total: total, fallback: intOf(b.works), loading: loadingWorks)}'),
+              key: const ValueKey('basic-tab-works'),
+              child: Builder(
+                builder: (c) => Text(
+                  '作品 ${worksCountTabLabel(total: total, fallback: intOf(b.works), loading: loadingWorks)}',
+                  softWrap: false,
+                  overflow: TextOverflow.fade,
+                  style: withTabularNumerals(DefaultTextStyle.of(c).style),
+                ),
+              ),
+            ),
             Tab(
-                key: const ValueKey('basic-tab-authors'),
-                text:
-                    '作者 ${loadingAuthors ? '' : formatCount(authors.length)}'),
+              key: const ValueKey('basic-tab-authors'),
+              child: Builder(
+                builder: (c) => Text(
+                  '作者 ${loadingAuthors ? '' : formatCount(authors.length)}',
+                  softWrap: false,
+                  overflow: TextOverflow.fade,
+                  style: withTabularNumerals(DefaultTextStyle.of(c).style),
+                ),
+              ),
+            ),
           ],
         ),
       ),
