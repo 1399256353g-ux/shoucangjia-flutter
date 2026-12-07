@@ -51,6 +51,7 @@ import 'author_index.dart'
         authorGroupStarts,
         authorIndexBarVisible,
         authorIndexLetters,
+        authorMatchKey,
         authorMatchesQuery,
         kAuthorGridPagePadding,
         kAuthorIndexBarWidth;
@@ -10072,6 +10073,34 @@ class AuthorGridPage extends StatefulWidget {
   State<AuthorGridPage> createState() => _AuthorGridPageState();
 }
 
+/// 孤儿回填的「这张卡是不是已经列过了」判定（**唯一定义**，owner 需求 2-8）。
+///
+/// 为什么不能用 `rowNames.containsValue(name)`：卡片行的键是
+/// `scopedKey(unitId, uid | name:名字)`，名字只存在 `rowNames` 的**值**里；
+/// 而 `/api/authors.json` 的键还可能是同一个作者的另一种写法（`张三` /
+/// `@张三`，以及全角 `＠张三`）。字面量比较对这两种写法都返回不同 →
+/// 孤儿回填再加一行，作者总览搜索出两张卡。
+///
+/// 两条并列的「已列过」证据，命中任一条即跳过：
+///  1. **uid 命中**——同一 uid 换了名字（平台改名）仍是同一张卡；
+///  2. **归一名字命中**——`张三` / `@张三` / 全角 `＠张三` 是同一个名字，
+///     合并卡的每一个成员名（`UnitAuthorCard.names`）都算已覆盖。
+///
+/// 反过来，uid 不同**不应**打断名字命中：`/api/authors.json` 本来就按名字
+/// 全局合并，同一个名字只有一条记录；卡片的 uid 若是合并组指纹，必然与成员
+/// 各自的 uid 不同，按 uid 否决就会把已合并的组员又铺回一张孤儿卡。
+bool authorRowAlreadyListed({
+  required String key,
+  required String uid,
+  required Set<String> usedUids,
+  required Set<String> usedNames,
+}) {
+  final u = uid.trim();
+  if (u.isNotEmpty && usedUids.contains(u)) return true;
+  final nk = authorMatchKey(key);
+  return nk.isNotEmpty && usedNames.contains(nk);
+}
+
 class _AuthorGridPageState extends State<AuthorGridPage> {
   static const _sorts = <String, String>{
     'plays': '播放量',
@@ -10701,6 +10730,20 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final rowLibs = <String, List<String>>{};
       final rowNames = <String, String>{};
       final rowUnits = <String, String>{};
+      // 去重口径（owner 2026-12-07 需求 2-8：「去重键要用 uid，不是名字」）。
+      // 判定本体是 `authorRowAlreadyListed`（唯一定义）。
+      final usedUids = <String>{};
+      final usedNames = <String>{};
+      void markUsed(String name, String uid, List<String> names) {
+        final u = uid.trim();
+        if (u.isNotEmpty) usedUids.add(u);
+        final n = name.trim();
+        if (n.isNotEmpty) usedNames.add(authorMatchKey(n));
+        for (final extra in names) {
+          final s = extra.trim();
+          if (s.isNotEmpty) usedNames.add(authorMatchKey(s));
+        }
+      }
       if (cardsByUnit.isNotEmpty) {
         for (final unitRel in cardsByUnit.keys) {
           // 单元库 id（筛选按 id 走，与 `LibMeta.units` 同一坐标）。
@@ -10738,11 +10781,19 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                 : libs;
             rowNames[key] = name;
             rowUnits[key] = unitId;
+            markUsed(name, c.uid, c.names);
           }
         }
         // 不在任何单元库卡里的作者（孤儿基础库）：仍要列出来，按名字一行。
         for (final e in auMap.entries) {
-          if (rowNames.containsValue(e.key)) continue;
+          if (authorRowAlreadyListed(
+            key: e.key,
+            uid: '${e.value['uid'] ?? ''}',
+            usedUids: usedUids,
+            usedNames: usedNames,
+          )) {
+            continue;
+          }
           final ls = auLibs[e.key] ?? const <String>[];
           rows[e.key] = <String, dynamic>{...e.value, '_name': e.key};
           rowLibs[e.key] = ls;
