@@ -10929,7 +10929,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
       final entries =
           rows.entries.map((e) => MapEntry(e.key, e.value)).toList();
-      final sig = _dataSignature(entries, stMap);
+      final sig = _dataSignature(entries, stMap, rowLibs);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
         if (loading) setState(() => loading = false);
@@ -10966,9 +10966,16 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
   }
 
-  /// 仅用于判断「返回后数据是否真的变了」：作者数、头像、作品数与三项统计。
+  /// 仅用于判断「返回后数据是否真的变了」。
+  ///
+  /// 0.9.574：签名此前只覆盖头像/作品数/简介/四项统计，漏了卡片同样渲染的
+  /// **名字、身份来源、来源基础库**三样。后果同 0.9.572 那条：
+  /// 在作者页把一位作者改挂到同一单元库内的另一个基础库（行键＝单元库+uid
+  /// 不变、统计不变），`load(quiet:true)` 算出的签名与上次一模一样 → 判定
+  /// 「没变」直接 return，卡片上仍贴着旧基础库词条，直到手动下拉才更新。
+  /// `_uidSrc` 变了会让名字换色（平台 uid / 本地 uid），同样属于可视变化。
   String _dataSignature(List<MapEntry<String, Map<String, dynamic>>> entries,
-      Map<String, dynamic> stMap) {
+      Map<String, dynamic> stMap, Map<String, List<String>> rowLibs) {
     final b = StringBuffer('all')
       ..write('|')
       ..write(entries.length);
@@ -10976,6 +10983,15 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       b
         ..write('|')
         ..write(e.key)
+        ..write(':')
+        // 显示名与身份来源：改名（uid 键不变）或 uid 从本地升成平台时，
+        // 卡片文字/颜色要跟着变。
+        ..write(e.value['_name'] ?? '')
+        ..write(':')
+        ..write(e.value['_uidSrc'] ?? '')
+        ..write(':')
+        // 来源基础库：挂载改动的最小差量常常**只**有这一项。
+        ..write((rowLibs[e.key] ?? const <String>[]).join(','))
         ..write(':')
         ..write(e.value['av'] ?? '')
         ..write(':')
