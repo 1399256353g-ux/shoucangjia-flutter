@@ -98,7 +98,6 @@ import 'decode_fallback.dart';
 import 'home_action.dart';
 import 'lib_names.dart';
 import 'registry_lib_id.dart';
-import 'label_fallback.dart';
 import 'level_names.dart';
 import 'infinite.dart';
 import 'library_badge.dart';
@@ -9619,18 +9618,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   bool loading = true;
   String? err;
 
-  /// 层级筛选（owner 2026-12-08：「还有加个不同类型库排行的筛选项」）。
-  ///
-  /// 三个维度里**同时只有一个生效**（不像作者筛选是多选取并集）：
-  /// 榜单是按基础库建的，选了媒体库就是把它的下属基础库一起看。
-  /// 空串 = 不筛（全部）。
-  String filterTop = '';
-  String filterUnit = '';
-
-  /// 基础库 id → 归属（媒体库/单元库）。由 `load()` 按 `path` 前缀算出。
-  Map<String, ({String unitId, String unitName, String topId, String topName})>
-      ownership = const {};
-
   /// 服务端注册表里的默认库 id（`/api/libraries` 的 `default`）。
   ///
   /// 此前行尾那枚词条标的是「当前」＝`cfg.lib`——那是单库时代的措辞与口径：
@@ -9648,23 +9635,12 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     if (mounted) setState(() => err = null);
     try {
       final r = await http
-          .get(cfg.u(cacheBusted('/api/libraries.json')), headers: cfg.headers)
+          .get(cfg.u('/api/libraries'), headers: cfg.headers)
           .timeout(kTimeoutReadSlow);
       throwIfHttpFailed(r.statusCode);
       final j = jsonMapOf(r);
-      // owner 2026-12-07/08：「库排行里面空的」。
-      //
-      // 根因：这一页读的是旧接口 `/api/libraries`——它只登记 `libraries[]`
-      // （本机只剩一条遗留元数据 `douyin`），而 `visibleLibraries` 又会把
-      // `douyin` 当遗留元数据库滤掉，于是列表**恒为空**。真实的库在
-      // `/api/libraries.json` 的 `basicLibraries[]`（每个可播放的目录一条）。
-      //
-      // 改读 `/api/libraries.json` 并按基础库建榜：这才是「各库」的口径，
-      // 也是统计接口 `/api/author_stats.json?lib=<基础库>` 能识别的 id。
-      final list = librariesWithDisplayNames(mapsOf(j['basicLibraries']));
-      // 默认库只在它确实出现在榜单里时才标；遗留默认值（`douyin`）不标。
-      final def = '${j['default'] ?? ''}'.trim();
-      defaultId = list.any((l) => '${l['id'] ?? ''}' == def) ? def : '';
+      final list = librariesWithDisplayNames(mapsOf(j['libraries']));
+      defaultId = '${j['default'] ?? ''}'.trim();
 
       final loaded = <String, Map<String, dynamic>>{};
       // 每个在线库要单独取一份 `authors.json` 统计。此前是**串行** await：
@@ -9704,16 +9680,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         loaded[want[i]] = st;
       }
 
-      // 归属：基础库 path → 最长前缀的单元库（nodes）→ 其所属媒体库（bigLibraries）。
-      // 只按路径前缀判，不看名字文本（与作者侧同一套结构口径）。
-      final own = _ownershipOf(j);
-      ownership = own;
-
       final ranked = buildLibraryRank(
         libs: list,
         stats: loaded,
         metric: metric,
-        ownership: own,
         // 「默认库」不是「当前库」：服务端只下发 `default`，多库里没有任何
         // 一个库是「当前」（owner 2026-11-27「各地方都要适应多媒体库管理」）。
         defaultLib: defaultId.isEmpty ? null : defaultId,
@@ -9745,163 +9715,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     load();
   }
 
-  /// 从 `/api/libraries.json` 算出「基础库 → 单元库 → 媒体库」。
-  ///
-  /// 只用路径前缀（结构事实），不看目录名文本：
-  ///  - 单元库 = `nodes` 里 `rel` 是该基础库路径**最长前缀**的那一条；
-  ///  - 媒体库 = `bigLibraries` 里 `path` 是它最长前缀的那一条
-  ///    （单连接旧形态没有这一层，留空即可）。
-  Map<String, ({String unitId, String unitName, String topId, String topName})>
-      _ownershipOf(Map<String, dynamic> j) {
-    final out = <String,
-        ({String unitId, String unitName, String topId, String topName})>{};
-    String trimSlash(String s) => s.trim().replaceAll(RegExp(r'/+$'), '');
-    final root = trimSlash('${j['root'] ?? ''}');
-    final basics = mapsOf(j['basicLibraries']);
-    final nodes = mapsOf(j['nodes']);
-    final bigs = mapsOf(j['bigLibraries']);
-
-    for (final b in basics) {
-      final id = '${b['id'] ?? ''}'.trim();
-      final path = trimSlash('${b['path'] ?? ''}');
-      if (id.isEmpty || path.isEmpty) continue;
-      String unitId = '', unitName = '', unitPath = '';
-      for (final n in nodes) {
-        final rel = '${n['rel'] ?? ''}'.trim();
-        if (rel.isEmpty) continue;
-        final full = root.isEmpty ? rel : '$root/$rel';
-        if ((path == full || path.startsWith('$full/')) &&
-            full.length > unitPath.length) {
-          unitPath = full;
-          unitId = '${n['id'] ?? ''}'.trim();
-          unitName = '${n['name'] ?? ''}'.trim();
-        }
-      }
-      String topId = '', topName = '', topPath = '';
-      final probe = unitPath.isEmpty ? path : unitPath;
-      for (final g in bigs) {
-        final gp = trimSlash('${g['path'] ?? ''}');
-        if (gp.isEmpty) continue;
-        if ((probe == gp || probe.startsWith('$gp/')) &&
-            gp.length > topPath.length) {
-          topPath = gp;
-          topId = '${g['id'] ?? ''}'.trim();
-          topName = '${g['name'] ?? ''}'.trim();
-        }
-      }
-      out[id] = (
-        unitId: unitId,
-        unitName: unitName,
-        topId: topId,
-        topName: topName,
-      );
-    }
-    return out;
-  }
-
-  /// 当前层级筛选后的行（空筛选 = 全部）。
-  List<LibraryRankRow> get _filteredRows => rows.where((r) {
-        if (filterUnit.isNotEmpty) return r.unitId == filterUnit;
-        if (filterTop.isNotEmpty) return r.topId == filterTop;
-        return true;
-      }).toList();
-
-  /// 层级筛选条：媒体库 / 单元库 两个下拉（基础库就是榜单本身的行）。
-  ///
-  /// 互斥：选了单元库就清媒体库（更精确的那一项说了算），反之亦然。
-  /// 只列出**榜上真实有的**归属，不列空分组——否则选一个没有统计的库
-  /// 只会得到一张空表，看着像「又没数据」。
-  Widget _levelFilterBar() {
-    final tops = <String, String>{};
-    final units = <String, String>{};
-    for (final r in rows) {
-      if (r.topId.isNotEmpty) {
-        tops.putIfAbsent(r.topId, () => labelOrId(r.topId, r.topName));
-      }
-      if (r.unitId.isNotEmpty) {
-        units.putIfAbsent(r.unitId, () => labelOrId(r.unitId, r.unitName));
-      }
-    }
-    if (tops.isEmpty && units.isEmpty) return const SizedBox.shrink();
-    // 选了媒体库时，单元库下拉只列该媒体库下的。
-    final unitEntries = [
-      for (final e in units.entries)
-        if (filterTop.isEmpty ||
-            rows.any((r) =>
-                r.unitId == e.key && r.topId == filterTop))
-          e,
-    ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-      child: Row(children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            key: const ValueKey('rank-filter-top'),
-            initialValue: filterTop,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '媒体库',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('全部媒体库')),
-              // 排序规则只有一份（`sortedByName`），页面不写比较器。
-              for (final e in sortedByName(tops))
-                DropdownMenuItem(
-                    value: e.key,
-                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (v) => setState(() {
-              filterTop = v ?? '';
-              // 换媒体库时，原来选的单元库可能不在新范围里，一并清掉。
-              if (filterTop.isNotEmpty &&
-                  !rows.any((r) =>
-                      r.unitId == filterUnit && r.topId == filterTop)) {
-                filterUnit = '';
-              }
-            }),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            key: const ValueKey('rank-filter-unit'),
-            initialValue: unitEntries.any((e) => e.key == filterUnit)
-                ? filterUnit
-                : '',
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '单元库',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('全部单元库')),
-              for (final e in sortedByName({for (final x in unitEntries) x.key: x.value}))
-                DropdownMenuItem(
-                    value: e.key,
-                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (v) => setState(() {
-              filterUnit = v ?? '';
-              // 选了具体单元库时不要再被媒体库范围限制（否则看着没反应）。
-              if (filterUnit.isNotEmpty) {
-                final hit = rows.where((r) => r.unitId == filterUnit);
-                if (hit.isNotEmpty) filterTop = hit.first.topId;
-              }
-            }),
-          ),
-        ),
-      ]),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    // 层级筛选后的行：统计读数与列表都用这一份，不能一处用全量一处用筛选，
-    // 否则「N 个库参与」与下面实际列出的行数对不上。
-    final shown = _filteredRows;
     return Scaffold(
       appBar: AppBar(title: const Text('各库排行'), actions: [
         IconButton(
@@ -9943,13 +9758,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             ),
           ],
         ),
-        // owner 2026-12-08：「还有加个不同类型库排行的筛选项」
-        // 「在库排行里面的筛选项」。
-        //
-        // 榜单按**基础库**建（只有这一级有可分的播放统计），
-        // 但用户要按层级看：媒体库整体 / 某个单元库 / 单个基础库。
-        // 两个下拉互斥：选单元库会收敛到它所属媒体库，选媒体库会清掉越界的单元库。
-        if (!loading && err == null) _levelFilterBar(),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
           child: Row(children: [
@@ -9957,7 +9765,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             const SizedBox(width: 6),
             Expanded(
                 child: Text(
-                    '${shown.length} 个库参与'
+                    '${rows.length} 个库参与'
                     '${skipped > 0 ? ' · 已跳过 $skipped 个离线库' : ''}'
                     // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
                     // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
@@ -9981,17 +9789,17 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
               ? const LoadingView()
               : err != null
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
-                  : shown.isEmpty
+                  : rows.isEmpty
                       ? const Center(
                           child: Text('暂无可参与排行的库',
                               style:
                                   kHintTextStyle))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                          itemCount: shown.length,
+                          itemCount: rows.length,
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (_, i) {
-                            final r = shown[i];
+                            final r = rows[i];
                             final score = metric == 'drop' ? r.drops : r.plays;
                             return ListTile(
                               contentPadding:

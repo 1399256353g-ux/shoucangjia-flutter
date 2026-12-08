@@ -30,17 +30,6 @@ class LibraryRankRow {
   final bool isDefault;
   final int rank;
 
-  /// 这一行所属的**单元库**与**媒体库**（owner 2026-12-08：「还有加个不同类型库
-  /// 排行的筛选项」）。
-  ///
-  /// 「不同类型」＝ 层级：媒体库（库根）/ 单元库 / 基础库。榜单按基础库建
-  /// （只有基础库这一级才有 `author_stats` 可分），但必须能按上层筛。
-  /// 归属由调用方按库的 `path` 前缀算好传进来，这里只存。
-  final String unitId;
-  final String unitName;
-  final String topId;
-  final String topName;
-
   const LibraryRankRow({
     required this.id,
     required this.name,
@@ -49,10 +38,6 @@ class LibraryRankRow {
     required this.online,
     required this.isDefault,
     required this.rank,
-    this.unitId = '',
-    this.unitName = '',
-    this.topId = '',
-    this.topName = '',
   });
 
   int score(String metric) => metric == 'drop' ? drops : plays;
@@ -69,20 +54,6 @@ bool libraryOnline(Map<String, dynamic> lib) {
   final index = boolOrNull(lib['indexOk']);
   if (index != null && !index) return false;
   return true;
-}
-
-/// 把 `id → 名字` 表按**显示名**升序排好（同名再按 id，保证稳定）。
-///
-/// owner 2026-12-08 的层级筛选要按名字排下拉项。排序规则放在这里而不是
-/// 页面里：页面自己写比较器会与 [compareLibraryRank] 形成第二套排序口径，
-/// 契约测试也不允许页面持有比较器。
-List<MapEntry<String, String>> sortedByName(Map<String, String> m) {
-  final list = m.entries.toList();
-  list.sort((x, y) {
-    final c = x.value.compareTo(y.value);
-    return c != 0 ? c : x.key.compareTo(y.key);
-  });
-  return list;
 }
 
 
@@ -149,10 +120,6 @@ List<LibraryRankRow> rankOrder(List<LibraryRankRow> rows, String metric) {
         online: sorted[i].online,
         isDefault: sorted[i].isDefault,
         rank: i + 1,
-        unitId: sorted[i].unitId,
-        unitName: sorted[i].unitName,
-        topId: sorted[i].topId,
-        topName: sorted[i].topName,
       ),
   ];
 }
@@ -162,10 +129,6 @@ List<LibraryRankRow> buildLibraryRank({
   required Map<String, Map<String, dynamic>> stats,
   required String metric,
   String? defaultLib,
-  /// 基础库 id → (单元库 id, 单元库名, 媒体库 id, 媒体库名)。
-  /// 缺省时归属留空，筛选退化为「只有全部」。
-  Map<String, ({String unitId, String unitName, String topId, String topName})>
-      ownership = const {},
 }) {
   final rows = <LibraryRankRow>[];
   final seen = <String>{};
@@ -182,7 +145,6 @@ List<LibraryRankRow> buildLibraryRank({
     final st = stats[id];
     if (st == null) continue; // 统计不可用，视为离线
     final t = libraryTotals(st);
-    final own = ownership[id];
     rows.add(LibraryRankRow(
       id: id,
       // 回落规则与设置页/筛选面板共用 `labelOrId`：只判 `isEmpty` 时，
@@ -193,10 +155,6 @@ List<LibraryRankRow> buildLibraryRank({
       online: online,
       isDefault: defaultLib != null && defaultLib == id,
       rank: 0,
-      unitId: own?.unitId ?? '',
-      unitName: own?.unitName ?? '',
-      topId: own?.topId ?? '',
-      topName: own?.topName ?? '',
     ));
   }
   // 排序与名次只由 [rankOrder] 一处产出（与页面切指标时同一套规则）。

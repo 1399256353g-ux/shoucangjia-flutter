@@ -93,10 +93,12 @@ void main() {
 
     test('单调戳保留「至少 +1ms」与读盘接续，不退回旧值', () {
       final s = src();
-      expect(s.contains('_lastStamp + 1'), isTrue);
-      expect(s.contains('if (p.updatedAt > _lastStamp) _lastStamp = p.updatedAt;'),
-          isTrue,
-          reason: '重启后新写入的时间戳必须接在盘上最大值之后');
+      // 0.9.579：判定收进纯函数 `nextStampOf`（`last + 1` 的加数受可信区间
+      // 约束，不再直接写在 `_nextStamp` 里），规则本身不变：同一毫秒仍 +1ms。
+      expect(s.contains('return last + 1;'), isTrue,
+          reason: '同一毫秒连续写入仍必须严格 +1ms');
+      expect(s.contains('isValidEpochMs(p.updatedAt)'), isTrue,
+          reason: '重启后新写入的时间戳必须接在盘上最大值之后，但坏值不参与');
     });
 
     test('测试复位清零单调戳，避免跨用例污染', () {

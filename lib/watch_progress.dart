@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'prefs_json.dart';
+import 'time_labels.dart';
 import 'work_key.dart';
 
 /// SharedPreferences 键：整个观看记录表存在一个 JSON 字符串里。
@@ -149,6 +150,25 @@ Map<String, WatchProgress> pruneWatchProgress(
   return {for (final e in entries.take(limit)) e.key: e.value};
 }
 
+/// 单调递增的写入时间戳（纯函数，便于单测）。
+///
+/// [wall] 是本次墙钟（`DateTime.now().millisecondsSinceEpoch`）；[last] 是上一次
+/// 发出的值。规则只有三条：
+///  - [last] 不在 [isValidEpochMs] 区间内 → 直接取 [wall]（坏值不参与比较）；
+///  - [wall] 比 [last] 大 → 取 [wall]（正常前进）；
+///  - 否则 `last + 1`（同毫秒连续写入 / 时钟回拨时仍严格递增），
+///    但 [last] 已到区间上限时退回 [wall]，不让它越过可信区间。
+///
+/// 区间判定复用 `time_labels.isValidEpochMs`：盘上的 `updatedAt` 来自
+/// `intOf(raw['t'])`，不设上限，写成 int 上限的坏值会让旧实现的 `+1` 在
+/// int64 上回绕成负数——刚写入的记录立刻被当成最旧淘汰。
+int nextStampOf(int wall, int last) {
+  if (!isValidEpochMs(last)) return wall;
+  if (wall > last) return wall;
+  if (last >= kMaxEpochMs) return wall;
+  return last + 1;
+}
+
 /// 本地观看记录仓库：内存缓存 + 延迟落盘 + 变更通知（列表角标自动刷新）。
 class WatchProgressStore {
   WatchProgressStore._();
@@ -215,9 +235,13 @@ class WatchProgressStore {
   /// CI 上表现为「超过上限被淘汰的那条，其通知器也一起消失」这一用例偶发失败。
   /// 这里保证后一次写入的时间戳至少比上一次大 1ms：写入顺序即淘汰顺序。
   /// 系统时钟回拨时同样成立（不退回旧值）。
+  ///
+  /// `_lastStamp` 的可信区间只在 [nextStampOf] 一处判定：盘上的 `updatedAt`
+  /// 是 `intOf` 直接取来的（不设区间），写成 int 上限时这里再加 1 会在
+  /// int64 上回绕成负数，`record()` 里紧接着的 `pruneWatchProgress` 就会把
+  /// 刚记录的那条当成「最旧」当场淘汰。
   static int _nextStamp() {
-    final wall = DateTime.now().millisecondsSinceEpoch;
-    _lastStamp = wall > _lastStamp ? wall : _lastStamp + 1;
+    _lastStamp = nextStampOf(DateTime.now().millisecondsSinceEpoch, _lastStamp);
     return _lastStamp;
   }
 
@@ -234,8 +258,12 @@ class WatchProgressStore {
     _items = pruneWatchProgress(
         parseWatchProgress(await readPrefString(kWatchProgressPrefsKey)));
     // 盘上的最大值接上单调戳，避免重启后新写入的时间戳反而比旧记录小。
+    // 只采纳可信区间内的值：坏值（int 上限/int 下限）不参与比较，否则
+    // `_nextStamp` 的「+1ms」会从那个值继续加，把整条链推成负数。
     for (final p in _items.values) {
-      if (p.updatedAt > _lastStamp) _lastStamp = p.updatedAt;
+      if (isValidEpochMs(p.updatedAt) && p.updatedAt > _lastStamp) {
+        _lastStamp = p.updatedAt;
+      }
     }
     revision.value++;
   }
