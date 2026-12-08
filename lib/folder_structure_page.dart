@@ -103,6 +103,30 @@ class _FolderRow {
   });
 }
 
+/// 目录层数的合法上限（树深不可能超过它）。
+///
+/// 服务端 `/api/folders` 的 `depth` 是普通 JSON 数字（`sub.count('/') + 1`），
+/// 但接口/旧索引里它可以缺失、写成 `0`、负数，或坏数据常见的 int 上限。
+/// 这个值唯一的去处是缩进：`EdgeInsets.fromLTRB(10 + (depth - 1) * 18, …)`。
+/// 于是 `depth = 0` 得到 **-8** 的左内边距，`EdgeInsets.isNonNegative`
+/// 在 `RenderPadding` 构造时**断言失败**，而这条在 build 里——文件结构页
+/// 整页灰屏，用户只看到「设置打不开」。
+/// int 上限更糟：`(depth - 1) * 18` 在 int64 上静默回绕成负数，缩进同样为负。
+///
+/// 层数不是内容，只是排版量：越界一律按「不缩进」（1）算，不另设分支。
+const int kMaxFolderDepth = 64;
+
+/// 服务端 `depth` → 合法的 1..[kMaxFolderDepth]。
+///
+/// 缺失/无法解析按 1（顶层目录，与后端 `walk(root, "", 0)` 的口径一致）。
+int folderDepthOf(dynamic raw) {
+  if (raw == null) return 1;
+  final v = intOf(raw, 1);
+  if (v < 1) return 1;
+  if (v > kMaxFolderDepth) return kMaxFolderDepth;
+  return v;
+}
+
 /// 是否锁死「不能设为节点文件夹」。
 ///
 /// - `listed`：服务端注册表/接口显式标记为基础库 → 锁（除非手动解锁）；
@@ -410,7 +434,7 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
       out.add(_FolderRow(
         rel: rel,
         name: '${raw['name'] ?? rel}'.trim(),
-        depth: raw['depth'] == null ? 1 : intOf(raw['depth'], 1),
+        depth: folderDepthOf(raw['depth']),
         authors: authors,
         children: _parse(listOf(raw['dirs']), basics),
         isBasic: _isBasicFolder(raw, rel, authors, basics),
