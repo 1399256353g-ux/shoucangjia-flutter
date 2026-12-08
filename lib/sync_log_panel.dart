@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 
 import 'http_error_text.dart';
 import 'http_json.dart';
+import 'count_label.dart';
 
 import 'sync_ledger.dart';
 import 'error_text.dart';
@@ -165,7 +166,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
             Expanded(
               child: Text(
                 '保留 ${log.keptDays} 天 · 最近 ${log.runs.length} 次同步'
-                '${log.total > log.runs.length ? '（共 ${log.total}）' : ''}',
+                '${log.total > log.runs.length ? '（共 ${formatCount(log.total)}）' : ''}',
                 // 三个读数（保留天数 / 本地轮次 / 服务端总数）每刷新一次就重写：
                 // 轮次 `9→10`、总数 `99→100` 位数一变，紧跟的「次同步」与
                 // 「（共 …）」起点就横挪，整行左右蹭。走等宽数字唯一出口。
@@ -229,7 +230,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                   expanded
                       ? '收起（只看最近 $kCollapsedRuns 条）'
                       : '展开全部 ${log.runs.length} 条'
-                          '${log.total > log.runs.length ? '（服务端共 ${log.total}）' : ''}',
+                          '${log.total > log.runs.length ? '（服务端共 ${formatCount(log.total)}）' : ''}',
                   // 同一条读数规则：每轮同步后按钮文案变长，两个计数位数一变
                   // 字距就跳；11.5px 原样，只换字形。
                   style: withTabularNumerals(const TextStyle(fontSize: 11.5)),
@@ -420,7 +421,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
               if (r.itemsTotal > r.items.length)
                 Padding(
                   padding: const EdgeInsets.only(left: 10, bottom: 2),
-                  child: Text('仅显示前 ${r.items.length} 条（共 ${r.itemsTotal}）',
+                  child: Text('仅显示前 ${r.items.length} 条（共 ${formatCount(r.itemsTotal)}）',
                       style: withTabularNumerals(
                           TextStyle(fontSize: 10, color: cs.onSurfaceVariant))),
                 ),
