@@ -1394,10 +1394,14 @@ class _BasicLibPageState extends State<BasicLibPage>
     final byId = <String, BasicLib>{
       for (final b in widget.siblingBasics) b.id: b,
     };
+    // 同一基础库 id 只贴一条词条：服务端合并行 `_libs` 可能带重复 id
+    // （同名/同 uid 的多个目录并进一张卡时，不同 `authorDir` 会给出同一条 `lib`），
+    // 这里与 `main.LibBadges` 的 `seenIds` 同一口径去重；本页库永远排第一。
+    final seen = <String>{widget.basic.id};
     final ordered = <String>[
       widget.basic.id,
       for (final id in libs)
-        if (id != widget.basic.id) id,
+        if (id.trim().isNotEmpty && seen.add(id.trim())) id.trim(),
     ];
     // 本页这个库自己的词条文案：名字去空白后仍空就回落 id（唯一出口
     // `libEntryTitle`），两处都空时不贴空词条。
