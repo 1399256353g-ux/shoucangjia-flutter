@@ -138,6 +138,72 @@ Map<String, dynamic>? mergedAuthorsInLibForTest(
         List<int> bytes, String libId) =>
     _mergedAuthorsInLib(bytes, libId);
 
+/// 合并行补齐类型分布：`kinds` **只在单库索引里**，单元库卡片不带。
+///
+/// owner 2026-12-06 的类型分布行（`视频 12 · 图片 3 · 合集 1`）读的是
+/// `typeCountsFromKinds([a])` → `a['kinds']`。而 0.9.370 起作者列表改由
+/// `/api/unit/authors.json` 的合并卡片构建，那些卡片只有 `name/names/works/
+/// av/bio/files`——**没有 `kinds`**。于是只要 `sourceUnitId` 非空（本页正常
+/// 进入方式），每张作者卡的类型分布行都恒为空：同一屏再选类型筛选，菜单
+/// 上写着各类数量、卡片上却一片空白，看起来像「这位作者没有类型信息」。
+///
+/// 这里只做补齐：单库索引里已有的 `kinds` 按作者目录（`authorDir`，其次
+/// 按归一名字）搬进合并行；已有 `kinds` 的行原样保留，查不到的行也原样
+/// 保留（不编 0，不显示假分布）。作品数、头像、简介、顺序一概不动。
+Map<String, dynamic> attachKindsFromLibIndex(
+    Map<String, dynamic> merged, Map<String, dynamic> libIndex) {
+  final byDir = <String, dynamic>{};
+  final byName = <String, dynamic>{};
+  for (final a in listOf(libIndex['authors'])) {
+    if (a is! Map) continue;
+    final kinds = a['kinds'];
+    if (kinds is! Map || kinds.isEmpty) continue;
+    final name = '${a['name'] ?? ''}'.trim();
+    final raw = '${a['name_raw'] ?? ''}'.trim();
+    // 目录名规则只有 `authorDirForName` 一处：这里不能自己拼 `'@'+name`，
+    // 否则 `name_raw` 带 `＠` 全角前缀的作者永远对不上。
+    final dir = authorDirForName(name, nameRaw: raw);
+    if (dir.isNotEmpty) byDir.putIfAbsent(dir, () => kinds);
+    final key = authorMatchKey(name.isNotEmpty ? name : raw);
+    if (key.isNotEmpty) byName.putIfAbsent(key, () => kinds);
+  }
+  final rows = <Map<String, dynamic>>[];
+  for (final r in listOf(merged['authors'])) {
+    if (r is! Map) continue;
+    final row = Map<String, dynamic>.from(r);
+    final own = row['kinds'];
+    if (own is! Map || own.isEmpty) {
+      final dir = '${row['authorDir'] ?? ''}'.trim();
+      dynamic kinds = dir.isEmpty ? null : byDir[dir];
+      if (kinds == null) {
+        final key = authorMatchKey('${row['name'] ?? ''}');
+        if (key.isNotEmpty) kinds = byName[key];
+      }
+      // 只补成型的数据；空表不写回去（否则 `typeCountsFromKinds` 仍返回空，
+      // 却让「有没有类型信息」这件事变得不可判定）。
+      if (kinds is Map && kinds.isNotEmpty) row['kinds'] = kinds;
+    }
+    rows.add(row);
+  }
+  return <String, dynamic>{'authors': rows};
+}
+
+/// 单元库合并结果是否**可用**（非空才允许覆盖单库索引）。
+///
+/// 唯一判定，`_loadAuthors` 只调它。
+///
+/// `_mergedAuthorsInLib` 返回空表有两种来源：①本库确实一个作者都没有；
+/// ②单元库卡片的成员目录没对上是本库（`sourceUnitId` 过期、目录名带序号或
+/// 全角 `＠`、单元库解析到了别的目录）。两种情况在返回值上完全一样，而旧
+/// 写法一律用空表替换刚拿到的单库索引——作者页整页空白，搜索框里也一个人
+/// 都搜不到，用户看到的是「这个库的作者全丢了」，而不是「合并没成功」。
+///
+/// 上面那段 catch 的注释写的是「宁可少合并，不要空白」，失败会回退；
+/// 空结果走的却是相反的路。这里把同一个取舍提前到判定处：**空＝不可用**，
+/// 保留单库作者列表（少合并，但仍能看、能点、能删）。
+bool mergedAuthorsUsable(Map<String, dynamic>? merged) =>
+    merged != null && listOf(merged['authors']).isNotEmpty;
+
 Map<String, dynamic>? _mergedAuthorsInLib(List<int> bytes, String libId) {
   Object? raw;
   try {
@@ -672,7 +738,19 @@ class _BasicLibPageState extends State<BasicLibPage>
               .timeout(kTimeoutReadSlow);
           if (ur.statusCode == 200) {
             final merged = _mergedAuthorsInLib(ur.bodyBytes, widget.basic.id);
-            if (merged != null) j = merged;
+            final libIndex = _libIndex ?? const <String, dynamic>{};
+            // `_mergedAuthorsInLib` 返回**空表**有两种含义：本库确实没有作者，
+            // 或者单元库卡片的成员目录没对上本库（目录名带序号/`＠` 全角、
+            // 或单元库解析成了别的目录）。两者在返回值上不可区分，而旧写法
+            // 一律用空表盖掉刚拿到的单库索引——作者页整页空白，连搜索框都
+            // 找不到一个人。这与上面 catch 的注释「宁可少合并，不要空白」
+            // 直接冲突：失败会回退，空结果却不会。
+            //
+            // 现在只在合并结果**非空**时才替换：空结果按「这一份不可用」处理，
+            // 保留单库作者列表（少合并，但仍能看、能点、能删）。
+            if (mergedAuthorsUsable(merged)) {
+              j = attachKindsFromLibIndex(merged!, libIndex);
+            }
           }
         } catch (_) {
           // 合并接口取不到时退回单库索引：宁可少合并，不要空白。
