@@ -5696,7 +5696,11 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
                     key: const ValueKey('hidden-restore-selected'),
                     onPressed:
                         _selected.isEmpty || _busy ? null : _restoreSelected,
-                    child: Text('恢复选中（${formatCount(_selected.length)}）'),
+                    // L14：这个读数每勾选/取消一条就重写（9 → 10 位数一变，
+                    // 按钮宽度就跳、左边「全部恢复」跟着横挪）；同页行标题
+                    // 早已走 withTabularNumerals，这里是同页漏抄的一处。
+                    child: Text('恢复选中（${formatCount(_selected.length)}）',
+                        style: withTabularNumerals(const TextStyle())),
                   ),
                 ),
               ]),
