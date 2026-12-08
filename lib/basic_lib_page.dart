@@ -1355,10 +1355,18 @@ class _BasicLibPageState extends State<BasicLibPage>
   ///
   /// owner 2026-12-03：「根本就不是合成一个作者数据」——点开作者页必须带上
   /// 全部来源库，只传本库就等于「只显示这一库的作品」。取不到时退回本库。
+  ///
+  /// 名字比较走 [authorMatchKey]（折叠全角 + 剥 `@` + 小写），**不是字面量**：
+  /// 卡片上的作者名来自单元库合并行（`cards[].name`，服务端已去掉目录前缀），
+  /// 而 `_libsOf` 的入参来自 `onOpenAuthor` / 选择集合，可能是 `@张三`、`＠张三`
+  /// 或带序号前缀的目录名。字面量比较在这几种形态下全部落空 → 点开作者页
+  /// 只带本库（「没合并」的老现象），批量删除也判不出这是跨库作者。
   List<String> _libsOf(String name) {
+    final key = authorMatchKey(name);
+    if (key.isEmpty) return [widget.basic.id];
     for (final a in authors) {
       final n = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
-      if (n != name) continue;
+      if (authorMatchKey(n) != key) continue;
       final raw = a['_libs'];
       if (raw is List) {
         final out = <String>[
@@ -1656,11 +1664,18 @@ class _BasicLibPageState extends State<BasicLibPage>
       '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
 
   /// 本库作者索引里，这个作者名对应的本库作者 id。
+  ///
+  /// 与 [_libsOf] 同一条名字口径（[authorMatchKey]）：索引里的键可能是
+  /// `@张三`，传进来的是合并行的 `张三`（或全角 `＠张三`）。此前按字面量比较，
+  /// 差一个 `@` 就取不到 id → 删除合并作者时「只删本库」一条都删不掉，
+  /// 而 UI 上明明选中了这个人。
   String _authorIdIn(String name, Map<String, dynamic>? index) {
+    final key = authorMatchKey(name);
+    if (key.isEmpty) return '';
     for (final a in listOf(index == null ? null : index['authors'])) {
       if (a is! Map) continue;
       final n = '${a['name'] ?? a['name_raw'] ?? ''}'.trim();
-      if (n == name) return '${a['id'] ?? ''}'.trim();
+      if (authorMatchKey(n) == key) return '${a['id'] ?? ''}'.trim();
     }
     return '';
   }
