@@ -70,6 +70,30 @@ String pickAuthorAvatar({
       autoAt: autoAt,
     );
 
+/// 作品分页是否**还有下一批**（唯一判据）。
+///
+/// 翻页终止条件此前写的是 `works.length >= total`，`total` 直接取响应里的
+/// `j['total']`。服务端漏给 / 给 0 / 给负数时 `intOf` 得到 0，条件恒真，
+/// 第一次滚动就 `return`——几百上千件的库永久只剩第一页 60 件，而底部读数按已载入数
+/// 写「共 60 件」，看起来像「这个库就这么多」，静默截断且无从察觉。
+///
+/// 现在只有一条判断路径：
+///  - 上一批**没装满一页** → 服务端已经给不满了，到底了（总数即使多报也以
+///    实际下发为准，否则会对着空批次无限翻页）；
+///  - 上一批**装满一页** → 只要总数未知（`total <= 0`，不可信）或已载入还没
+///    到总数，就继续拉。
+///
+/// 不用「total 晚点到再补一次」这种二次兜底：判据本身与 total 是否到达无关。
+bool worksPageHasMore({
+  required int loaded,
+  required int total,
+  required int lastBatch,
+  required int pageSize,
+}) {
+  if (lastBatch < pageSize) return false;
+  return total <= 0 || loaded < total;
+}
+
 /// M10：基础库页面「作者视图 / 作品视图」双视图。
 ///
 /// 数据来源（服务端）：
@@ -422,6 +446,10 @@ class _BasicLibPageState extends State<BasicLibPage>
   /// `authors[].kinds`，见 [typeCountsFromKinds]。空表表示这一层不可用。
   Map<String, int> _typeCountsFull = const <String, int>{};
   int total = 0;
+
+  /// 上一批实际回来的条数（0 = 还没拉过）。分页终止判据用它判断「是否装满
+  /// 一页」，而不是拿不可信的 `total` 当唯一依据，见 [worksPageHasMore]。
+  int _lastBatch = 0;
   bool loadingAuthors = true;
   bool loadingWorks = true;
   bool loadingMore = false;
@@ -900,9 +928,17 @@ class _BasicLibPageState extends State<BasicLibPage>
     if (reset) {
       works = [];
       total = 0;
+      _lastBatch = 0;
       loadingWorks = true;
     } else {
-      if (loadingMore || works.length >= total) return;
+      if (loadingMore ||
+          !worksPageHasMore(
+              loaded: works.length,
+              total: total,
+              lastBatch: _lastBatch,
+              pageSize: _pageSize)) {
+        return;
+      }
       loadingMore = true;
     }
     if (mounted) setState(() {});
@@ -922,6 +958,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       setState(() {
         if (reset) works = [];
         works.addAll(batch);
+        _lastBatch = batch.length;
         total = intOf(j['total']);
         _filteredCache = null;
         loadingWorks = false;
