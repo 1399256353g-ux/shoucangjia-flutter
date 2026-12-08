@@ -3,7 +3,8 @@
 // 缺口：`lib/author_filter_bar.dart` 右边那段摘要由三个页面各拼一段传进来——
 //   作者总览 `命中 ${_ordered.length}/${authors.length}`
 //   推荐页   `命中 ${visible.length}/${works.length}`
-//   搜索页   `命中 ${res.length}/${all.length}`
+//   搜索页   `命中 ${res.length}/${all.length}`（关键词为空时取 `base.length`，
+//             见 `test/search_filter_count_583_test.dart`）
 // 全是比例字形，`9/300` → `12/300` 位数一变整行右端与清空按钮就横挪；
 // 同一条摘要栏三页共用，一处改一处不改更显眼。
 //
@@ -57,7 +58,7 @@ void main() {
       for (final marker in [
         "· 命中 '",
         "· 命中 \${visible.length}/\${works.length}",
-        "· 命中 \${res.length}/\${all.length}",
+        "\${k.isEmpty ? base.length : res.length}/\${all.length}",
       ]) {
         expect(mainSrc.contains(marker), isTrue,
             reason: '筛选摘要入口应保留在作者总览/推荐/搜索三页：$marker');

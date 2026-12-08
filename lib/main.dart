@@ -19091,8 +19091,16 @@ class _SearchPageState extends State<SearchPage> {
           loading: typesLoading,
           onOpen: _openFilter,
           onClear: authorFilter.clearAll,
+          // 「命中」必须是**筛选认定**的条数，不是「有搜索词时」才成立的条数。
+          // 此前这里写死 `res.length`：`res` 只在 `kw` 非空时才计算，于是
+          // 「已勾选筛选、还没输入关键词」时摘要显示「命中 0/300」——筛选
+          // 面板里明明列着几百条命中，工具栏却说一条都没有，用户会以为筛选
+          // 写错了。关键词为空时命中口径就是筛选后的可见集合 `base`；输入
+          // 关键词后仍以「筛选 ∩ 关键词」的 `res` 为准。两种情形同一个词
+          // 「命中」，数的是同一件事。
           summary: authorFilter.value.isActive
-              ? '${authorFilterSummary(authorFilter.value, opts)} · 命中 ${res.length}/${all.length}'
+              ? '${authorFilterSummary(authorFilter.value, opts)} · 命中 '
+                  '${k.isEmpty ? base.length : res.length}/${all.length}'
               : null,
         ),
         if (loading)
