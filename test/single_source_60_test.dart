@@ -143,7 +143,12 @@ void main() {
 
     test('默认库由服务端 default 决定，不是客户端当前库', () {
       final main = codeOf('lib/main.dart');
-      expect(main.contains("defaultId = '\${j['default'] ?? ''}'.trim();"), isTrue);
+      // owner 2026-12-08：各库排行改读 `/api/libraries.json` 的基础库列表，
+      // 默认库只在它确实出现在榜单里时才标（遗留默认值 `douyin` 不标）。
+      // 口径不变：**仍然只认服务端下发的 `default` 字段**。
+      expect(main.contains(r"'${j['default'] ?? ''}'.trim()"), isTrue);
+      expect(main.contains("defaultId = list.any"), isTrue,
+          reason: '默认库必须按「是否在本榜单里」判定，不能直接照抄');
       expect(main.contains('currentLib: cfg.lib'), isFalse);
     });
   });
