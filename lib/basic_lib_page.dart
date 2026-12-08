@@ -1332,6 +1332,13 @@ class _BasicLibPageState extends State<BasicLibPage>
           color: widget.effectiveBasicColor,
           unitId: widget.basic.id,
           kind: LibEntryKind.basic,
+          // 后缀与颜色同一条链：本库设过 → 所属单元库 → 逐级上行
+          // （`basicEmojiFor`）。不传的话绘制层会拿**基础库 id** 去查
+          // `emojiFor`，而 `parentOfUnit` 只登记单元库节点，基础库那一跳
+          // 永远落空——同一位作者的基础库词条在播放页/作者总览卡上带着
+          // 单元库继承来的后缀，在这张合并卡上却是光秃秃的库名。
+          emoji: LibraryBadge.basicEmojiFor(
+              widget.basic.id, widget.sourceUnitId),
         ),
     ];
     for (final id in ordered) {
@@ -1343,6 +1350,9 @@ class _BasicLibPageState extends State<BasicLibPage>
         color: widget._colorForBasic(id),
         unitId: id,
         kind: LibEntryKind.basic,
+        // 兄弟库与本页同一条后缀链（`siblingBasics` 都挂在同一个直接上级
+        // 单元库下，`sourceUnitId` 对它们同样成立）。
+        emoji: LibraryBadge.basicEmojiFor(id, widget.sourceUnitId),
       ));
     }
     return out;
