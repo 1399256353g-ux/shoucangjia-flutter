@@ -9,6 +9,7 @@ import 'json_num.dart';
 import 'unit_fraction.dart';
 
 import 'api_timeout.dart';
+import 'count_label.dart';
 import 'byte_size.dart';
 import 'http_json.dart';
 
@@ -154,9 +155,17 @@ class ResizeCacheStats {
   }
 
   /// 诊断页副标题：命中/未命中/生成/失败 + 预热队列。
+  ///
+  /// 五个计数一律走 [formatCount]（唯一出口）。此前这里是全仓库最后一批
+  /// 裸插值：命中数是**只增不减**的累计值（服务端跑上几个月就是七位数），
+  /// 而同一张卡片的上一行「图片缓存 N 张」早已是 `formatCount` 口径，
+  /// 于是同屏出现 `命中 1234567` 与 `图片缓存 1.2k 张` 两种写法。
+  /// 服务端把某个计数写成 `-1`（出错时的常见形态）时，旧写法直接读成
+  /// 「命中 -1」；[formatCount] 对负值给 `0`，与其它计数出口一致。
   String get countersText =>
-      '命中 $hit · 未命中 $miss · 生成 $gen · 失败 $fail'
-      '${queue > 0 ? ' · 预热队列 $queue' : ''}';
+      '命中 ${formatCount(hit)} · 未命中 ${formatCount(miss)}'
+      ' · 生成 ${formatCount(gen)} · 失败 ${formatCount(fail)}'
+      '${queue > 0 ? ' · 预热队列 ${formatCount(queue)}' : ''}';
 }
 
 /// 读取统计；网络/解析失败返回 null（页面显示「读取失败」）。
