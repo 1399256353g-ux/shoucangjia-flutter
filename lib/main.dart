@@ -10982,7 +10982,14 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         ..write(e.value['n'] ?? 0)
         ..write(':')
         ..write(e.value['bio'] ?? '');
-      final s = stMap[e.key];
+      // 统计表 `stMap` 是按**作者名**下发的（`/api/author_stats.json` 的
+      // `authors`），而行键是 `scopedKey(单元库, uid|name:…)`。此前这里直接
+      // `stMap[e.key]`，两边永远不是同一个键空间 → 恒为 null，于是「只播放量/
+      // 水滴变了」的静默刷新被判定为「数据没变」直接 return：从作者页返回后
+      // 卡片上的播放数、等级词条都不更新（数据其实已经拉到手里了）。
+      // 取名字用这一行自带的 `_name`（本批刚构建的值），不用 `_rowNames`
+      // ——后者要等下面的 setState 才换新，会读到上一批的名字。
+      final s = stMap['${e.value['_name'] ?? e.key}'];
       if (s is Map) {
         b
           ..write(':')
