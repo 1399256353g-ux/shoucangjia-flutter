@@ -225,7 +225,16 @@ SyncLog parseSyncLog(dynamic raw) {
   return SyncLog(
     runs: runs,
     total: intOf(raw['total'], runs.length),
-    keptDays: intOf(raw['keptDays'], 7),
+    // 保留天数与写设置那条路（`parseKeepDays`）**同一条规则**：只可能是 1..90。
+    //
+    // 旧写法直接 `intOf(raw['keptDays'], 7)`，不设区间——于是「同一份配置」
+    // 读日志时原样采纳、写设置时被夹到 1..90，两处对同一个字段两个答案。
+    // 后果不是显示难看：`sync_log_panel._editKeepDays` 把 `log.keptDays`
+    // 直接喂给 `Slider(value: days, min: 1, max: 90)`——服务端下发 365
+    // （或坏数据写成 int 上限）时 `Slider` 断言失败，点「设置保留天数」
+    // 整页崩在 build 里；页头还会写出「保留 365 天」这种服务端并不支持的值。
+    // 区间归一只留 `parseKeepDays` 一处，这里复用它而不是再写一遍 clamp。
+    keptDays: parseKeepDays(<String, dynamic>{'keepDays': raw['keptDays']}),
   );
 }
 
