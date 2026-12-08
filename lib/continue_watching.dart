@@ -11,6 +11,7 @@ import 'dart:async';
 import 'json_num.dart';
 import 'unit_fraction.dart';
 import 'stable_order.dart';
+import 'time_labels.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -120,6 +121,15 @@ class ContinueItem {
     final p = n(raw['p']);
     final d = n(raw['d']);
     if (p < 0 || d < 0) return null;
+    // `u`（最近观看时间）同样要过可信区间。
+    //
+    // 这个字段只参与 [upsertContinueItems] 的降序排序，但排序结果直接决定
+    // 「谁排第一」与「末尾被上限截断掉的是谁」：盘上写成 int 上限的坏值
+    // （本项目反复遇到的占位值形态）会让一条早就不看了的幽灵记录**永远
+    // 钉在继续观看首位**，并且把真实的新记录挤出 [kContinueLimit]。
+    // 越界一律当作「时间未知」（0），按既有规则沉到最后、由上限自然淘汰。
+    // 与 `watch_progress.nextStampOf` 复用同一个区间常量，不另立一套口径。
+    final u = n(raw['u']);
     return ContinueItem(
       lib: s(raw['l']).trim(),
       id: id,
@@ -131,7 +141,7 @@ class ContinueItem {
       type: s(raw['t']).isEmpty ? 'v' : s(raw['t']),
       positionMs: p,
       durationMs: d,
-      updatedAt: n(raw['u']),
+      updatedAt: isValidEpochMs(u) ? u : 0,
     );
   }
 
