@@ -138,7 +138,13 @@ Map<String, int> typeCountsFromKinds(Iterable<dynamic> authors) {
       if (n <= 0) continue;
       any = true;
       final f = workFilterType(<String, dynamic>{'t': t, 'kind': kind});
-      out[f] = (out[f] ?? 0) + n;
+      // 饱和累加（[addSat]，全 App 唯一实现）：`kinds` 是服务端按全库聚合
+      // 的普通 JSON 数字，某个作者的计数被写成 int 上限（坏数据/占位值的
+      // 常见形态）时，`(out[f] ?? 0) + n` 在 int64 上静默回绕成负数——
+      // 类型菜单因此显示 0，而同一屏的 tab 写着「作品 276」，用户只会以为
+      // 这个库没有视频。与 `libraryTotals` / `unit_library.works` /
+      // `AuthorGrade.score` 同一条口径：计数只停止增长，不变负。
+      out[f] = addSat(out[f] ?? 0, n);
     }
   }
   return any ? out : const <String, int>{};
