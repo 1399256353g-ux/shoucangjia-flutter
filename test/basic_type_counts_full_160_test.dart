@@ -93,7 +93,8 @@ void main() {
     });
 
     test('类型菜单读数走 _countOf，且读数未就绪时不写数字', () {
-      final i = src.indexOf("'\${_typeLabel(type)} \${_countOf(type)}'");
+      final i = src.indexOf(
+          "'\${_typeLabel(type)} \${formatCount(_countOf(type))}'");
       expect(i, greaterThan(0), reason: '类型菜单文案必须是「标签 + _countOf」');
       final window = src.substring(i - 400, i + 200);
       expect(window.contains('_countsReady'), isTrue,

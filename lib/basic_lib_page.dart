@@ -2109,7 +2109,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                   // 翻页一路变大（与「全部」那一项同一处理）。
                   child: Text(
                       _countsReady
-                          ? '${_typeLabel(type)} ${_countOf(type)}'
+                          ? '${_typeLabel(type)} ${formatCount(_countOf(type))}'
                           : _typeLabel(type),
                       style:
                           withTabularNumerals(const TextStyle(fontSize: 12))),

@@ -49,7 +49,10 @@ void main() {
     expect(
         src.contains("'全部 \${formatCount(total > 0 ? total : works.length)}'"),
         isTrue);
-    expect(src.contains("'\${_typeLabel(type)} \${_countOf(type)}'"), isTrue);
+    expect(
+        src.contains(
+            "'\${_typeLabel(type)} \${formatCount(_countOf(type))}'"),
+        isTrue);
     expect(
         src.contains(
             "_typeFilter.isEmpty ? '类型筛选' : '类型 \${_typeFilter.length}'"),
