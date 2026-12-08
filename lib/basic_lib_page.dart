@@ -998,8 +998,11 @@ class _BasicLibPageState extends State<BasicLibPage>
     final c = typeCountsFromKinds([a]);
     if (c.isEmpty) return '';
     final parts = <String>[
+      // 计数与上一行「N 作品」同一个读数出口（`formatCount`）：卡片上
+      // `1.2万 作品` 下面紧跟 `视频 12345` 是同一张卡的两套单位，读数
+      // 一过千就对不上，且两边宽度变化幅度不同，整卡右端随同步抖动。
       for (final t in workFilterOrder)
-        if ((c[t] ?? 0) > 0) '${workFilterLabel(t)} ${c[t]}',
+        if ((c[t] ?? 0) > 0) '${workFilterLabel(t)} ${formatCount(c[t] ?? 0)}',
     ];
     return parts.join(' · ');
   }
