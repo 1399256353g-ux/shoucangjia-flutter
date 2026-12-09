@@ -10700,6 +10700,14 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   bool loading = true;
   String? err;
+
+  /// 刷新失败但手里还有上次作者列表时的提示（不清空网格）。
+  ///
+  /// owner 2026-12-10：作者总览已加载出卡片时点右上角刷新，网络一抖就把整屏
+  /// 换成「加载失败」，网格与滚动位置一起丢。同项目其它页（`LibraryPage` /
+  /// `LibraryRankPage` / `RecommendPage`）的口径是「保留上次结果 + 顶部 warn
+  /// 横幅」；这里对齐同一口径：网格为空才走错误页。
+  String? warn;
   bool syncing = false;
   // 当前库是否配置了爬虫脚本；没有脚本时禁用联网同步按钮。
   bool hasScripts = false;
@@ -11139,7 +11147,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       if (!quiet) {
         setState(() {
           err = null;
-          loading = true;
+          warn = null;
+          // 已有卡片时刷新不置 loading：网格保持挂载，不闪骨架、不丢滚动位置。
+          if (authors.isEmpty) loading = true;
         });
       } else if (err != null) {
         setState(() => err = null);
@@ -11400,7 +11410,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         // 静默刷新失败时保留现有列表，不打扰用户
         if (quiet) return;
         setState(() {
-          err = errorText(e);
+          // 手里还有上次作者列表：只挂 warn 横幅，不清 authors、不置 err，
+          // 网格与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
+          if (authors.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -11838,15 +11854,30 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         IconButton(
             tooltip: kRefreshTooltip, onPressed: load, icon: const Icon(Icons.refresh)),
       ]),
-      body: loading
+      // 只拦首载（还没有任何卡片）：刷新时网格保持挂载，不闪骨架、不丢滚动位置。
+      body: loading && authors.isEmpty
           // 作者总览的网格是 `kAuthorGrid`（150 / 间距 10 / 固定行高 170），
           // 骨架此前按作品网格（180 / 2 / 3:4）铺——加载完成时列数与行高
           // 一起变，整屏重排。骨架必须与被它盖住的那页同一份几何。
           ? const WorkGridSkeleton(
               count: 18, grid: kAuthorGrid, padding: kAuthorGridPagePadding)
-          : err != null
+          : err != null && authors.isEmpty
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   _queryBar(),
                   SizedBox(
                     height: 46,
