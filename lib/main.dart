@@ -9627,6 +9627,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   String metric = 'play';
   List<LibraryRankRow> rows = [];
   int skipped = 0;
+  /// 没参与排行的库 id（离线 + 取统计失败的），用来按当前层级筛选
+  /// 重新算「已跳过 M 个离线库」——`skipped` 是全量口径，两个读数必须同口径。
+  List<String> offlineIds = const [];
   bool loading = true;
   String? err;
 
@@ -9686,6 +9689,13 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             '${lib['id']}',
       ];
       var offline = list.length - want.length;
+      final wantIds = want.toSet();
+      final offlineIds = <String>[
+        for (final lib in list)
+          if ('${lib['id'] ?? ''}'.isNotEmpty &&
+              !wantIds.contains('${lib['id'] ?? ''}'))
+            '${lib['id']}',
+      ];
       final pages = await mapConcurrent<String, Map<String, dynamic>?>(
         want,
         6,
@@ -9708,6 +9718,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         final st = pages[i];
         if (st == null) {
           offline++;
+          offlineIds.add(want[i]);
           continue;
         }
         loaded[want[i]] = st;
@@ -9735,6 +9746,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       setState(() {
         rows = ranked;
         skipped = offline;
+        this.offlineIds = offlineIds;
         loading = false;
       });
     } catch (e) {
@@ -9816,6 +9828,27 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         if (filterTop.isNotEmpty) return r.topId == filterTop;
         return true;
       }).toList();
+
+  /// 与 `_filteredRows` 同口径的「已跳过」数。
+  ///
+  /// 此前顶部两个读数作用域不同：`N` 是筛选后的行数，`M` 是全量离线库数
+  /// （`load()` 里按整个列表算）→ 选中某个库会看到「5 个库参与 · 已跳过
+  /// 10 个离线库」，那 10 个可能全在别的库下。离线库不在 `rows` 里，
+  /// 只能靠 `offlineIds` + `ownership` 按同一筛选条件重新计数。
+  int get _shownSkipped {
+    if (filterUnit.isEmpty && filterTop.isEmpty) return skipped;
+    var n = 0;
+    for (final id in offlineIds) {
+      final own = ownership[id];
+      if (own == null) continue;
+      if (filterUnit.isNotEmpty
+          ? own.unitId == filterUnit
+          : own.topId == filterTop) {
+        n++;
+      }
+    }
+    return n;
+  }
 
   /// 打开某一行对应的**基础库**页面（作品列表）。
   void _openLibrary(LibraryRankRow r) {
@@ -9941,6 +9974,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     // 层级筛选后的行：统计读数与列表都用这一份，否则「N 个库参与」
     // 会和下面实际列出的行数对不上。
     final shown = _filteredRows;
+    // 「已跳过 M 个离线库」与上面那行同样口径：都跟着层级筛选走。
+    final skippedShown = _shownSkipped;
     return Scaffold(
       appBar: AppBar(title: const Text('各库排行'), actions: [
         IconButton(
@@ -9992,7 +10027,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             Expanded(
                 child: Text(
                     '${shown.length} 个库参与'
-                    '${skipped > 0 ? ' · 已跳过 $skipped 个离线库' : ''}'
+                    '${skippedShown > 0 ? ' · 已跳过 $skippedShown 个离线库' : ''}'
                     // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
                     // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
                     // 换个设备看同一份榜单还会怀疑数据不一致。

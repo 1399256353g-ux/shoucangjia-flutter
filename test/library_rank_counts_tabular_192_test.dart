@@ -43,7 +43,9 @@ void main() {
     test('两个读数入口原样保留（参与库数 / 跳过库数）', () {
       final around = window(src, hit);
       expect(around.contains('\${shown.length}'), isTrue, reason: '参与库数入口丢了');
-      expect(around.contains('\$skipped'), isTrue, reason: '跳过库数入口丢了');
+      // 第二百四十九批：跳过库数改成与 `shown` 同口径的 `skippedShown`
+      // （层级筛选后重新计数），入口名变了，语义仍是「当前视图的跳过库数」。
+      expect(around.contains('\$skippedShown'), isTrue, reason: '跳过库数入口丢了');
     });
 
     test('11px / 灰色原样传入（不改字号颜色）', () {
@@ -60,7 +62,7 @@ void main() {
     test('文案一字未动', () {
       final around = window(src, hit);
       expect(around.contains('个库参与'), isTrue);
-      expect(around.contains('已跳过 \$skipped 个离线库'), isTrue);
+      expect(around.contains('已跳过 \$skippedShown 个离线库'), isTrue);
       expect(around.contains('统计来自服务端'), isTrue);
       expect(around.contains('（当前为服务端全量口径）'), isTrue,
           reason: '文案被改动了，本批只允许改字体特性');
