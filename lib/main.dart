@@ -8750,6 +8750,18 @@ class _MaintenancePageState extends State<MaintenancePage> {
   bool loading = true;
   bool running = false;
   String? err;
+
+  /// 刷新/重扫失败但手里还有上次报告时的提示（不清空报告）。
+  ///
+  /// 深度巡检要逐个核对媒体文件，耗时以分钟计；此前 [load] 一进来就
+  /// 置 `loading = true`、catch 只写 `err`，而 `build` 是
+  /// `err != null ? 错误页 : loading ? 骨架 : 报告` —— 手里已有一份报告时点
+  /// 「重新深度巡检」或右上角刷新，网络一抖整页就换成「加载失败」，上次的
+  /// 读数（作品/同步源、缺失、失效明细）连同滚动位置一起丢，只能再跑一遍
+  /// 几分钟的巡检。同项目其它页（`LibraryPage` / `LibraryRankPage` /
+  /// `RecommendPage` / 作者总览）的口径是「保留上次结果 + 顶部 warn 横幅」；
+  /// 这里对齐同一口径：报告为空才走错误页。
+  String? warn;
   Map<String, dynamic> data = {};
   bool deepScan = false;
 
@@ -8769,11 +8781,16 @@ class _MaintenancePageState extends State<MaintenancePage> {
   }
 
   Future<void> load({bool deep = false}) async {
-    setState(() {
-      loading = true;
-      err = null;
-      if (deep) deepScan = true;
-    });
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        if (deep) deepScan = true;
+        // 已有上一次报告时刷新不置 loading：报告保持挂载，不闪骨架、
+        // 不丢滚动位置（重新深度巡检同样走这里）。
+        if (data.isEmpty) loading = true;
+      });
+    }
     try {
       final r = await http
           .get(Uri.parse(withQueryFlag('${_u('/api/maintenance')}', deep ? 'deep=1' : '')),
@@ -8783,7 +8800,17 @@ class _MaintenancePageState extends State<MaintenancePage> {
       throwIfApiFailed(r.statusCode, j);
       if (mounted) setState(() => data = j);
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里还有上次报告：只挂 warn 横幅，不清 data、不置 err，
+          // 读数与滚动位置原地保留。
+          if (data.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
+        });
+      }
     }
     if (mounted) setState(() => loading = false);
   }
@@ -8834,11 +8861,28 @@ class _MaintenancePageState extends State<MaintenancePage> {
             onPressed: () => load(),
             tooltip: '重新扫描'),
       ]),
-      body: err != null
-          ? LoadErrorView.loadFailed(err!)
-          : loading
+      // 只拦首载（还没有任何报告）：刷新/重扫失败时报告仍在，
+      // 不能把整页换成错误页。
+      body: err != null && data.isEmpty
+          ? LoadErrorView.loadFailed(err!, onRetry: load)
+          : loading && data.isEmpty
               ? const LoadingView()
               : ListView(padding: const EdgeInsets.all(16), children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Row(children: [
                     Icon(ok ? Icons.check_circle : Icons.warning_amber,
                         color: ok ? kStatusOk : kStatusWarn),
