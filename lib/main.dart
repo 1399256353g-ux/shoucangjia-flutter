@@ -7903,7 +7903,9 @@ class _LibraryPageState extends State<LibraryPage> {
         children: [
           // L14：两个计数在同一行里被两个分隔符夹着（`id · N 条 / M 个同步源`），
           // 10→9 位数一变，后面两个字段的起点一起横挪。走唯一出口，12px 原样。
-          Text('$id · ${l['count'] ?? 0} 条 / ${l['cols'] ?? 0} 个同步源',
+          Text(
+              '$id · ${formatCount(intOf(l['count']))} 条 / '
+              '${formatCount(intOf(l['cols']))} 个同步源',
               style: withTabularNumerals(const TextStyle(fontSize: 12))),
           Text('${l['base']}',
               maxLines: 1,
