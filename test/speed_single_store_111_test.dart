@@ -104,14 +104,17 @@ void main() {
           reason: '设置页与播放页菜单应共用 kPlaybackSpeeds');
     });
 
-    test('设置页倍速文案与播放页同一个出口（speedLabel）', () {
+    // owner 2026-12-07：「播放设置页播放倍速去掉」。
+    // 断言改成「设置页不再有倍速」，防止以后又被加回来。
+    test('播放设置页不再出现倍速选项', () {
       final src = codeOf('lib/main.dart');
-      final start = src.indexOf('默认播放倍速');
+      final start = src.indexOf('class PlaybackSettingsPage');
       expect(start, greaterThan(0));
-      final seg = src.substring(start, start + 900);
-      expect(seg.contains("Text('\${s}x')"), isFalse,
-          reason: '设置页自己拼 `1.0x`，播放页用 speedLabel，两页两种格式');
-      expect(seg.contains('speedLabel('), isTrue);
+      final seg = src.substring(start, start + 4000);
+      expect(seg.contains('默认播放倍速'), isFalse,
+          reason: '倍速应在播放页设置，设置页不该再有这一行');
+      expect(seg.contains('ChoiceChip'), isFalse,
+          reason: '设置页倍速控件应整体移除，而不是只留标题');
     });
   });
 

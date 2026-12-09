@@ -92,7 +92,10 @@ void main() {
     expect(meta.topIdFor('T9/unknown'), '');
   });
 
-  testWidgets('筛选面板把媒体库（库根）排在最前，选中后收敛', (t) async {
+  // owner 2026-12-08：「每个媒体库筛选下面还有个媒体库总筛选选项是多余的，
+  // 点上没有任何作用」——展开区里与标题同名的词条已整枚移除。
+  // 现在媒体库只是分组标题（点了只展开/收起），不再是一个筛选项。
+  testWidgets('筛选面板把媒体库排在最前，标题只负责展开/收起', (t) async {
     AuthorFilterState? out;
     await t.pumpWidget(MaterialApp(
       home: Builder(
@@ -129,23 +132,26 @@ void main() {
     // owner 2026-11-29：媒体库名就是分组标题，不再有「媒体库 / 单元库」两级节名。
     expect(find.text('媒体库'), findsNothing);
     expect(find.text('单元库'), findsNothing);
-    // 每个媒体库一个词条（标题行），不再是一句普通文字。
-    expect(find.widgetWithText(FilterChip, 'T1'), findsOneWidget);
-    expect(find.widgetWithText(FilterChip, 'T2'), findsOneWidget);
+    // 每个媒体库一个分组标题；不再是可点选的 FilterChip。
+    expect(find.text('T1'), findsOneWidget);
+    expect(find.text('T2'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'T1'), findsNothing,
+        reason: '媒体库总筛选词条已被删除，标题不应再是 FilterChip');
     // T1 排在 T2 之上（媒体库自己就是分组标题）。
-    final t1Y = t.getTopLeft(find.widgetWithText(FilterChip, 'T1')).dy;
-    final t2Y = t.getTopLeft(find.widgetWithText(FilterChip, 'T2')).dy;
+    final t1Y = t.getTopLeft(find.text('T1')).dy;
+    final t2Y = t.getTopLeft(find.text('T2')).dy;
     expect(t1Y, lessThan(t2Y));
-    // 未选中时它下面的单元库收起（两个媒体库时不自动展开）。
+    // 未展开时它下面的单元库收起。
     expect(find.widgetWithText(FilterChip, 'MID'), findsNothing);
-    await t.tap(find.widgetWithText(FilterChip, 'T1'));
+    // 点标题 = 展开（不改变筛选状态）。
+    await t.tap(find.text('T1'));
     await t.pumpAndSettle();
-    // 选中后自动展开：否则选了也看不见它下面的细分。
     expect(find.widgetWithText(FilterChip, 'MID'), findsOneWidget);
     await t.tap(find.text('应用'));
     await t.pumpAndSettle();
     expect(out, isNotNull);
-    expect(out!.tops, {'T1'});
-    expect(out!.isActive, isTrue);
+    // 展开/收起不产生筛选条件；媒体库维度已从面板移除。
+    expect(out!.tops, isEmpty);
+    expect(out!.isActive, isFalse);
   });
 }

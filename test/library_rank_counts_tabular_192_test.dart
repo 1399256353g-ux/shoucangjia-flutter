@@ -29,7 +29,9 @@ String window(String src, int from, [int span = 900]) =>
 void main() {
   group('各库排行「N 个库参与」：走等宽数字唯一出口', () {
     final src = codeOf('lib/main.dart');
-    final hit = src.indexOf("'\${rows.length} 个库参与'");
+    // owner 2026-12-08 加了层级筛选：读数要与下面实际列出的行一致，
+    // 入口从「全部行」改成本页的 `shown`（= 筛选后的行）。
+    final hit = src.indexOf("'\${shown.length} 个库参与'");
 
     test('「N 个库参与」经过唯一出口', () {
       expect(hit, greaterThan(0), reason: '排行参与读数文案变了，测试需同步更新');
@@ -40,7 +42,7 @@ void main() {
 
     test('两个读数入口原样保留（参与库数 / 跳过库数）', () {
       final around = window(src, hit);
-      expect(around.contains('\${rows.length}'), isTrue, reason: '参与库数入口丢了');
+      expect(around.contains('\${shown.length}'), isTrue, reason: '参与库数入口丢了');
       expect(around.contains('\$skipped'), isTrue, reason: '跳过库数入口丢了');
     });
 

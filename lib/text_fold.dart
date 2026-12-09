@@ -76,3 +76,16 @@ String stripAtPrefixes(String s) {
   }
   return t;
 }
+
+/// 去掉**一个**目录前缀 `@`（用于展示）。
+///
+/// owner 2026-12-06：「@ 只是本地作者文件夹前缀」「但原本作者名字里就有 @
+/// 的话就不去」。界面上只能剥掉文件夹那一层，不能把作者名自己的 `@` 吃掉。
+///
+/// 与 [stripAtPrefixes] 的分工：匹配/查表仍用后者（历史数据可能叠了多层），
+/// 显示用本函数。
+String stripDirAtPrefix(String s) {
+  final t = s.trim();
+  if (!t.startsWith('@')) return t;
+  return t.substring(1).trim();
+}

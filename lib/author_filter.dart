@@ -95,6 +95,19 @@ class AuthorFilterState {
         types: types,
       );
 
+  /// 去掉「作品类型」维度后的副本。
+  ///
+  /// owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选」。排行榜每行是
+  /// **作者**，没有作品类型数据；而筛选是全 App 共享并落盘的，在推荐页勾过
+  /// 的作品类型会被带到排行榜，把整张榜筛空且看不出原因。
+  AuthorFilterState withoutWorkTypes() => AuthorFilterState(
+        basics: basics,
+        bigs: bigs,
+        units: units,
+        tops: tops,
+        grades: grades,
+      );
+
   void clear() {
     basics.clear();
     bigs.clear();

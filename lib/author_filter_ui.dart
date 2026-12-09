@@ -21,6 +21,9 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   Map<String, String> unitTopOf = const {},
   Map<String, String> basicUnitOf = const {},
   required List<String> grades,
+  /// 是否显示「作品类型」分节。owner 2026-12-08：「作者排行榜筛选里就不该有
+  /// 作品筛选」——排行榜每行是作者，没有作品类型，勾了只会把整张榜筛空。
+  bool showWorkTypes = true,
   required int Function(AuthorFilterState) count,
 }) {
   return showModalBottomSheet<AuthorFilterState>(
@@ -28,7 +31,9 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => _AuthorFilterSheet(
-      initial: initial.copy(),
+      // 媒体库总筛选词条已移除（owner 2026-12-08「点上去没有任何作用」）；
+      // 旧版本可能把它落盘过，清掉以免变成看不见却仍生效的条件。
+      initial: initial.copy()..tops.clear(),
       basics: basics,
       bigs: bigs,
       units: units,
@@ -36,6 +41,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
       unitTopOf: unitTopOf,
       basicUnitOf: basicUnitOf,
       grades: grades,
+      showWorkTypes: showWorkTypes,
       count: count,
     ),
   );
@@ -62,6 +68,7 @@ class _AuthorFilterSheet extends StatefulWidget {
   /// 分组等于没做。现在优先走这条链；链上没有时再回落旧 `big_id`。
   final Map<String, String> basicUnitOf;
   final List<String> grades;
+  final bool showWorkTypes;
   final int Function(AuthorFilterState) count;
 
   const _AuthorFilterSheet({
@@ -73,6 +80,7 @@ class _AuthorFilterSheet extends StatefulWidget {
     this.unitTopOf = const {},
     this.basicUnitOf = const {},
     required this.grades,
+    this.showWorkTypes = true,
     required this.count,
   });
 
@@ -192,7 +200,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     required String groupId,
     required List<Widget> chips,
     required int selected,
-    required Widget topChip,
   }) {
     // 已选中的媒体库默认展开：否则在下拉里勾了它，它下面的细分仍是收起的，
     // 用户会以为「勾了没生效」。展开状态只增不减（用户手动收起过就尊重收起）。
@@ -230,7 +237,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 4, 0),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              topChip,
               if (open) ...chips,
             ]),
           ),
@@ -279,14 +285,14 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
 
     final out = <Widget>[];
     for (final t in widget.tops) {
-      final sel = (f.tops.contains(t.id) ? 1 : 0) + (selectedOf[t.id] ?? 0);
+      // 计数只看展开区里真正可点的细分项（`tops` 词条已移除）。
+      final sel = selectedOf[t.id] ?? 0;
       final chips = byTop[t.id]!;
       out.add(_groupSection(
         title: t.name,
         groupId: t.id,
         chips: chips,
         selected: sel,
-        topChip: _chip(t.name, f.tops.contains(t.id), () => f.toggleTop(t.id)),
       ));
     }
     if (orphan.isNotEmpty) {
@@ -295,7 +301,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
         groupId: '__orphan__',
         chips: orphan,
         selected: 0,
-        topChip: const SizedBox.shrink(),
       ));
     }
     return out;
@@ -379,7 +384,10 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // （节点已不在树里）还会出现在这里，标题写明它是什么。
                   _section(kLegacyFilterLabel, bigChips),
                   _section('作者等级', gradeChips),
-                  _section('作品类型', typeChips),
+                  // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选……
+                  // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单
+                  // 没有作品类型数据，由调用方关掉这一节。
+                  if (widget.showWorkTypes) _section('作品类型', typeChips),
                   if (widget.basics.isEmpty &&
                       widget.bigs.isEmpty &&
                       widget.units.isEmpty &&

@@ -205,9 +205,10 @@ void main() {
       expect(bad, isEmpty, reason: '这些文件还在手拼 base 地址：$bad');
     });
 
-    test('六处 libraries.json 读取都走同一出口', () {
+    test('七处 libraries.json 读取都走同一出口', () {
       final main = codeOnly(codeOf('lib/main.dart'));
-      expect("cacheBusted('/api/libraries.json')".allMatches(main).length, 6);
+      // 各库排行改读 basicLibraries（旧 /api/libraries 只剩遗留元数据），6→7。
+      expect("cacheBusted('/api/libraries.json')".allMatches(main).length, 7);
       // 换行会让字面量跨行，先压成单行再数。
       final oneLine = main.replaceAll(RegExp(r'\s+'), ' ');
       expect('joinApiUrl( s.base, cacheBusted(\'/api/libraries.json\'))'

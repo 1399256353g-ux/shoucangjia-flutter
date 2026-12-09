@@ -30,6 +30,13 @@ class LibraryRankRow {
   final bool isDefault;
   final int rank;
 
+  /// 这一行所属的单元库与媒体库（owner 2026-12-08 的层级筛选）。
+  /// 归属由调用方按 `path` 前缀算好传进来，这里只存。
+  final String unitId;
+  final String unitName;
+  final String topId;
+  final String topName;
+
   const LibraryRankRow({
     required this.id,
     required this.name,
@@ -38,6 +45,10 @@ class LibraryRankRow {
     required this.online,
     required this.isDefault,
     required this.rank,
+    this.unitId = '',
+    this.unitName = '',
+    this.topId = '',
+    this.topName = '',
   });
 
   int score(String metric) => metric == 'drop' ? drops : plays;
@@ -54,6 +65,19 @@ bool libraryOnline(Map<String, dynamic> lib) {
   final index = boolOrNull(lib['indexOk']);
   if (index != null && !index) return false;
   return true;
+}
+
+/// 把 `id → 名字` 表按显示名升序排好（同名再按 id，保证稳定）。
+///
+/// 层级筛选的下拉项靠它排序。规则放在这里而不是页面里：页面自己写比较器
+/// 会形成第二套排序口径，契约测试也不允许页面持有比较器。
+List<MapEntry<String, String>> sortedByName(Map<String, String> m) {
+  final list = m.entries.toList();
+  list.sort((x, y) {
+    final c = x.value.compareTo(y.value);
+    return c != 0 ? c : x.key.compareTo(y.key);
+  });
+  return list;
 }
 
 
@@ -129,6 +153,8 @@ List<LibraryRankRow> buildLibraryRank({
   required Map<String, Map<String, dynamic>> stats,
   required String metric,
   String? defaultLib,
+  Map<String, ({String unitId, String unitName, String topId, String topName})>
+      ownership = const {},
 }) {
   final rows = <LibraryRankRow>[];
   final seen = <String>{};
@@ -145,6 +171,7 @@ List<LibraryRankRow> buildLibraryRank({
     final st = stats[id];
     if (st == null) continue; // 统计不可用，视为离线
     final t = libraryTotals(st);
+    final own = ownership[id];
     rows.add(LibraryRankRow(
       id: id,
       // 回落规则与设置页/筛选面板共用 `labelOrId`：只判 `isEmpty` 时，
@@ -155,6 +182,10 @@ List<LibraryRankRow> buildLibraryRank({
       online: online,
       isDefault: defaultLib != null && defaultLib == id,
       rank: 0,
+      unitId: own?.unitId ?? '',
+      unitName: own?.unitName ?? '',
+      topId: own?.topId ?? '',
+      topName: own?.topName ?? '',
     ));
   }
   // 排序与名次只由 [rankOrder] 一处产出（与页面切指标时同一套规则）。

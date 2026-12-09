@@ -99,6 +99,7 @@ import 'home_action.dart';
 import 'lib_names.dart';
 import 'registry_lib_id.dart';
 import 'level_names.dart';
+import 'label_fallback.dart';
 import 'infinite.dart';
 import 'library_badge.dart';
 import 'lib_id.dart';
@@ -5181,15 +5182,18 @@ class _StripIndexTileState extends State<_StripIndexTile> {
   }
 }
 
-/// 推荐页每批数量：0 或空 = 默认 40，上限 500（服务端上限 1000）。
-const int kRecommendDefaultCount = 40;
+/// 推荐页每批数量：0 或空 = 默认 80，上限 500（服务端上限 1000）。
+///
+/// owner 2026-12-07/08：Windows 一屏更大，40 铺不满 → 没有滚动条、
+/// 也就无法下滑续播。默认提到 80，并配合「装不满就主动推进」。
+const int kRecommendDefaultCount = 80;
 const int kRecommendMaxCount = 500;
 const String kRecommendCountPrefsKey = 'recommend_n_v1';
 
 /// 播放页「不感兴趣」本机集合的落盘键（读写都走 `prefs_json` 的列表入口）。
 // 本机偏好键名（含 `kHiddenWorksPrefsKey`）只在 `pref_keys.dart` 定义一处。
 
-/// 容错解析用户输入：空/非数字 → 默认 40；数字夹紧到 0..500。
+/// 容错解析用户输入：空/非数字 → 默认 80；数字夹紧到 0..500。
 ///
 /// 数字与字符串**必须同一条解析**：旧实现分两支——`num` 走 `round()`、
 /// 字符串走「剔除非数字字符再 `int.tryParse`」。于是同一个 `1.5`：
@@ -5222,7 +5226,7 @@ int parseRecommendCount(dynamic raw) {
   return clampCount(v);
 }
 
-/// 实际请求数量：0（用户设为「默认」）或空时用 40。
+/// 实际请求数量：0（用户设为「默认」）或空时用 80。
 int recommendRequestCount(int raw) =>
     raw <= 0 ? kRecommendDefaultCount : raw.clamp(1, kRecommendMaxCount);
 
@@ -5270,14 +5274,32 @@ int nextRecommendSeed({
 
 /// 推荐数量设置：持久化到本机 SharedPreferences。
 class RecommendCountSettings {
-  /// 用户原始值（0 表示默认 40）。
+  /// 用户原始值（0 表示默认 80）。
   static int raw = kRecommendDefaultCount;
 
-  /// 实际请求数量（已把 0 折算为 40）。
+  /// 实际请求数量（已把 0 折算为 80）。
   static int get value => recommendRequestCount(raw);
 
+  /// 默认 40→80 的一次性迁移标记。
+  static const String migratedKey = 'recommend_n_migrated_80';
+
   static Future<void> load() async {
-    raw = parseRecommendCount(await readPrefInt(kRecommendCountPrefsKey));
+    final stored = await readPrefInt(kRecommendCountPrefsKey);
+    final migrated = await readPrefBool(migratedKey);
+    // 只改常量不够：老设备上 `recommend_n_v1` 早写过 40，读盘照旧拿 40。
+    // 一次性把「仍是旧默认 40 / 从未设置」迁到 80；迁完打标记，
+    // 用户以后自己改回 40 不会被再次覆盖。
+    if (migrated != true) {
+      if (stored == null || stored == 40) {
+        raw = kRecommendDefaultCount;
+        await savePrefInt(kRecommendCountPrefsKey, raw);
+      } else {
+        raw = parseRecommendCount(stored);
+      }
+      await savePrefBool(migratedKey, true);
+      return;
+    }
+    raw = parseRecommendCount(stored);
   }
 
   /// 保存并返回夹紧后的原始值。
@@ -5288,7 +5310,7 @@ class RecommendCountSettings {
   }
 }
 
-/// 设置：推荐页每批数量（0/空 = 默认 40）。
+/// 设置：推荐页每批数量（0/空 = 默认 80）。
 class _RecommendCountTile extends StatefulWidget {
   const _RecommendCountTile();
   @override
@@ -5877,8 +5899,6 @@ class PlaybackSettingsPage extends StatefulWidget {
 }
 
 class _PlaybackSettingsPageState extends State<PlaybackSettingsPage> {
-  // 选项清单来自 `playback_prefs.kPlaybackSpeeds`（播放页菜单读同一份）。
-  static const List<double> _speeds = kPlaybackSpeeds;
 
   Future<void> _persist() => AppSettings.save();
 
@@ -5897,25 +5917,8 @@ class _PlaybackSettingsPageState extends State<PlaybackSettingsPage> {
         ),
       ]),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('默认播放倍速', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        const Text('进入播放器时自动应用，播放中仍可用倍速按钮临时切换。',
-            style: kHintTextStyle),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, children: [
-          for (final s in _speeds)
-            ChoiceChip(
-              // 文案与播放页倍速菜单同一个出口（`speedLabel`）：两页各写
-              // 一种格式就会出现「设置页 1.0x、播放页 1x」这类两个说法。
-              label: Text(speedLabel(s)),
-              selected: (AppSettings.defaultSpeed - s).abs() < 0.001,
-              onSelected: (_) {
-                setState(() => AppSettings.defaultSpeed = s);
-                _persist();
-              },
-            ),
-        ]),
-        const Divider(height: 32),
+        // owner 2026-12-07：倍速属于播放页，设置页不再提供（「恢复默认」仍重置）。
+
         Row(children: [
           const Expanded(
               child: Text('图文自动切换间隔',
@@ -9333,7 +9336,9 @@ class _RankPageState extends State<RankPage> {
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
-      initial: authorFilter.value,
+      // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选」。
+      // 榜单每行是作者，没有作品类型；判定时也不受共享筛选里的 types 影响。
+      initial: authorFilter.value.withoutWorkTypes(),
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -9341,6 +9346,7 @@ class _RankPageState extends State<RankPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
+      showWorkTypes: false,
       count: (f) =>
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
     );
@@ -9392,7 +9398,11 @@ class _RankPageState extends State<RankPage> {
   /// 库与等级两个维度；`types` 非空时按「不限制」处理——否则勾了作品类型
   /// 会让整张榜变空，而用户看不出原因。
   bool _rowMatchesFilter(Map<String, dynamic> e, AuthorFilterState f) {
-    if (!f.isActive) return true;
+    // owner 2026-12-08：作品类型对作者榜不显示、不生效。
+    // 此前传 `workTypes: const {}`，而 `matches` 在 types 非空时判不中，
+    // 于是在推荐页勾过作品类型的人进排行榜会看到整张榜是空的。
+    final fa = f.withoutWorkTypes();
+    if (!fa.isActive) return true;
     final m = _rowMeta(e);
     final libs = stringsOf(e['libs']);
     final name = '${e['name'] ?? ''}';
@@ -9400,7 +9410,7 @@ class _RankPageState extends State<RankPage> {
     for (final b in probe) {
       final unit = m?.unitOfBasic(b) ?? '';
       final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
-      if (f.matches(
+      if (fa.matches(
         basicId: b,
         bigId: '',
         unitId: unit,
@@ -9625,6 +9635,15 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 词条文字与网络设置页的「默认」是同一个意思。
   String defaultId = '';
 
+  /// 层级筛选（owner 2026-12-08：「还有加个不同类型库排行的筛选项」）。
+  /// 空串＝不筛；两个下拉互斥（选单元库会收敛到它所属媒体库）。
+  String filterTop = '';
+  String filterUnit = '';
+
+  /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
+  Map<String, ({String unitId, String unitName, String topId, String topName})>
+      ownership = const {};
+
   @override
   void initState() {
     super.initState();
@@ -9635,12 +9654,19 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     if (mounted) setState(() => err = null);
     try {
       final r = await http
-          .get(cfg.u('/api/libraries'), headers: cfg.headers)
+          .get(cfg.u(cacheBusted('/api/libraries.json')), headers: cfg.headers)
           .timeout(kTimeoutReadSlow);
       throwIfHttpFailed(r.statusCode);
       final j = jsonMapOf(r);
-      final list = librariesWithDisplayNames(mapsOf(j['libraries']));
-      defaultId = '${j['default'] ?? ''}'.trim();
+      // owner 2026-12-07/08：「库排行里面空的」。
+      //
+      // 旧接口 `/api/libraries` 只登记 `libraries[]`（本机只剩一条遗留元数据
+      // `douyin`），而 `visibleLibraries` 又会把它当遗留元数据库滤掉 → 列表恒空。
+      // 真实的库在 `/api/libraries.json` 的 `basicLibraries[]`（每个可播放目录一条）。
+      final list = librariesWithDisplayNames(mapsOf(j['basicLibraries']));
+      // 默认库只在它确实出现在榜单里时才标（遗留默认值 `douyin` 不标）。
+      final def = '${j['default'] ?? ''}'.trim();
+      defaultId = list.any((l) => '${l['id'] ?? ''}' == def) ? def : '';
 
       final loaded = <String, Map<String, dynamic>>{};
       // 每个在线库要单独取一份 `authors.json` 统计。此前是**串行** await：
@@ -9680,10 +9706,14 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         loaded[want[i]] = st;
       }
 
+      // 归属：基础库 path → 最长前缀的单元库 → 其所属媒体库（只按路径，不看名字）。
+      final own = _ownershipOf(j);
+      ownership = own;
       final ranked = buildLibraryRank(
         libs: list,
         stats: loaded,
         metric: metric,
+        ownership: own,
         // 「默认库」不是「当前库」：服务端只下发 `default`，多库里没有任何
         // 一个库是「当前」（owner 2026-11-27「各地方都要适应多媒体库管理」）。
         defaultLib: defaultId.isEmpty ? null : defaultId,
@@ -9715,8 +9745,152 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     load();
   }
 
+  /// 从 `/api/libraries.json` 算出「基础库 → 单元库 → 媒体库」。
+  ///
+  /// 只用路径前缀（结构事实），不看目录名文本：
+  ///  - 单元库 = `nodes` 里 `rel` 是该基础库路径**最长前缀**的那一条；
+  ///  - 媒体库 = `bigLibraries` 里 `path` 是它最长前缀的那一条。
+  Map<String, ({String unitId, String unitName, String topId, String topName})>
+      _ownershipOf(Map<String, dynamic> j) {
+    final out = <String,
+        ({String unitId, String unitName, String topId, String topName})>{};
+    String trimSlash(String s) => s.trim().replaceAll(RegExp(r'/+$'), '');
+    final root = trimSlash('${j['root'] ?? ''}');
+    final basics = mapsOf(j['basicLibraries']);
+    final nodes = mapsOf(j['nodes']);
+    final bigs = mapsOf(j['bigLibraries']);
+    for (final b in basics) {
+      final id = '${b['id'] ?? ''}'.trim();
+      final path = trimSlash('${b['path'] ?? ''}');
+      if (id.isEmpty || path.isEmpty) continue;
+      String unitId = '', unitName = '', unitPath = '';
+      for (final n in nodes) {
+        final rel = '${n['rel'] ?? ''}'.trim();
+        if (rel.isEmpty) continue;
+        final full = root.isEmpty ? rel : '$root/$rel';
+        if ((path == full || path.startsWith('$full/')) &&
+            full.length > unitPath.length) {
+          unitPath = full;
+          unitId = '${n['id'] ?? ''}'.trim();
+          unitName = '${n['name'] ?? ''}'.trim();
+        }
+      }
+      String topId = '', topName = '', topPath = '';
+      final probe = unitPath.isEmpty ? path : unitPath;
+      for (final g in bigs) {
+        final gp = trimSlash('${g['path'] ?? ''}');
+        if (gp.isEmpty) continue;
+        if ((probe == gp || probe.startsWith('$gp/')) &&
+            gp.length > topPath.length) {
+          topPath = gp;
+          topId = '${g['id'] ?? ''}'.trim();
+          topName = '${g['name'] ?? ''}'.trim();
+        }
+      }
+      out[id] = (
+        unitId: unitId,
+        unitName: unitName,
+        topId: topId,
+        topName: topName,
+      );
+    }
+    return out;
+  }
+
+  /// 当前层级筛选后的行（空筛选 = 全部）。
+  List<LibraryRankRow> get _filteredRows => rows.where((r) {
+        if (filterUnit.isNotEmpty) return r.unitId == filterUnit;
+        if (filterTop.isNotEmpty) return r.topId == filterTop;
+        return true;
+      }).toList();
+
+  /// 层级筛选条：媒体库 / 单元库两个下拉（基础库就是榜单本身的行）。
+  Widget _levelFilterBar() {
+    final tops = <String, String>{};
+    final units = <String, String>{};
+    for (final r in rows) {
+      if (r.topId.isNotEmpty) {
+        tops.putIfAbsent(r.topId, () => labelOrId(r.topId, r.topName));
+      }
+      if (r.unitId.isNotEmpty) {
+        units.putIfAbsent(r.unitId, () => labelOrId(r.unitId, r.unitName));
+      }
+    }
+    if (tops.isEmpty && units.isEmpty) return const SizedBox.shrink();
+    final unitEntries = [
+      for (final e in units.entries)
+        if (filterTop.isEmpty ||
+            rows.any((r) => r.unitId == e.key && r.topId == filterTop))
+          e,
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+      child: Row(children: [
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            key: const ValueKey('rank-filter-top'),
+            initialValue: filterTop,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '媒体库',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('全部媒体库')),
+              for (final e in sortedByName(tops))
+                DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() {
+              filterTop = v ?? '';
+              if (filterTop.isNotEmpty &&
+                  !rows.any(
+                      (r) => r.unitId == filterUnit && r.topId == filterTop)) {
+                filterUnit = '';
+              }
+            }),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            key: const ValueKey('rank-filter-unit'),
+            initialValue:
+                unitEntries.any((e) => e.key == filterUnit) ? filterUnit : '',
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '单元库',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('全部单元库')),
+              for (final e in sortedByName(
+                  {for (final x in unitEntries) x.key: x.value}))
+                DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() {
+              filterUnit = v ?? '';
+              if (filterUnit.isNotEmpty) {
+                final hit = rows.where((r) => r.unitId == filterUnit);
+                if (hit.isNotEmpty) filterTop = hit.first.topId;
+              }
+            }),
+          ),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    // 层级筛选后的行：统计读数与列表都用这一份，否则「N 个库参与」
+    // 会和下面实际列出的行数对不上。
+    final shown = _filteredRows;
     return Scaffold(
       appBar: AppBar(title: const Text('各库排行'), actions: [
         IconButton(
@@ -9758,6 +9932,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             ),
           ],
         ),
+        // owner 2026-12-08：「还有加个不同类型库排行的筛选项」。
+        if (!loading && err == null) _levelFilterBar(),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
           child: Row(children: [
@@ -9765,7 +9941,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             const SizedBox(width: 6),
             Expanded(
                 child: Text(
-                    '${rows.length} 个库参与'
+                    '${shown.length} 个库参与'
                     '${skipped > 0 ? ' · 已跳过 $skipped 个离线库' : ''}'
                     // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
                     // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
@@ -9789,17 +9965,17 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
               ? const LoadingView()
               : err != null
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
-                  : rows.isEmpty
+                  : shown.isEmpty
                       ? const Center(
                           child: Text('暂无可参与排行的库',
                               style:
                                   kHintTextStyle))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                          itemCount: rows.length,
+                          itemCount: shown.length,
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (_, i) {
-                            final r = rows[i];
+                            final r = shown[i];
                             final score = metric == 'drop' ? r.drops : r.plays;
                             return ListTile(
                               contentPadding:
@@ -15639,7 +15815,9 @@ class _PlayerPageState extends State<PlayerPage>
     // 否则会出现「点头像能进、作者名显示空」的不一致。
     final authorName = authorNameOf(w);
     // 剥 `@` 只有 `text_fold.stripAtPrefixes` 一处（四份拷贝已收口）。
-    final authorLabel = stripAtPrefixes(authorName);
+    // owner 2026-12-06：「@ 只是本地作者文件夹前缀」「原本作者名字里就有 @
+    // 的话就不去」。显示只剥文件夹前缀那一层；匹配/查表仍用 stripAtPrefixes。
+    final authorLabel = stripDirAtPrefix(authorName);
     return [
       // P1 §2：非全屏左侧信息区走独立的抖音式面板；全屏保留旧信息行。
       if (!broken)
@@ -15716,9 +15894,9 @@ class _PlayerPageState extends State<PlayerPage>
                                 behavior: HitTestBehavior.opaque,
                                 onTap: _authorTapOpen,
                                 child: Text(
-                                    authorLabel.isEmpty
-                                        ? '@未知作者'
-                                        : '@$authorLabel',
+                                    // 不再硬拼 `@`：作者名里本来就有 @ 时
+                                    // 拼上去会变成 `@@名字`。
+                                    authorLabel.isEmpty ? '未知作者' : authorLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(

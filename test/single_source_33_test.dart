@@ -258,14 +258,15 @@ void main() {
     });
 
     test('上限与默认值不变', () {
-      expect(parseRecommendCount(null), 40);
-      expect(parseRecommendCount(''), 40);
-      expect(parseRecommendCount('abc'), 40);
+      // owner 2026-12-07：默认 40 → 80（Windows 一屏更大，40 铺不满）。
+      expect(parseRecommendCount(null), 80);
+      expect(parseRecommendCount(''), 80);
+      expect(parseRecommendCount('abc'), 80);
       expect(parseRecommendCount('0'), 0);
       expect(parseRecommendCount('-12'), 0);
       expect(parseRecommendCount('999'), 500);
-      expect(parseRecommendCount(double.nan), 40);
-      expect(parseRecommendCount(double.infinity), 40);
+      expect(parseRecommendCount(double.nan), 80);
+      expect(parseRecommendCount(double.infinity), 80);
     });
 
     test('解析不得再出现「剔除非数字字符再 parse」那一支', () {

@@ -9,11 +9,12 @@ Map<String, dynamic> _w(String id, {String lib = 'douyin'}) =>
 
 void main() {
   group('parseRecommendCount', () {
-    test('空/非数字回落默认 40', () {
-      expect(parseRecommendCount(null), 40);
-      expect(parseRecommendCount(''), 40);
-      expect(parseRecommendCount('   '), 40);
-      expect(parseRecommendCount('abc'), 40);
+    // owner 2026-12-07：默认 80。
+    test('空/非数字回落默认 80', () {
+      expect(parseRecommendCount(null), 80);
+      expect(parseRecommendCount(''), 80);
+      expect(parseRecommendCount('   '), 80);
+      expect(parseRecommendCount('abc'), 80);
     });
 
     test('数字夹紧到 0..500', () {
@@ -27,8 +28,8 @@ void main() {
   });
 
   group('recommendRequestCount', () {
-    test('0 折算为 40，其余照用', () {
-      expect(recommendRequestCount(0), 40);
+    test('0 折算为 80，其余照用', () {
+      expect(recommendRequestCount(0), 80);
       expect(recommendRequestCount(1), 1);
       expect(recommendRequestCount(500), 500);
     });

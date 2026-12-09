@@ -309,6 +309,28 @@ String unitCoverUrl(
     }
   }
   final top = topPlayedInUnit(unit);
+  // owner 2026-12-08：「卡片封面改手动后，上级卡片如果正好自动取的是该改动
+  // 下级卡片的封面则不更新，还是原先的自动封面」。
+  //
+  // 自动链取的是下级基础库里的**作品缩略图**；下级改成手动封面后，那张
+  // `_cover/` 版本不在作品缩略图里，上级自然还显示旧图。历史里能看到新封面
+  // 是因为它已落盘，只是自动链没去查。
+  // 现在：自动链选中的那个基础库若有手动封面（本机意见优先，其次服务端
+  // `_cover/` 版本），上级就用它——正是「上级正好取的是那个下级」的情形。
+  if (!ignoreManual) {
+    final tb = top?.basic;
+    if (tb != null) {
+      final local = UnitCoverStore.rawOf(
+          UnitCoverStore.basicKey(tb.id, serverId: tb.serverId));
+      if (local != null) {
+        // 空串＝该基础库被显式设成「恢复自动」，不覆盖上级的自动链。
+        if (local.isNotEmpty) return local;
+      } else if (tb.coverVersion.trim().isNotEmpty) {
+        final url = basicCoverUrl(tb);
+        if (url.isNotEmpty) return url;
+      }
+    }
+  }
   final hit = resolveUnitCover(
     unitRel: unit.rel,
     version: ignoreManual ? '' : unit.node.coverVersion,
@@ -1086,6 +1108,21 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
               ),
             ),
             // 与基础库卡片一致的右上角操作区（封面 / 爬虫配置 / 星标）。
+            // owner 2026-12-08：「库卡片有了封面那个点击动画效果就消失了」。
+            // 波纹画在 `Material` 层，而封面不透明、铺满整卡，把它整个盖住。
+            // 这里在最上层补一层透明 `Material` + `InkWell` 专门画波纹。
+            Positioned.fill(
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius:
+                      BorderRadius.circular(UnitLibraryCard.radius),
+                  onTap: widget.onTap,
+                  splashColor: scheme.onSurface.withValues(alpha: 0.18),
+                  highlightColor: scheme.onSurface.withValues(alpha: 0.08),
+                ),
+              ),
+            ),
             Positioned(
               top: kCardActionInset,
               right: kCardActionInset,
@@ -1698,6 +1735,26 @@ class _BasicLibCardState extends State<BasicLibCard> {
             ),
           ),
           // P4：基础库（末梢）角标；形状尺寸与上层一致。
+          // owner 2026-12-08：基础库卡片与单元库卡片同一根因——`InkWell` 的
+          // 波纹画在 `Material` 层，被不透明封面盖住。补一层透明 `Material`
+          // + `InkWell` 专门画波纹，叠在封面之上。
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(kLibCardRadius),
+                onTap: widget.onTap,
+                splashColor: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.18),
+                highlightColor: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.08),
+              ),
+            ),
+          ),
           // 非 const：LibCornerBadge 构造时要把「调用方有没有给 key」留一份
           // （见 library_corner_badge.dart 的 effectiveKey）。
           Positioned(
