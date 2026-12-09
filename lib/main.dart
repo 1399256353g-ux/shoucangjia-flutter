@@ -5125,7 +5125,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                                 widget.unitRel.isNotEmpty
                                     ? '该单元库暂无删除记录'
                                     : (report.total > 0
-                                        ? '服务端记录总数 ${report.total}，但未解析到条目'
+                                        ? '服务端记录总数 ${formatCount(report.total)}，但未解析到条目'
                                         : '暂无删除记录'),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(color: Colors.grey)),
