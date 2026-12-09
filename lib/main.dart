@@ -9633,6 +9633,13 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次榜单时的提示（不清空列表）。
+  ///
+  /// owner 2026-12-09：已有榜单时点刷新/换周期，网络一抖就把整屏换成
+  /// 「加载失败」，滚动位置一起丢。同项目其它页（`LibraryPage`）的口径是
+  /// 保留上次结果 + 顶部 warn 横幅；这里对齐同一口径：空列表才走错误页。
+  String? warn;
+
   /// 服务端注册表里的默认库 id（`/api/libraries` 的 `default`）。
   ///
   /// 此前行尾那枚词条标的是「当前」＝`cfg.lib`——那是单库时代的措辞与口径：
@@ -9664,6 +9671,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     if (mounted) {
       setState(() {
         err = null;
+        warn = null;
         // 错误页点「重试」时必须回到加载态：此前只清 `err`，而 `loading`
         // 在失败分支已被置 false，于是 `build` 先落进空态，闪一帧
         // 「暂无可参与排行的库」再跳成列表。已有数据时（顶部刷新按钮）
@@ -9761,7 +9769,13 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
+          // 列表与滚动位置原地保留（与 LibraryPage 同一口径）。
+          if (rows.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -10027,7 +10041,21 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
           ],
         ),
         // owner 2026-12-08：「还有加个不同类型库排行的筛选项」。
-        if (!loading && err == null) _levelFilterBar(),
+        if (!loading && (err == null || rows.isNotEmpty)) _levelFilterBar(),
+        if (warn != null)
+          Container(
+            color: statusTint(kStatusWarn),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(children: [
+              const Icon(Icons.warning_amber_rounded,
+                  size: 16, color: kStatusWarn),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(warn!,
+                      style:
+                          const TextStyle(fontSize: 11, color: kStatusWarn))),
+            ]),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
           child: Row(children: [
@@ -10055,9 +10083,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
           ]),
         ),
         Expanded(
-          child: loading
+          // 只拦首载（还没有任何行）：刷新失败时 rows 仍在，列表不能被错误页替掉。
+          child: loading && rows.isEmpty
               ? const LoadingView()
-              : err != null
+              : err != null && rows.isEmpty
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
                   : shown.isEmpty
                       ? const Center(
