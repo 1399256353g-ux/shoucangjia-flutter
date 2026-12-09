@@ -9198,6 +9198,13 @@ class _RankPageState extends State<RankPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次榜单时的提示（不清空列表）。
+  ///
+  /// 与 `LibraryPage` / `LibraryRankPage` 同一口径：已有榜单时点刷新、
+  /// 切周期或从作者页返回触发的那次重载，网络一抖就把整屏换成「加载失败」，
+  /// 滚动位置一起丢。空列表才走错误页。
+  String? warn;
+
   /// 选中库的元数据是否正在读取。
   ///
   /// 空列表有两种原因：「这个库本期确实没有播放」和「还没算出它包含哪些
@@ -9269,7 +9276,17 @@ class _RankPageState extends State<RankPage> {
       _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
-    if (mounted) setState(() => err = null);
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        // 错误页点「重试」要回到加载态：`loading` 在失败分支已被置 false，
+        // 只清 `err` 会先落进空态闪一帧「本期没有播放记录」。
+        // 已有榜单时（顶部刷新 / 切周期）不置 loading：列表保持挂载，
+        // 不闪骨架、不丢滚动位置。
+        if (rows.isEmpty) loading = true;
+      });
+    }
     try {
       // 0.9.8：排行榜数据源改为全部基础库；分组筛选在本地按作者所属基础库收敛。
       // `lib=all` 的地址是激活连接、`cfg.headers` 却是当前库那条；两者
@@ -9291,7 +9308,13 @@ class _RankPageState extends State<RankPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
+          // 列表与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同口径）。
+          if (rows.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -9551,6 +9574,20 @@ class _RankPageState extends State<RankPage> {
                     style: const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
+        if (warn != null)
+          Container(
+            color: statusTint(kStatusWarn),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(children: [
+              const Icon(Icons.warning_amber_rounded,
+                  size: 16, color: kStatusWarn),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(warn!,
+                      style:
+                          const TextStyle(fontSize: 11, color: kStatusWarn))),
+            ]),
+          ),
         // owner 2026-12-03：「排行榜界面也要有筛选功能」。
         // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
         AuthorFilterBar(
@@ -9571,9 +9608,9 @@ class _RankPageState extends State<RankPage> {
                 if (mounted) _prefetchRankAvatars();
               });
             }
-            return loading
+            return loading && rows.isEmpty
               ? const LoadingView()
-              : err != null
+              : err != null && rows.isEmpty
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
                   : visible.isEmpty && metaLoading
                       ? const LoadingView()
