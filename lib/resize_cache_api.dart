@@ -196,6 +196,13 @@ Future<ResizeCacheStats?> fetchResizeCacheStats(
 /// 返回一句话结果，失败返回 null。
 ///
 /// 超时默认走 [kTimeoutWrite] 档（20s，与原值一致），不再另写一个常量。
+///
+/// 两处「N 个文件」也走 [formatCount]（唯一出口）：`deleted` 是服务端按上限
+/// 一次性清理掉的文件数，缓存只增不减，跑久了就是六位以上；同一句里的字节
+/// 已是 `bytesText`（`formatBytes`）。此前这里是整条缩图缓存链路里最后一处
+/// 裸插值——弹出来的 toast 写「已清理 1234567 个文件」而相邻卡片写
+/// 「图片缓存 1.2k 张」，同一量纲两种写法。服务端把 `deleted` 写成 `-1` 时，
+/// [formatCount] 给 `0`，不会读成「已清理 -1 个文件」。
 Future<String?> pruneResizeCache(
   Uri uri,
   Map<String, String> headers, {
@@ -220,13 +227,13 @@ Future<String?> pruneResizeCache(
     final after = intOf(j['bytesAfter']);
     if (dryRun) {
       return deleted > 0
-          ? '可清理 $deleted 个文件，释放 ${ResizeCacheStats.bytesText(freed)}'
+          ? '可清理 ${formatCount(deleted)} 个文件，释放 ${ResizeCacheStats.bytesText(freed)}'
           : '未超过上限，无需清理（当前 ${ResizeCacheStats.bytesText(after)}）';
     }
     if (deleted <= 0) {
       return '未超过上限，未清理（当前 ${ResizeCacheStats.bytesText(after)}）';
     }
-    return '已清理 $deleted 个文件，释放 ${ResizeCacheStats.bytesText(freed)}'
+    return '已清理 ${formatCount(deleted)} 个文件，释放 ${ResizeCacheStats.bytesText(freed)}'
         '，现占用 ${ResizeCacheStats.bytesText(after)}';
   } catch (_) {
     return null;
