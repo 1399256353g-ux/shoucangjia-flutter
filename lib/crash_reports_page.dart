@@ -303,14 +303,17 @@ class _ResizeCacheTileState extends State<_ResizeCacheTile> {
       title = '缩图缓存：读取失败';
     } else {
       title = '缩图缓存 ${s.usageText}'
-          '${s.files > 0 ? '（${s.files} 张）' : ''}';
+          // 张数与下面 `countersText` 同口径：缓存文件数是只增不减的累计量
+          // （服务端跑几个月就到六位以上），这里裸插值会让同一张卡片出现
+          // 「（1234567 张）」配「命中 1.2k」两种写法。
+          '${s.files > 0 ? '（${formatCount(s.files)} 张）' : ''}';
     }
     final subtitle = s == null
         ? '服务端按显示宽度生成的缩图，只读原图、不覆盖媒体'
         : '${s.countersText}\n'
             '命中率 ${s.hitRateText}'
             '${percent != null ? ' · 占用上限的 $percent%' : ''}'
-            '${s.pruneDeleted > 0 ? ' · 已自动清理 ${s.pruneDeleted} 个' : ''}';
+            '${s.pruneDeleted > 0 ? ' · 已自动清理 ${formatCount(s.pruneDeleted)} 个' : ''}';
     return ListTile(
       dense: true,
       leading: loading
