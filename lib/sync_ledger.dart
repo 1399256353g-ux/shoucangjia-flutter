@@ -7,6 +7,7 @@
 library;
 
 import 'api_url.dart';
+import 'count_label.dart';
 import 'error_text.dart';
 import 'json_num.dart';
 import 'rel_path.dart';
@@ -146,13 +147,21 @@ class SyncRun {
   }
 
   /// `11-23 17:05 · 快检 · 成功 3 · 失败 1 · 2.4s`
+  ///
+  /// 三个计数（成功 / 失败 / 删除）走 [formatCount] 唯一出口。一轮同步的
+  /// 成功数是只增不减的累计量，一个库全量一轮就到五六位；同一个面板的页头
+  /// （`共 N 条 · 服务端共 N`）、折叠按钮、明细截断行早在 0.9.584 就换成了
+  /// 缩写口径，唯独这张卡片的标题还是裸插值——同一屏出现「共 1.2万 条」
+  /// 配「成功 12345」，看着像两个不同的数。缩写口径也顺手把服务端把计数
+  /// 写成 `-1` 的情况归成 `0`（文本模板、分隔符与「失败/删除 0 不显示」
+  /// 的既有判断一字未动；比较仍用原值）。
   String get summary {
     final parts = <String>[
       syncTimeLabel(at),
       modeLabel,
-      '成功 $ok',
-      if (fail > 0) '失败 $fail',
-      if (deleted > 0) '删除 $deleted',
+      '成功 ${formatCount(ok)}',
+      if (fail > 0) '失败 ${formatCount(fail)}',
+      if (deleted > 0) '删除 ${formatCount(deleted)}',
       if (ms > 0) syncDurationLabel(ms),
       if (running) '运行中…',
     ];
