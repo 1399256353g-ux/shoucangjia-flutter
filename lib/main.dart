@@ -4484,6 +4484,14 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次的删除记录时，只挂这条顶部横幅。
+  /// 此前 catch 只写 `err`，`build` 是 `loading ? 转圈 : err != null ? 错误页 :
+  /// 列表` —— 已经看到记录后点右上刷新（或同步完成后自动刷新）网络一抖，
+  /// 整屏记录连同展开状态一起被错误页顶掉。与 `LibraryPage` /
+  /// `LibraryRankPage` / `RecommendPage` / `AuthorGridPage` 同一口径：
+  /// 有记录只挂 warn、不清 report、不置 err；空列表才走错误页。
+  String? warn;
+
   /// 作用域：空串＝不按单元库过滤。
   ///
   /// 节点名缺失时用 rel 的末段——走 `rel_path.lastRelName`（`\` 与 `/`
@@ -4645,8 +4653,10 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
+      // 已有记录时刷新不置 loading：列表保持挂载，不闪转圈、不丢已展开的分组。
+      if (report.items.isEmpty) loading = true;
       err = null;
+      warn = null;
     });
     // 读取链路：带库参数的正式地址 → 不带库参数 → 该连接上的首个库。
     // 旧记录为空时先确认是「服务端确实没有」还是「请求落到了别的库」，
@@ -4707,7 +4717,13 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
     if (!mounted) return;
     if (!anyOk) {
       setState(() {
-        err = lastErr == null ? '未配置服务器地址' : '$lastErr';
+        // 手里还有上次的记录：只挂 warn 横幅，不清 report、不置 err。
+        if (report.items.isNotEmpty) {
+          warn = '${failureLine('刷新', lastErr == null ? '未配置服务器地址' : '$lastErr')}'
+              '（显示的是上次结果）';
+        } else {
+          err = lastErr == null ? '未配置服务器地址' : '$lastErr';
+        }
         loading = false;
       });
       return;
@@ -5041,6 +5057,20 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
           : err != null
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
                     child: Row(children: [
