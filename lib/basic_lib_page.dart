@@ -979,6 +979,11 @@ class _BasicLibPageState extends State<BasicLibPage>
         }
       });
       if (reset) _prefetchFirstScreen();
+      // owner 2026-12-09：「最新入库的视频无法显示，要下拉再拉上去才出现」。
+      // 服务端已按索引签名即时失效作品缓存；客户端这边列表重载后如果还停在
+      // 旧滚动位置，新作品（在列表靠前处）就在视口上方，看起来像没加载。
+      // 重置式加载完成后回到顶部，新入库的作品直接可见。
+      if (reset && _worksScroll.hasClients) _worksScroll.jumpTo(0);
     } catch (e) {
       if (!mounted) return;
       setState(() {
