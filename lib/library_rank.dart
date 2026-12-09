@@ -52,6 +52,30 @@ class LibraryRankRow {
   });
 
   int score(String metric) => metric == 'drop' ? drops : plays;
+
+  /// 只改名次的副本；其余字段**全部原样带过去**。
+  ///
+  /// 0.9.598：`rankOrder` 原先手写 `LibraryRankRow(...)` 重建每一行，
+  /// 漏了 `unitId/unitName/topId/topName` 四个归属字段——于是「各库排行」
+  /// 页面只要切一次指标（`rankOrder` 是重新排名的唯一出口），所有行的
+  /// 归属就变成空串：页面上方的「媒体库 / 单元库」两个下拉只剩「全部」
+  /// （`_levelFilterBar` 靠 `topId`/`unitId` 收集选项），已经选中的层级筛选
+  /// 也当场失效（`_filteredRows` 比的是这两个字段），点进库页时的来源词条
+  /// 一起消失。重建式拷贝每加一个字段都要记得同步一次，正是这个缺口的根
+  /// 因，所以改成显式 copy（新增字段不会再用「忘记加一行」的方式丢掉）。
+  LibraryRankRow withRank(int value) => LibraryRankRow(
+        id: id,
+        name: name,
+        plays: plays,
+        drops: drops,
+        online: online,
+        isDefault: isDefault,
+        rank: value,
+        unitId: unitId,
+        unitName: unitName,
+        topId: topId,
+        topName: topName,
+      );
 }
 
 /// 库在线判定：`baseOk` / `indexOk` 任一为假即离线。
@@ -134,17 +158,10 @@ int compareLibraryRank(LibraryRankRow a, LibraryRankRow b, String metric) {
 /// 按所选指标重新排名（不改变行本身，只改顺序与 `rank`）。
 List<LibraryRankRow> rankOrder(List<LibraryRankRow> rows, String metric) {
   final sorted = [...rows]..sort((a, b) => compareLibraryRank(a, b, metric));
+  // 名次是唯一被改的字段：归属（单元库/媒体库）必须跟着行走，
+  // 否则切一次指标就把层级筛选与库页来源词条一起清空（见 [withRank]）。
   return [
-    for (var i = 0; i < sorted.length; i++)
-      LibraryRankRow(
-        id: sorted[i].id,
-        name: sorted[i].name,
-        plays: sorted[i].plays,
-        drops: sorted[i].drops,
-        online: sorted[i].online,
-        isDefault: sorted[i].isDefault,
-        rank: i + 1,
-      ),
+    for (var i = 0; i < sorted.length; i++) sorted[i].withRank(i + 1),
   ];
 }
 
