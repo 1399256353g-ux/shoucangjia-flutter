@@ -18798,6 +18798,13 @@ class _RecommendPageState extends State<RecommendPage> {
   final Map<String, LibMeta> metas = {};
   bool loading = true;
   String? err;
+  /// 刷新失败但手里还有上次推荐时的提示（不清空列表）。
+  ///
+  /// owner 2026-12-09：已有推荐卡片时点右上角「换一批」或下拉刷新，网络一抖
+  /// 就把整屏换成「加载失败」，卡片与滚动位置一起丢。同项目其它页
+  /// （`LibraryPage` / `LibraryRankPage`）的口径是「保留上次结果 + 顶部 warn
+  /// 横幅」；这里对齐同一口径：空列表才走错误页。
+  String? warn;
   int batch = 0;
   // A2：无限续播状态。失败静默；空结果/连续重复则停止继续请求。
   bool _loadingMore = false;
@@ -18838,6 +18845,7 @@ class _RecommendPageState extends State<RecommendPage> {
     setState(() {
       loading = true;
       err = null;
+      warn = null;
     });
     _moreExhausted = false;
     _moreSeq = 0;
@@ -18883,7 +18891,13 @@ class _RecommendPageState extends State<RecommendPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次推荐：只挂 warn 横幅，不清 works、不置 err，
+          // 卡片与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
+          if (works.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -19140,11 +19154,26 @@ class _RecommendPageState extends State<RecommendPage> {
             tooltip: '换一批',
             onPressed: loading ? null : () => load(refresh: true)),
       ]),
-      body: loading
+      // 只拦首载（还没有任何卡片）：刷新时列表保持挂载，不闪骨架、不丢滚动位置。
+      body: loading && works.isEmpty
           ? const LoadingView()
-          : err != null
+          : err != null && works.isEmpty
               ? LoadErrorView.loadFailed(err!, onRetry: () => load(refresh: false))
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   // J11：推荐与总览/排行/搜索共用同一套作者筛选与状态
                   AuthorFilterBar(
                     filter: authorFilter.value,
