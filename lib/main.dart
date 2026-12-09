@@ -9661,7 +9661,16 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   }
 
   Future<void> load() async {
-    if (mounted) setState(() => err = null);
+    if (mounted) {
+      setState(() {
+        err = null;
+        // 错误页点「重试」时必须回到加载态：此前只清 `err`，而 `loading`
+        // 在失败分支已被置 false，于是 `build` 先落进空态，闪一帧
+        // 「暂无可参与排行的库」再跳成列表。已有数据时（顶部刷新按钮）
+        // 不置 loading，列表保持挂载，不闪骨架、不丢滚动位置。
+        if (rows.isEmpty) loading = true;
+      });
+    }
     try {
       final r = await http
           .get(cfg.u(cacheBusted('/api/libraries.json')), headers: cfg.headers)
