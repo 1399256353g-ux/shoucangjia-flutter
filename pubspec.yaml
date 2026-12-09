@@ -1,7 +1,7 @@
 name: shoucangjia
 description: Local media library client
 publish_to: 'none'
-version: 0.9.595+600
+version: 0.9.596+601
 environment:
   sdk: '>=3.4.0 <4.0.0'
 

@@ -9837,6 +9837,12 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
+        // owner 2026-12-09：「从库排行榜点进去的库主页不好点击进作品」。
+        // 上一版这里没传 `onPlay`，作品卡点了没有去向——补上与
+        // 首页打开基础库时同一条播放跳转。
+        onPlay: (works, index) => Navigator.of(context).push(
+            instantRoute<void>(
+                (_) => PlayerPage(works: works, start: index, lib: b.id))),
         sourceLabel: r.unitName,
         sourceUnitId: r.unitId,
         sourceColor: r.unitId.isEmpty
@@ -11148,8 +11154,58 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         }
       }
 
+      // owner 2026-12-09：「作者总览里每个作者都有两个」。
+      //
+      // 同一作者会同时出现在父单元库与子单元库的卡片里（服务端按单元库返回
+      // 分组，父单元库包含子树），而两张卡的键是 `scopedKey(unitId, uid)`——
+      // unitId 不同，键就不同，孤儿回填的去重也拦不住，界面上同一个人两行。
+      //
+      // 这里做最后一道收口：按 uid（没有 uid 用归一名字）去重，保留作品数
+      // 更多的那一行，其余行的来源基础库并入它。只在「相同时长内确实同一个
+      // 人」时合并，不按名字猜不同的人（有 uid 就用 uid）。
+      final deduped = <String, Map<String, dynamic>>{};
+      final dedupedLibs = <String, List<String>>{};
+      final dedupedNames = <String, String>{};
+      final dedupedUnits = <String, String>{};
+      final keyByIdentity = <String, String>{};
+      for (final e in rows.entries) {
+        final v = e.value;
+        final uid = '${v['_uid'] ?? v['uid'] ?? ''}'.trim();
+        final name = rowNames[e.key] ?? '${v['_name'] ?? e.key}';
+        final nk = authorMatchKey(name);
+        final identity = uid.isNotEmpty ? 'u:$uid' : 'n:$nk';
+        if (identity == 'n:' || nk.isEmpty) {
+          // 既没有 uid 也没有名字：保持原样，不参与合并。
+          deduped[e.key] = v;
+          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
+          dedupedNames[e.key] = name;
+          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
+          continue;
+        }
+        final prevKey = keyByIdentity[identity];
+        if (prevKey == null) {
+          keyByIdentity[identity] = e.key;
+          deduped[e.key] = v;
+          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
+          dedupedNames[e.key] = name;
+          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
+          continue;
+        }
+        // 合并：作品数取较大者（父/子单元库是包含关系，相加会重复计数），
+        // 来源基础库取并集，保证卡片词条不漏库。
+        final prev = deduped[prevKey]!;
+        final w1 = intOf(prev['n']);
+        final w2 = intOf(v['n']);
+        if (w2 > w1) prev['n'] = w2;
+        final merged = <String>{
+          ...?dedupedLibs[prevKey],
+          ...?rowLibs[e.key],
+        };
+        dedupedLibs[prevKey] = merged.toList();
+        // 名字/单元库取第一条，不覆盖已展示的那张卡。
+      }
       final entries =
-          rows.entries.map((e) => MapEntry(e.key, e.value)).toList();
+          deduped.entries.map((e) => MapEntry(e.key, e.value)).toList();
       final sig = _dataSignature(entries, stMap, rowLibs);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
@@ -11163,13 +11219,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         authorTypes = types;
         authorLibs
           ..clear()
-          ..addAll(rowLibs);
+          ..addAll(dedupedLibs);
         _rowNames
           ..clear()
-          ..addAll(rowNames);
+          ..addAll(dedupedNames);
         _rowUnits
           ..clear()
-          ..addAll(rowUnits);
+          ..addAll(dedupedUnits);
         _sig = sig;
         _applyOrder(resetShown: !keepScroll);
         loading = false;
