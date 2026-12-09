@@ -9651,6 +9651,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 空串＝不筛；两个下拉互斥（选单元库会收敛到它所属媒体库）。
   String filterTop = '';
   String filterUnit = '';
+  String filterBasic = '';
 
   /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
   Map<String, ({String unitId, String unitName, String topId, String topName})>
@@ -9847,6 +9848,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
 
   /// 当前层级筛选后的行（空筛选 = 全部）。
   List<LibraryRankRow> get _filteredRows => rows.where((r) {
+        if (filterBasic.isNotEmpty) return r.id == filterBasic;
         if (filterUnit.isNotEmpty) return r.unitId == filterUnit;
         if (filterTop.isNotEmpty) return r.topId == filterTop;
         return true;
@@ -9910,85 +9912,174 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     ));
   }
 
-  /// 层级筛选条：媒体库 / 单元库两个下拉（基础库就是榜单本身的行）。
-  Widget _levelFilterBar() {
-    final tops = <String, String>{};
-    final units = <String, String>{};
+  /// 筛选：目录树样式（媒体库 → 单元库 → 基础库）。
+  ///
+  /// owner 2026-12-10：「库排行里面媒体库下拉选项那些不是媒体库啊」
+  /// 「筛选也做成目录树样式的」。
+  /// 之前把 `bigLibraries`（其实是单元库）标成了「媒体库」，层级就错了。
+  /// 现在按真实结构：媒体库＝库根，下面单元库，再下面基础库。
+  String get _mediaName {
+    final segs = _libRoot.split('/').where((e) => e.isNotEmpty).toList();
+    return segs.isEmpty ? '媒体库' : segs.last;
+  }
+
+  String _unitNameOf(String unitId) {
     for (final r in rows) {
-      if (r.topId.isNotEmpty) {
-        tops.putIfAbsent(r.topId, () => libEntryTitle(r.topId, r.topName));
-      }
-      if (r.unitId.isNotEmpty) {
-        units.putIfAbsent(r.unitId, () => libEntryTitle(r.unitId, r.unitName));
-      }
+      if (r.unitId == unitId && r.unitName.trim().isNotEmpty) return r.unitName;
     }
-    if (tops.isEmpty && units.isEmpty) return const SizedBox.shrink();
-    final unitEntries = [
-      for (final e in units.entries)
-        if (filterTop.isEmpty ||
-            rows.any((r) => r.unitId == e.key && r.topId == filterTop))
-          e,
-    ];
+    return unitId;
+  }
+
+  String _basicNameOf(String basicId) {
+    for (final r in rows) {
+      if (r.id == basicId) return r.name;
+    }
+    return basicId;
+  }
+
+  String get _filterSummary {
+    if (filterBasic.isNotEmpty) {
+      return '$_mediaName › ${libEntryTitle(filterUnit, _unitNameOf(filterUnit))}'
+          ' › ${libEntryTitle(filterBasic, _basicNameOf(filterBasic))}';
+    }
+    if (filterUnit.isNotEmpty) {
+      return '$_mediaName › ${libEntryTitle(filterUnit, _unitNameOf(filterUnit))}';
+    }
+    return '全部（$_mediaName）';
+  }
+
+  Widget _levelFilterBar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-      child: Row(children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            key: const ValueKey('rank-filter-top'),
-            initialValue: filterTop,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '媒体库',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('全部媒体库')),
-              for (final e in sortedByName(tops))
-                DropdownMenuItem(
-                    value: e.key,
-                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (v) => setState(() {
-              filterTop = v ?? '';
-              if (filterTop.isNotEmpty &&
-                  !rows.any(
-                      (r) => r.unitId == filterUnit && r.topId == filterTop)) {
-                filterUnit = '';
-              }
-            }),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest
+            .withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _showTreeFilter,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(children: [
+              const Icon(Icons.account_tree_outlined, size: 16),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(_filterSummary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              if (filterUnit.isNotEmpty || filterBasic.isNotEmpty)
+                IconButton(
+                  tooltip: '清除筛选',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: () => setState(() {
+                    filterTop = '';
+                    filterUnit = '';
+                    filterBasic = '';
+                  }),
+                )
+              else
+                const Icon(Icons.expand_more, size: 16),
+            ]),
           ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            key: const ValueKey('rank-filter-unit'),
-            initialValue:
-                unitEntries.any((e) => e.key == filterUnit) ? filterUnit : '',
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '单元库',
-              isDense: true,
-              border: OutlineInputBorder(),
+      ),
+    );
+  }
+
+  /// 目录树筛选面板：媒体库（库根）→ 单元库 → 基础库，单选。
+  Future<void> _showTreeFilter() async {
+    // 单元库 → 它的基础库行；按显示名排序。
+    final units = <String, List<LibraryRankRow>>{};
+    for (final r in rows) {
+      if (r.unitId.isEmpty) continue;
+      units.putIfAbsent(r.unitId, () => <LibraryRankRow>[]).add(r);
+    }
+    final unitIds = sortedIdsByName(
+        units.keys, (id) => libEntryTitle(id, _unitNameOf(id)));
+
+    void pick({String unit = '', String basic = ''}) {
+      setState(() {
+        filterUnit = unit;
+        filterBasic = basic;
+        filterTop = ''; // 媒体库＝库根，本项目单连接下只有一层，选子项即已限定
+      });
+      Navigator.of(context).pop();
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.8),
+          child: StatefulBuilder(
+            builder: (c, setLocal) => ListView(
+              shrinkWrap: true,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text('筛选（媒体库 › 单元库 › 基础库）',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.bold)),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(_mediaName),
+                  subtitle: const Text('媒体库（库根）'),
+                  trailing: (filterUnit.isEmpty && filterBasic.isEmpty)
+                      ? const Icon(Icons.check, color: Colors.lightBlueAccent)
+                      : null,
+                  onTap: () => pick(),
+                ),
+                for (final uid in unitIds)
+                  ExpansionTile(
+                    key: ValueKey('rank-tree-unit-$uid'),
+                    leading: const Icon(Icons.folder_open_outlined),
+                    title: Text(libEntryTitle(uid, _unitNameOf(uid)),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: const Text('单元库'),
+                    trailing: (filterUnit == uid && filterBasic.isEmpty)
+                        ? const Icon(Icons.check, color: Colors.lightBlueAccent)
+                        : null,
+                    children: [
+                      ListTile(
+                        dense: true,
+                        leading: const SizedBox(width: 24),
+                        title: Text('全部 ${libEntryTitle(uid, _unitNameOf(uid))}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: (filterUnit == uid && filterBasic.isEmpty)
+                            ? const Icon(Icons.check, size: 18,
+                                color: Colors.lightBlueAccent)
+                            : null,
+                        onTap: () => pick(unit: uid),
+                      ),
+                      for (final r in sortedRowsByName(units[uid]!,
+                          (r) => libEntryTitle(r.id, r.name)))
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.only(left: 56, right: 16),
+                          title: Text(libEntryTitle(r.id, r.name),
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: filterBasic == r.id
+                              ? const Icon(Icons.check, size: 18,
+                                  color: Colors.lightBlueAccent)
+                              : null,
+                          onTap: () => pick(unit: uid, basic: r.id),
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 12),
+              ],
             ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('全部单元库')),
-              for (final e in sortedByName(
-                  {for (final x in unitEntries) x.key: x.value}))
-                DropdownMenuItem(
-                    value: e.key,
-                    child: Text(e.value, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (v) => setState(() {
-              filterUnit = v ?? '';
-              if (filterUnit.isNotEmpty) {
-                final hit = rows.where((r) => r.unitId == filterUnit);
-                if (hit.isNotEmpty) filterTop = hit.first.topId;
-              }
-            }),
           ),
         ),
-      ]),
+      ),
     );
   }
 

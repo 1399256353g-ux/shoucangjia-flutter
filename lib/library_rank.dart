@@ -95,6 +95,28 @@ bool libraryOnline(Map<String, dynamic> lib) {
 ///
 /// 层级筛选的下拉项靠它排序。规则放在这里而不是页面里：页面自己写比较器
 /// 会形成第二套排序口径，契约测试也不允许页面持有比较器。
+/// 按显示名给 id 列表排序（层级筛选树用）。
+List<String> sortedIdsByName(
+    Iterable<String> ids, String Function(String id) nameOf) {
+  final list = ids.toList();
+  list.sort((x, y) {
+    final c = nameOf(x).compareTo(nameOf(y));
+    return c != 0 ? c : x.compareTo(y);
+  });
+  return list;
+}
+
+/// 按显示名给榜单行排序（单元库展开区里的基础库列表）。
+List<LibraryRankRow> sortedRowsByName(
+    List<LibraryRankRow> rows, String Function(LibraryRankRow r) nameOf) {
+  final list = [...rows];
+  list.sort((x, y) {
+    final c = nameOf(x).compareTo(nameOf(y));
+    return c != 0 ? c : x.id.compareTo(y.id);
+  });
+  return list;
+}
+
 List<MapEntry<String, String>> sortedByName(Map<String, String> m) {
   final list = m.entries.toList();
   list.sort((x, y) {
