@@ -4895,7 +4895,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
               Expanded(
                 child: Text(
                     '本次同步 · ${g.label.isEmpty ? '时间未知' : g.label}'
-                    ' · ${g.items.length} 条',
+                    ' · ${formatCount(g.items.length)} 条',
                     style: withTabularNumerals(TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -4994,7 +4994,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                 }),
                 icon: const Icon(Icons.expand_more, size: 18),
                 label: Text(
-                    '再显示 ${g.items.length - (_shownPerGroup[g.key] ?? kDeletedPageSize)} 条'
+                    '再显示 ${formatCount(g.items.length - (_shownPerGroup[g.key] ?? kDeletedPageSize))} 条'
                     '（已显示 ${_shownPerGroup[g.key] ?? kDeletedPageSize}/${g.items.length}）',
                     // 同一个读数每点一次就少一批、已显示数同时变大，
                     // 比例字形下按钮里这行字会左右蹭；只补字体特性，
