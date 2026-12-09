@@ -8034,6 +8034,14 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次条目时的提示（不清空列表）。
+  ///
+  /// 与 `LibraryPage` / `DeletedMonitorPage` / `RankPage` 同一口径：
+  /// 已有条目时点右上角刷新、或从「爬虫配置」返回触发的那次重载，
+  /// 网络一抖就把整屏换成「加载失败」，展开状态与滚动位置一起丢。
+  /// 空列表才走错误页。
+  String? warn;
+
   /// 本次载入的在线连接（`id → 连接`）：单元库条目的地址与鉴权从这里取。
   ///
   /// 此前条目页用 `cfg.baseFor/lib.headersFor`——绑定表只在首页聚合时建立，
@@ -8088,12 +8096,16 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
       err = null;
+      warn = null;
+      // 已有条目时只标记刷新：列表保持挂载，不闪骨架、不丢展开/滚动状态。
+      if (_sections.isEmpty) loading = true;
     });
     try {
-      crawlers.clear();
-      _crawlFailed.clear();
+      // 先写进局部表，全部取完再一次性提交：中途失败时页面上那份
+      // `crawlers` 仍是上次成功的结果，条目副标题不会闪成「脚本 0 个」。
+      final nextCrawlers = <String, Map<String, dynamic>>{};
+      final nextFailed = <String>{};
       final servers = await _liveServers();
       if (servers.isEmpty) throw Exception('未配置服务器');
       _serversById = {for (final s in servers) s.id: s};
@@ -8114,9 +8126,9 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
         if (p.libs.isNotEmpty) libsByServer[p.serverId] = p.libs;
         if (p.meta != null) metas.add(p.meta!);
         if (p.flags.isNotEmpty) flagsByServer[p.serverId] = p.flags;
-        crawlers.addAll(p.crawlers);
+        nextCrawlers.addAll(p.crawlers);
         for (final f in p.crawlFailed) {
-          _crawlFailed.add(crawlerConfigKey(p.serverId, f));
+          nextFailed.add(crawlerConfigKey(p.serverId, f));
         }
       }
 
@@ -8126,12 +8138,24 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       setState(() {
         _sections = sections;
         unitFlags = mergeCrawlerFlags(flagsByServer);
+        crawlers
+          ..clear()
+          ..addAll(nextCrawlers);
+        _crawlFailed
+          ..clear()
+          ..addAll(nextFailed);
         loading = false;
       });
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次条目：只挂 warn 横幅，不清 _sections、不置 err，
+          // 展开状态与滚动位置原地保留（与 LibraryPage 等页同口径）。
+          if (_sections.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -8501,11 +8525,25 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
             tooltip: kRefreshTooltip, onPressed: load, icon: const Icon(Icons.refresh)),
         const HomeAction(),
       ]),
-      body: loading
+      body: loading && _sections.isEmpty
           ? const LoadingView()
-          : err != null
-              ? LoadErrorView.loadFailed(err!)
+          : err != null && _sections.isEmpty
+              ? LoadErrorView.loadFailed(err!, onRetry: load)
               : ListView(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                     // L14 第二十二出口：这行摘要是本页三个计数的唯一读数
