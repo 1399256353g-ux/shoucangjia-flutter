@@ -26,10 +26,12 @@ void main() {
   group('作者筛选面板计数：走等宽数字唯一出口', () {
     final src = codeOf('lib/author_filter_ui.dart');
 
-    test(r'「命中 $matched 项 / 共 $matched 项」由 withTabularNumerals 给出', () {
-      final hit = src.indexOf(r"'命中 $matched 项'");
+    test(r'「命中 N 项 / 共 N 项」由 withTabularNumerals 给出', () {
+      // 2026-12-09（0.9.595）：「N」改由 formatCount 唯一出口给出，
+      // 面板读数与作者总览页头的 `1.2万` 同一口径；定位串随之更新。
+      final hit = src.indexOf('命中 \${formatCount(matched)} 项');
       expect(hit, greaterThan(0), reason: '命中计数写法变了，测试需同步更新');
-      final tail = src.substring(hit, (hit + 200).clamp(0, src.length));
+      final tail = src.substring(hit, (hit + 320).clamp(0, src.length));
       expect(tail.contains('withTabularNumerals('), isTrue,
           reason: '命中/共 N 项没走 withTabularNumerals（位数一变左端就跳）');
       // 原有排版数值必须原样：13px。

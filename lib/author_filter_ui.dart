@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
+import 'count_label.dart';
 import 'text_numerals.dart';
 import 'work_forms.dart';
 
@@ -407,7 +408,12 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
             child: Row(children: [
               Expanded(
                 child: Text(
-                  f.isActive ? '命中 $matched 项' : '共 $matched 项',
+                  // 计数走 formatCount 唯一出口：作者数上千时裸插值会写出
+                  // `命中 12345 项`，同屏作者总览页头早已是 `1.2万`；筛选
+                  // 面板的读数必须与它同一口径（含服务端 -1 坏数据 → 0）。
+                  f.isActive
+                      ? '命中 ${formatCount(matched)} 项'
+                      : '共 ${formatCount(matched)} 项',
                   style: withTabularNumerals(const TextStyle(fontSize: 13)),
                 ),
               ),
