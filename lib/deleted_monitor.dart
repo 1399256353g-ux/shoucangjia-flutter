@@ -7,6 +7,7 @@
 library;
 
 import 'api_url.dart';
+import 'count_label.dart';
 import 'json_num.dart';
 import 'time_labels.dart';
 
@@ -160,10 +161,16 @@ class DeletedStats {
   }
 
   /// 页头摘要：`已删除 3 · 抓取失败 1 · 已落地 2`（已落地为 0 时省略）。
+  ///
+  /// 三个计数走 [formatCount] 唯一出口：删除日志按批次累积，跑几个月就是
+  /// 四位数以上，而**同一行**前半句的 `共 N 条` 早已走 `formatCount`
+  /// （`main.dart` 删除监测页头）——同一屏出现「共 3.2k 条 · 已删除 3200」
+  /// 两个写法，用户会以为两处不是同一份数据。展示判断仍用原值（`> 0`），
+  /// 只有文案换缩写。
   String get label {
-    final parts = <String>['已删除 $deleted'];
-    if (failed > 0) parts.add('抓取失败 $failed（可重试）');
-    if (landed > 0) parts.add('已落地 $landed');
+    final parts = <String>['已删除 ${formatCount(deleted)}'];
+    if (failed > 0) parts.add('抓取失败 ${formatCount(failed)}（可重试）');
+    if (landed > 0) parts.add('已落地 ${formatCount(landed)}');
     return parts.join(' · ');
   }
 }
