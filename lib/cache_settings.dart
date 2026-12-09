@@ -4,6 +4,7 @@
 // 保留天数，并提供「立即清空」（二次确认，清完提示释放字节数）。
 import 'package:flutter/material.dart';
 
+import 'count_label.dart';
 import 'cover_cache.dart';
 import 'home_action.dart';
 import 'toast.dart';
@@ -84,9 +85,15 @@ class _CacheSettingsPageState extends State<CacheSettingsPage> {
           // L14：这一行每次「重新统计」都重写——文件数 `999 → 1000`、占用
           // `9.9 MB → 10.0 MB` 位数一变，紧跟着的「个文件」「上限」与末尾
           // 容量单位一起横挪。走唯一出口，字号/颜色仍由 ListTile 主题给。
+          //
+          // 文件数同时是「计数」：封面缓存只增不减，跑几个月就到六位以上，
+          // 诊断页同一量（缩图缓存文件数）早已走 `formatCount`（→ `12.3万`），
+          // 这里裸插值会在同一行里出现 `9.8 MB · 123456 个文件` 与相邻页
+          // 缩写口径两种写法。`usage.human` 已走 `formatBytes`，两者是各自的
+          // 唯一出口；只换文件数的出口，分隔符/文案结构/字号/颜色一字未动。
           subtitle: Text(loading
               ? '统计中…'
-              : '${usage.human} · ${usage.files} 个文件 · 上限 ${DiziCache.maxMb} MB',
+              : '${usage.human} · ${formatCount(usage.files)} 个文件 · 上限 ${DiziCache.maxMb} MB',
               style: withTabularNumerals(const TextStyle())),
           trailing: IconButton(
             tooltip: '重新统计',
