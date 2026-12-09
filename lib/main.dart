@@ -99,7 +99,7 @@ import 'home_action.dart';
 import 'lib_names.dart';
 import 'registry_lib_id.dart';
 import 'level_names.dart';
-import 'label_fallback.dart';
+import 'basic_lib.dart';
 import 'infinite.dart';
 import 'library_badge.dart';
 import 'lib_id.dart';
@@ -9644,6 +9644,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   Map<String, ({String unitId, String unitName, String topId, String topName})>
       ownership = const {};
 
+  /// 原始基础库条目（`libraries.json` 的 `basicLibraries`），点行进库页要用。
+  Map<String, Map<String, dynamic>> _rawBasics = const {};
+  /// 注册库根，用来把基础库 `path` 反算成 `rel`。
+  String _libRoot = '';
+
   @override
   void initState() {
     super.initState();
@@ -9709,6 +9714,12 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       // 归属：基础库 path → 最长前缀的单元库 → 其所属媒体库（只按路径，不看名字）。
       final own = _ownershipOf(j);
       ownership = own;
+      _libRoot = '${j['root'] ?? ''}'.trim();
+      _rawBasics = {
+        for (final b in mapsOf(j['basicLibraries']))
+          if ('${b['id'] ?? ''}'.trim().isNotEmpty)
+            '${b['id']}': b,
+      };
       final ranked = buildLibraryRank(
         libs: list,
         stats: loaded,
@@ -9804,16 +9815,47 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         return true;
       }).toList();
 
+  /// 打开某一行对应的**基础库**页面（作品列表）。
+  void _openLibrary(LibraryRankRow r) {
+    final raw = _rawBasics[r.id];
+    if (raw == null) {
+      // 没有原始条目就不猜：给出明确提示，而不是跳去一个不相干的页面。
+      showToast(this, '未取到这个库的入口信息，请下拉刷新');
+      return;
+    }
+    final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
+    final b = basicLibFromJson(raw,
+        id: r.id, rel: rel, fallbackName: '${raw['name'] ?? ''}');
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => BasicLibPage(
+        basic: b,
+        urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
+        headersOf: ([lib]) => cfg.headersFor(lib ?? b.id),
+        mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
+        onOpenAuthor: (name, libs) => Navigator.of(context).push(
+            MaterialPageRoute(
+                builder: (_) => AuthorPage(name: name, libs: libs))),
+        sourceLabel: r.unitName,
+        sourceUnitId: r.unitId,
+        sourceColor: r.unitId.isEmpty
+            ? LibraryBadge.gray
+            : LibraryBadge.colorForUnit(r.unitId),
+        sourceMediaLabel: r.topName,
+        sourceMediaId: r.topId,
+      ),
+    ));
+  }
+
   /// 层级筛选条：媒体库 / 单元库两个下拉（基础库就是榜单本身的行）。
   Widget _levelFilterBar() {
     final tops = <String, String>{};
     final units = <String, String>{};
     for (final r in rows) {
       if (r.topId.isNotEmpty) {
-        tops.putIfAbsent(r.topId, () => labelOrId(r.topId, r.topName));
+        tops.putIfAbsent(r.topId, () => libEntryTitle(r.topId, r.topName));
       }
       if (r.unitId.isNotEmpty) {
-        units.putIfAbsent(r.unitId, () => labelOrId(r.unitId, r.unitName));
+        units.putIfAbsent(r.unitId, () => libEntryTitle(r.unitId, r.unitName));
       }
     }
     if (tops.isEmpty && units.isEmpty) return const SizedBox.shrink();
@@ -9996,7 +10038,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                               ),
                               title: Row(children: [
                                 Flexible(
-                                  child: Text(r.name,
+                                  // 序号跟随「省略序号」设置（与卡片/标题同一出口）。
+                                  child: Text(libEntryTitle(r.id, r.name),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -10040,10 +10083,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                                   label: rankMetricLabel(metric),
                                   value: score,
                                   color: Colors.lightBlueAccent),
-                              onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                      builder: (_) =>
-                                          RankPage(initialLib: r.id))),
+                              // owner 2026-12-09：「库排行各条目点进去是作者排行榜，
+                              // 不是对应的库」——这一行代表一个基础库，点它就进
+                              // 那个库的作品页；作者榜从排行榜页自己的入口进。
+                              onTap: () => _openLibrary(r),
                             );
                           },
                         ),
