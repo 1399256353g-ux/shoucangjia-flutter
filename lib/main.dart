@@ -2607,6 +2607,16 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   bool loading = true;
   String? err;
 
+  /// 读到过清单后，刷新失败不再把整页换成错误页。
+  ///
+  /// 本页是唯一能逐库改词条色的地方（媒体库 / 单元库 / 基础库三节 +
+  /// 「其它」节），点右上角刷新或从网络连接页返回触发的重读只要网络一抖，
+  /// 此前会把刚载入的库清单、展开状态、滚动位置一起顶掉，只剩「加载失败」，
+  /// 而服务端配色其实没变。与 `LibraryPage` / `DeletedMonitorPage` /
+  /// `MediaCrawlerSettingsPage` 同一口径：手里有读数时只挂 [warn]。
+  bool _hasLoaded = false;
+  String? warn;
+
   @override
   void initState() {
     super.initState();
@@ -2619,7 +2629,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   Future<void> _loadLibs() async {
-    if (mounted) setState(() => err = null);
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        // 已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架。
+        loading = !_hasLoaded;
+      });
+    }
     try {
       final m = await LibMeta.load(cfg.lib);
       if (!mounted) return;
@@ -2673,17 +2690,38 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         otherBasics = [
           for (final u in otherUnits) ...u.basics
         ];
+        _hasLoaded = true;
         loading = false;
       });
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次清单：只挂 warn 横幅，不清 tops/units/basics、
+          // 不置 err；首屏失败仍是错误页 + 重试。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
     }
   }
+
+  /// 顶部 warn 横幅：与 `LibraryPage` / `FolderStructurePage` / 作者挂载页
+  /// 同一套样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
+  Widget _warnBanner() => Container(
+        color: statusTint(kStatusWarn),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(warn!,
+                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
+        ]),
+      );
 
   /// 配色顺序：与卡片同源。此前这里是 `meta.unitOrder`（只含带基础库的
   /// 单元库），而卡片走的是注册表 `flattenUnits` 顺序——同一个单元库两边
@@ -2700,11 +2738,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             onPressed: _loadLibs,
             icon: const Icon(Icons.refresh)),
       ]),
-      body: loading
+      body: loading && !_hasLoaded
           ? const LoadingView()
-          : err != null
+          : err != null && !_hasLoaded
               ? LoadErrorView.loadFailed(err!, onRetry: _loadLibs)
               : ListView(children: [
+                  if (warn != null) _warnBanner(),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
                     child: Text(
@@ -4484,6 +4523,14 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次的删除记录时，只挂这条顶部横幅。
+  /// 此前 catch 只写 `err`，`build` 是 `loading ? 转圈 : err != null ? 错误页 :
+  /// 列表` —— 已经看到记录后点右上刷新（或同步完成后自动刷新）网络一抖，
+  /// 整屏记录连同展开状态一起被错误页顶掉。与 `LibraryPage` /
+  /// `LibraryRankPage` / `RecommendPage` / `AuthorGridPage` 同一口径：
+  /// 有记录只挂 warn、不清 report、不置 err；空列表才走错误页。
+  String? warn;
+
   /// 作用域：空串＝不按单元库过滤。
   ///
   /// 节点名缺失时用 rel 的末段——走 `rel_path.lastRelName`（`\` 与 `/`
@@ -4645,8 +4692,10 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
+      // 已有记录时刷新不置 loading：列表保持挂载，不闪转圈、不丢已展开的分组。
+      if (report.items.isEmpty) loading = true;
       err = null;
+      warn = null;
     });
     // 读取链路：带库参数的正式地址 → 不带库参数 → 该连接上的首个库。
     // 旧记录为空时先确认是「服务端确实没有」还是「请求落到了别的库」，
@@ -4707,7 +4756,13 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
     if (!mounted) return;
     if (!anyOk) {
       setState(() {
-        err = lastErr == null ? '未配置服务器地址' : '$lastErr';
+        // 手里还有上次的记录：只挂 warn 横幅，不清 report、不置 err。
+        if (report.items.isNotEmpty) {
+          warn = '${failureLine('刷新', lastErr == null ? '未配置服务器地址' : '$lastErr')}'
+              '（显示的是上次结果）';
+        } else {
+          err = lastErr == null ? '未配置服务器地址' : '$lastErr';
+        }
         loading = false;
       });
       return;
@@ -5041,6 +5096,20 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
           : err != null
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
                     child: Row(children: [
@@ -6377,6 +6446,19 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
   String? err;
   int _seq = 0;
 
+  /// 刷新失败但手里已经有一份同步源清单时的顶部提示（不清列表）。
+  ///
+  /// 此前 `load()` 一进来就 `loading = true`、失败只写 `err`，而 `build` 是
+  /// `loading ? 转圈 : err != null ? 错误页 : 列表` —— 「立即同步全部同步源」
+  /// 结束后那次回调（`syncAllCollectionsFlow(onFinished: load)`，本页唯一的
+  /// 运行时重读入口）只要网络一抖，刚同步完的清单、默认星标与排序全部消失，
+  /// 只剩「加载失败」，而服务端设置其实没变。与 `LibraryPage` /
+  /// `SyncLogPanel` / 作者挂载页同一口径：有读数只挂 `warn`，空列表才走错误页。
+  String? warn;
+
+  /// 是否成功读到过至少一次同步源清单：决定失败时是错误页还是横幅。
+  bool _hasLoaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -6385,8 +6467,10 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
+      // 已有清单时重读不置 loading：列表保持挂载，不闪骨架、不丢滚动位置。
+      loading = !_hasLoaded;
       err = null;
+      warn = null;
     });
     try {
       final r = await http
@@ -6394,8 +6478,18 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
           .timeout(kTimeoutRead);
       throwIfHttpFailed(r.statusCode);
       _apply(jsonMapOf(r), setLoading: true);
+      _hasLoaded = true;
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里已有清单：只挂横幅，不清 cols、不置 err。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
+        });
+      }
     }
     if (mounted) setState(() => loading = false);
   }
@@ -6586,13 +6680,29 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
                     child: InlineSpinner())),
           ),
       ]),
-      body: loading
+      // 只拦首载（还没有任何清单）：刷新失败时 cols 仍在，列表不能被错误页替掉。
+      body: loading && !_hasLoaded
           ? const LoadingView()
           : err != null
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : cols.isEmpty
                   ? const Center(child: Text('没有同步源'))
                   : Column(children: [
+                      if (warn != null)
+                        Container(
+                          color: statusTint(kStatusWarn),
+                          padding:
+                              const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                          child: Row(children: [
+                            const Icon(Icons.warning_amber_rounded,
+                                size: 16, color: kStatusWarn),
+                            const SizedBox(width: 6),
+                            Expanded(
+                                child: Text(warn!,
+                                    style: const TextStyle(
+                                        fontSize: 11, color: kStatusWarn))),
+                          ]),
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                         child: Row(children: [
@@ -8004,6 +8114,14 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次条目时的提示（不清空列表）。
+  ///
+  /// 与 `LibraryPage` / `DeletedMonitorPage` / `RankPage` 同一口径：
+  /// 已有条目时点右上角刷新、或从「爬虫配置」返回触发的那次重载，
+  /// 网络一抖就把整屏换成「加载失败」，展开状态与滚动位置一起丢。
+  /// 空列表才走错误页。
+  String? warn;
+
   /// 本次载入的在线连接（`id → 连接`）：单元库条目的地址与鉴权从这里取。
   ///
   /// 此前条目页用 `cfg.baseFor/lib.headersFor`——绑定表只在首页聚合时建立，
@@ -8058,12 +8176,16 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
       err = null;
+      warn = null;
+      // 已有条目时只标记刷新：列表保持挂载，不闪骨架、不丢展开/滚动状态。
+      if (_sections.isEmpty) loading = true;
     });
     try {
-      crawlers.clear();
-      _crawlFailed.clear();
+      // 先写进局部表，全部取完再一次性提交：中途失败时页面上那份
+      // `crawlers` 仍是上次成功的结果，条目副标题不会闪成「脚本 0 个」。
+      final nextCrawlers = <String, Map<String, dynamic>>{};
+      final nextFailed = <String>{};
       final servers = await _liveServers();
       if (servers.isEmpty) throw Exception('未配置服务器');
       _serversById = {for (final s in servers) s.id: s};
@@ -8084,9 +8206,9 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
         if (p.libs.isNotEmpty) libsByServer[p.serverId] = p.libs;
         if (p.meta != null) metas.add(p.meta!);
         if (p.flags.isNotEmpty) flagsByServer[p.serverId] = p.flags;
-        crawlers.addAll(p.crawlers);
+        nextCrawlers.addAll(p.crawlers);
         for (final f in p.crawlFailed) {
-          _crawlFailed.add(crawlerConfigKey(p.serverId, f));
+          nextFailed.add(crawlerConfigKey(p.serverId, f));
         }
       }
 
@@ -8096,12 +8218,24 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       setState(() {
         _sections = sections;
         unitFlags = mergeCrawlerFlags(flagsByServer);
+        crawlers
+          ..clear()
+          ..addAll(nextCrawlers);
+        _crawlFailed
+          ..clear()
+          ..addAll(nextFailed);
         loading = false;
       });
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次条目：只挂 warn 横幅，不清 _sections、不置 err，
+          // 展开状态与滚动位置原地保留（与 LibraryPage 等页同口径）。
+          if (_sections.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -8471,11 +8605,25 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
             tooltip: kRefreshTooltip, onPressed: load, icon: const Icon(Icons.refresh)),
         const HomeAction(),
       ]),
-      body: loading
+      body: loading && _sections.isEmpty
           ? const LoadingView()
-          : err != null
-              ? LoadErrorView.loadFailed(err!)
+          : err != null && _sections.isEmpty
+              ? LoadErrorView.loadFailed(err!, onRetry: load)
               : ListView(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                     // L14 第二十二出口：这行摘要是本页三个计数的唯一读数
@@ -8508,6 +8656,20 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
   bool loading = true;
   bool saving = false;
   String? err;
+
+  /// 刷新失败但已经读到过配置时，只挂这条顶部横幅。
+  ///
+  /// 此前 `load()` 的 catch 只写 `err`，而 `build` 是
+  /// `err != null ? 错误页 : loading ? 骨架 : 表单` —— 保存成功后紧接着的
+  /// 那次重读（`save()` 末尾 `await load()`，也是本页唯一的运行时重读入口）
+  /// 只要网络一抖，整页配置表单就被「加载失败」顶掉：用户刚点完保存，
+  /// 服务端其实已经写入，界面却说加载失败，开关/频率/备注全部看不见。
+  /// 与 `LibraryPage` / `CrawlerConfigPage` 的同类页同一口径：已有配置只挂
+  /// `warn`，不清表单、不置 `err`；首屏失败仍走错误页。
+  String? warn;
+
+  /// 是否成功读到过至少一次配置：决定失败时是错误页还是横幅。
+  bool _hasLoaded = false;
   bool enabled = false;
   String schedule = '04:10';
   int intervalMin = 0;
@@ -8535,8 +8697,10 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
       err = null;
+      warn = null;
+      // 已有配置时重读不置 loading：表单保持挂载，不闪骨架、不丢已填内容。
+      if (!_hasLoaded) loading = true;
     });
     try {
       final r = await http
@@ -8552,11 +8716,22 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
         intervalMin = intOf(c['intervalMin']);
         note = '${c['note'] ?? ''}';
         scripts = UnitCrawlerScript.listFrom(j['scripts']);
+        _hasLoaded = true;
+        loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里已有配置：只挂横幅，不清表单、不置 err（与同类页同口径）。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（设置仍可编辑）';
+          } else {
+            err = errorText(e);
+          }
+          loading = false;
+        });
+      }
     }
-    if (mounted) setState(() => loading = false);
   }
 
   Future<void> save() async {
@@ -8601,11 +8776,27 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
             onPressed: saving ? null : save,
             child: Text(saving ? '保存中…' : '保存')),
       ]),
-      body: err != null
-          ? LoadErrorView.loadFailed(err!)
-          : loading
+      body: err != null && !_hasLoaded
+          ? LoadErrorView.loadFailed(err!, onRetry: load)
+          : loading && !_hasLoaded
               ? const LoadingView()
               : ListView(padding: const EdgeInsets.all(16), children: [
+                  if (warn != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                        TextButton(onPressed: load, child: const Text('重试')),
+                      ]),
+                    ),
                   Text('库根：${widget.lib['base']}',
                       style: kHintTextStyle),
                   const SizedBox(height: 10),
@@ -8682,6 +8873,18 @@ class _MaintenancePageState extends State<MaintenancePage> {
   bool loading = true;
   bool running = false;
   String? err;
+
+  /// 刷新/重扫失败但手里还有上次报告时的提示（不清空报告）。
+  ///
+  /// 深度巡检要逐个核对媒体文件，耗时以分钟计；此前 [load] 一进来就
+  /// 置 `loading = true`、catch 只写 `err`，而 `build` 是
+  /// `err != null ? 错误页 : loading ? 骨架 : 报告` —— 手里已有一份报告时点
+  /// 「重新深度巡检」或右上角刷新，网络一抖整页就换成「加载失败」，上次的
+  /// 读数（作品/同步源、缺失、失效明细）连同滚动位置一起丢，只能再跑一遍
+  /// 几分钟的巡检。同项目其它页（`LibraryPage` / `LibraryRankPage` /
+  /// `RecommendPage` / 作者总览）的口径是「保留上次结果 + 顶部 warn 横幅」；
+  /// 这里对齐同一口径：报告为空才走错误页。
+  String? warn;
   Map<String, dynamic> data = {};
   bool deepScan = false;
 
@@ -8701,11 +8904,16 @@ class _MaintenancePageState extends State<MaintenancePage> {
   }
 
   Future<void> load({bool deep = false}) async {
-    setState(() {
-      loading = true;
-      err = null;
-      if (deep) deepScan = true;
-    });
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        if (deep) deepScan = true;
+        // 已有上一次报告时刷新不置 loading：报告保持挂载，不闪骨架、
+        // 不丢滚动位置（重新深度巡检同样走这里）。
+        if (data.isEmpty) loading = true;
+      });
+    }
     try {
       final r = await http
           .get(Uri.parse(withQueryFlag('${_u('/api/maintenance')}', deep ? 'deep=1' : '')),
@@ -8715,7 +8923,17 @@ class _MaintenancePageState extends State<MaintenancePage> {
       throwIfApiFailed(r.statusCode, j);
       if (mounted) setState(() => data = j);
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里还有上次报告：只挂 warn 横幅，不清 data、不置 err，
+          // 读数与滚动位置原地保留。
+          if (data.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
+        });
+      }
     }
     if (mounted) setState(() => loading = false);
   }
@@ -8766,11 +8984,28 @@ class _MaintenancePageState extends State<MaintenancePage> {
             onPressed: () => load(),
             tooltip: '重新扫描'),
       ]),
-      body: err != null
-          ? LoadErrorView.loadFailed(err!)
-          : loading
+      // 只拦首载（还没有任何报告）：刷新/重扫失败时报告仍在，
+      // 不能把整页换成错误页。
+      body: err != null && data.isEmpty
+          ? LoadErrorView.loadFailed(err!, onRetry: load)
+          : loading && data.isEmpty
               ? const LoadingView()
               : ListView(padding: const EdgeInsets.all(16), children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   Row(children: [
                     Icon(ok ? Icons.check_circle : Icons.warning_amber,
                         color: ok ? kStatusOk : kStatusWarn),
@@ -9168,6 +9403,13 @@ class _RankPageState extends State<RankPage> {
   bool loading = true;
   String? err;
 
+  /// 刷新失败但手里还有上次榜单时的提示（不清空列表）。
+  ///
+  /// 与 `LibraryPage` / `LibraryRankPage` 同一口径：已有榜单时点刷新、
+  /// 切周期或从作者页返回触发的那次重载，网络一抖就把整屏换成「加载失败」，
+  /// 滚动位置一起丢。空列表才走错误页。
+  String? warn;
+
   /// 选中库的元数据是否正在读取。
   ///
   /// 空列表有两种原因：「这个库本期确实没有播放」和「还没算出它包含哪些
@@ -9239,7 +9481,17 @@ class _RankPageState extends State<RankPage> {
       _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
-    if (mounted) setState(() => err = null);
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        // 错误页点「重试」要回到加载态：`loading` 在失败分支已被置 false，
+        // 只清 `err` 会先落进空态闪一帧「本期没有播放记录」。
+        // 已有榜单时（顶部刷新 / 切周期）不置 loading：列表保持挂载，
+        // 不闪骨架、不丢滚动位置。
+        if (rows.isEmpty) loading = true;
+      });
+    }
     try {
       // 0.9.8：排行榜数据源改为全部基础库；分组筛选在本地按作者所属基础库收敛。
       // `lib=all` 的地址是激活连接、`cfg.headers` 却是当前库那条；两者
@@ -9261,7 +9513,13 @@ class _RankPageState extends State<RankPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
+          // 列表与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同口径）。
+          if (rows.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -9521,6 +9779,20 @@ class _RankPageState extends State<RankPage> {
                     style: const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
+        if (warn != null)
+          Container(
+            color: statusTint(kStatusWarn),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(children: [
+              const Icon(Icons.warning_amber_rounded,
+                  size: 16, color: kStatusWarn),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(warn!,
+                      style:
+                          const TextStyle(fontSize: 11, color: kStatusWarn))),
+            ]),
+          ),
         // owner 2026-12-03：「排行榜界面也要有筛选功能」。
         // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
         AuthorFilterBar(
@@ -9541,9 +9813,9 @@ class _RankPageState extends State<RankPage> {
                 if (mounted) _prefetchRankAvatars();
               });
             }
-            return loading
+            return loading && rows.isEmpty
               ? const LoadingView()
-              : err != null
+              : err != null && rows.isEmpty
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
                   : visible.isEmpty && metaLoading
                       ? const LoadingView()
@@ -10700,6 +10972,14 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   bool loading = true;
   String? err;
+
+  /// 刷新失败但手里还有上次作者列表时的提示（不清空网格）。
+  ///
+  /// owner 2026-12-10：作者总览已加载出卡片时点右上角刷新，网络一抖就把整屏
+  /// 换成「加载失败」，网格与滚动位置一起丢。同项目其它页（`LibraryPage` /
+  /// `LibraryRankPage` / `RecommendPage`）的口径是「保留上次结果 + 顶部 warn
+  /// 横幅」；这里对齐同一口径：网格为空才走错误页。
+  String? warn;
   bool syncing = false;
   // 当前库是否配置了爬虫脚本；没有脚本时禁用联网同步按钮。
   bool hasScripts = false;
@@ -11139,7 +11419,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       if (!quiet) {
         setState(() {
           err = null;
-          loading = true;
+          warn = null;
+          // 已有卡片时刷新不置 loading：网格保持挂载，不闪骨架、不丢滚动位置。
+          if (authors.isEmpty) loading = true;
         });
       } else if (err != null) {
         setState(() => err = null);
@@ -11400,7 +11682,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         // 静默刷新失败时保留现有列表，不打扰用户
         if (quiet) return;
         setState(() {
-          err = errorText(e);
+          // 手里还有上次作者列表：只挂 warn 横幅，不清 authors、不置 err，
+          // 网格与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
+          if (authors.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -11838,15 +12126,30 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         IconButton(
             tooltip: kRefreshTooltip, onPressed: load, icon: const Icon(Icons.refresh)),
       ]),
-      body: loading
+      // 只拦首载（还没有任何卡片）：刷新时网格保持挂载，不闪骨架、不丢滚动位置。
+      body: loading && authors.isEmpty
           // 作者总览的网格是 `kAuthorGrid`（150 / 间距 10 / 固定行高 170），
           // 骨架此前按作品网格（180 / 2 / 3:4）铺——加载完成时列数与行高
           // 一起变，整屏重排。骨架必须与被它盖住的那页同一份几何。
           ? const WorkGridSkeleton(
               count: 18, grid: kAuthorGrid, padding: kAuthorGridPagePadding)
-          : err != null
+          : err != null && authors.isEmpty
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   _queryBar(),
                   SizedBox(
                     height: 46,
@@ -18798,6 +19101,13 @@ class _RecommendPageState extends State<RecommendPage> {
   final Map<String, LibMeta> metas = {};
   bool loading = true;
   String? err;
+  /// 刷新失败但手里还有上次推荐时的提示（不清空列表）。
+  ///
+  /// owner 2026-12-09：已有推荐卡片时点右上角「换一批」或下拉刷新，网络一抖
+  /// 就把整屏换成「加载失败」，卡片与滚动位置一起丢。同项目其它页
+  /// （`LibraryPage` / `LibraryRankPage`）的口径是「保留上次结果 + 顶部 warn
+  /// 横幅」；这里对齐同一口径：空列表才走错误页。
+  String? warn;
   int batch = 0;
   // A2：无限续播状态。失败静默；空结果/连续重复则停止继续请求。
   bool _loadingMore = false;
@@ -18838,6 +19148,7 @@ class _RecommendPageState extends State<RecommendPage> {
     setState(() {
       loading = true;
       err = null;
+      warn = null;
     });
     _moreExhausted = false;
     _moreSeq = 0;
@@ -18883,7 +19194,13 @@ class _RecommendPageState extends State<RecommendPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次推荐：只挂 warn 横幅，不清 works、不置 err，
+          // 卡片与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
+          if (works.isNotEmpty) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
@@ -19140,11 +19457,26 @@ class _RecommendPageState extends State<RecommendPage> {
             tooltip: '换一批',
             onPressed: loading ? null : () => load(refresh: true)),
       ]),
-      body: loading
+      // 只拦首载（还没有任何卡片）：刷新时列表保持挂载，不闪骨架、不丢滚动位置。
+      body: loading && works.isEmpty
           ? const LoadingView()
-          : err != null
+          : err != null && works.isEmpty
               ? LoadErrorView.loadFailed(err!, onRetry: () => load(refresh: false))
               : Column(children: [
+                  if (warn != null)
+                    Container(
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                      ]),
+                    ),
                   // J11：推荐与总览/排行/搜索共用同一套作者筛选与状态
                   AuthorFilterBar(
                     filter: authorFilter.value,

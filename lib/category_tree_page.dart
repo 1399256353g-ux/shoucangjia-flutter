@@ -10,8 +10,10 @@ import 'category_tree.dart';
 import 'lib_names.dart';
 import 'library_tree.dart';
 import 'error_text.dart';
+import 'status_color.dart';
 import 'toast.dart';
 import 'loading_view.dart';
+import 'load_error_view.dart';
 import 'api_timeout.dart';
 import 'text_styles.dart';
 import 'text_numerals.dart';
@@ -51,6 +53,13 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
   bool renaming = false;
   String? err;
 
+  /// 刷新失败时的顶部提示（保留上次结果，不整屏顶掉）。
+  String? warn;
+
+  /// 是否成功读到过一次分类树。首屏失败仍走错误页；已经有一份读数时，
+  /// 后续刷新失败只挂 [warn]，不把目录树/展开状态一起清掉。
+  bool _hasLoaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -77,6 +86,12 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
   }
 
   Future<void> _load() async {
+    setState(() {
+      // 手里已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架。
+      loading = !_hasLoaded;
+      err = null;
+      warn = null;
+    });
     try {
       final r = await http
           .get(
@@ -92,6 +107,7 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
       if (!mounted) return;
       setState(() {
         tree = t;
+        _hasLoaded = true;
         loading = false;
         err = null;
       });
@@ -99,10 +115,31 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
       if (!mounted) return;
       setState(() {
         loading = false;
-        err = errorText(e);
+        if (_hasLoaded) {
+          // 重命名成功后那次自动重读（`_rename` 末尾 `await _load()`）或手动
+          // 刷新时网络一抖，已展开的分类树不该整屏消失——只提示一句，界面
+          // 继续显示上次读到的结果。
+          warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+        } else {
+          err = errorText(e);
+        }
       });
     }
   }
+
+  /// 顶部 warn 横幅：与 `LibraryPage` / `LibraryRankPage` / 文件结构页 /
+  /// 爬虫配置页同一套样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
+  Widget _warnBanner() => Container(
+        color: statusTint(kStatusWarn),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(warn!,
+                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
+        ]),
+      );
 
   Future<void> _rename(CategoryNode node) async {
     final ctl = TextEditingController(text: node.name);
@@ -213,6 +250,7 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
       ),
       body: Column(
         children: [
+          if (warn != null) _warnBanner(),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
             child: TextField(
@@ -241,13 +279,10 @@ class _CategoryTreePageState extends State<CategoryTreePage> {
   Widget _body(CategoryNode? node) {
     if (loading) return const LoadingView();
     if (node == null) {
-      return Center(
-          child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(err ?? '加载失败',
-            textAlign: TextAlign.center,
-            style: kHintTextStyle),
-      ));
+      // 只有首屏就失败（从未读到过树）才走到这里；重试入口此前缺失。
+      if (err != null) return LoadErrorView.loadFailed(err!, onRetry: _load);
+      return const Center(
+          child: Text('库根下没有分类或作者', style: kHintTextStyle));
     }
     if (node.children.isEmpty && node.authors.isEmpty) {
       return const Center(
