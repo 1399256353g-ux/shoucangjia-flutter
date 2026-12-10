@@ -2607,6 +2607,16 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   bool loading = true;
   String? err;
 
+  /// 读到过清单后，刷新失败不再把整页换成错误页。
+  ///
+  /// 本页是唯一能逐库改词条色的地方（媒体库 / 单元库 / 基础库三节 +
+  /// 「其它」节），点右上角刷新或从网络连接页返回触发的重读只要网络一抖，
+  /// 此前会把刚载入的库清单、展开状态、滚动位置一起顶掉，只剩「加载失败」，
+  /// 而服务端配色其实没变。与 `LibraryPage` / `DeletedMonitorPage` /
+  /// `MediaCrawlerSettingsPage` 同一口径：手里有读数时只挂 [warn]。
+  bool _hasLoaded = false;
+  String? warn;
+
   @override
   void initState() {
     super.initState();
@@ -2619,7 +2629,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   Future<void> _loadLibs() async {
-    if (mounted) setState(() => err = null);
+    if (mounted) {
+      setState(() {
+        err = null;
+        warn = null;
+        // 已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架。
+        loading = !_hasLoaded;
+      });
+    }
     try {
       final m = await LibMeta.load(cfg.lib);
       if (!mounted) return;
@@ -2673,17 +2690,38 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         otherBasics = [
           for (final u in otherUnits) ...u.basics
         ];
+        _hasLoaded = true;
         loading = false;
       });
     } catch (e) {
       if (mounted) {
         setState(() {
-          err = errorText(e);
+          // 手里还有上次清单：只挂 warn 横幅，不清 tops/units/basics、
+          // 不置 err；首屏失败仍是错误页 + 重试。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
           loading = false;
         });
       }
     }
   }
+
+  /// 顶部 warn 横幅：与 `LibraryPage` / `FolderStructurePage` / 作者挂载页
+  /// 同一套样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
+  Widget _warnBanner() => Container(
+        color: statusTint(kStatusWarn),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(warn!,
+                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
+        ]),
+      );
 
   /// 配色顺序：与卡片同源。此前这里是 `meta.unitOrder`（只含带基础库的
   /// 单元库），而卡片走的是注册表 `flattenUnits` 顺序——同一个单元库两边
@@ -2700,11 +2738,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             onPressed: _loadLibs,
             icon: const Icon(Icons.refresh)),
       ]),
-      body: loading
+      body: loading && !_hasLoaded
           ? const LoadingView()
-          : err != null
+          : err != null && !_hasLoaded
               ? LoadErrorView.loadFailed(err!, onRetry: _loadLibs)
               : ListView(children: [
+                  if (warn != null) _warnBanner(),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
                     child: Text(
