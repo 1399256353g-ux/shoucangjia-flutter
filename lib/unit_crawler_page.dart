@@ -65,6 +65,13 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
   UnitCrawlerConfig config = const UnitCrawlerConfig();
   List<UnitCrawlerScript> scripts = const [];
 
+  /// 刷新失败时的顶部提示（保留上次结果，不整屏顶掉）。
+  String? warn;
+
+  /// 是否成功读到过一次配置。首屏失败仍走错误页；已经有一份读数时，
+  /// 后续刷新失败只挂 [warn]，不把脚本列表/同步源/间隔设置一起清掉。
+  bool _hasLoaded = false;
+
   /// M7：服务端下发的运行记录（上次/下次/最近结果）。
   Map<String, dynamic> schedule = const {};
 
@@ -98,8 +105,10 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
+      // 手里已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架。
+      loading = !_hasLoaded;
       err = null;
+      warn = null;
     });
     try {
       final r = await _client
@@ -116,11 +125,22 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
         // 按钮回到「运行」而服务端其实还在跑。布尔解析统一走 json_num。
         running = boolOf(mapOrNull(j['running'])?['running']);
         schedule = mapOrNull(j['schedule']) ?? const <String, dynamic>{};
+        _hasLoaded = true;
+        loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (!mounted) return;
+      setState(() {
+        if (_hasLoaded) {
+          // 跑完爬虫后那次自动重载、或手动刷新时网络一抖，脚本列表与同步源
+          // 不该整屏消失——只提示一句，界面继续显示上次读到的配置。
+          warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+        } else {
+          err = errorText(e);
+        }
+        loading = false;
+      });
     }
-    if (mounted) setState(() => loading = false);
   }
 
   Future<void> save() async {
@@ -194,6 +214,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    if (warn != null) _warnBanner(),
                     // 标题已经写明是哪个单元库，这里只留一行「这个库在磁盘
                     // 上的绝对路径」。此前还有一行 `单元库：<相对路径>`，与
                     // 绝对路径说的是同一件事的两种坐标：相对路径要用户自己
@@ -367,6 +388,21 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
   }
 
   Widget _errorView() => LoadErrorView.loadFailed(err!, onRetry: load);
+
+  /// 顶部 warn 横幅：与 `LibraryPage` / `LibraryRankPage` / 作者挂载页同一套
+  /// 样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
+  Widget _warnBanner() => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        color: statusTint(kStatusWarn),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(warn!,
+                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
+        ]),
+      );
 
   Widget _capabilityBanner() {
     final ok = hasScript;
