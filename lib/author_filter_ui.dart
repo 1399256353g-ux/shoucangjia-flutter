@@ -201,37 +201,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     );
   }
 
-  /// 目录树入口：显示当前选择摘要，点击打开树面板。
-  Widget _libTreeTile() {
-    final parts = <String>[];
-    if (f.basics.isNotEmpty) parts.add('基础库 ${f.basics.length}');
-    if (f.units.isNotEmpty) parts.add('单元库 ${f.units.length}');
-    final summary = parts.isEmpty ? '全部' : parts.join(' · ');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest
-            .withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(8),
-        child: ListTile(
-          dense: true,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8)),
-          leading: const Icon(Icons.account_tree_outlined, size: 20),
-          title: const Text('媒体库 / 单元库 / 基础库',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          subtitle: Text(summary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              // 计数（基础库 2 · 单元库 1）走同一个等宽数字出口。
-              style: withTabularNumerals(const TextStyle(fontSize: 12))),
-          trailing: const Icon(Icons.chevron_right, size: 18),
-          onTap: _openTree,
-        ),
-      ),
-    );
-  }
-
   /// 由面板收到的选项构建「媒体库 → 单元库 → 基础库」树。
   List<LibTreeEntry> _buildTree() {
     if (widget.treeRoots.isNotEmpty) return widget.treeRoots;
@@ -281,37 +250,22 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     return roots;
   }
 
-  Future<void> _openTree() async {
-    final res = await showLibTreeSheet(
-      context: context,
-      mediaName: widget.mediaName,
-      roots: _buildTree(),
-      initialUnits: f.units,
-      initialBasics: f.basics,
-      count: (units, basics) {
-        final probe = f.copy()
-          ..units.clear()
-          ..units.addAll(units)
-          ..basics.clear()
-          ..basics.addAll(basics)
-          ..bigs.clear()
-          ..tops.clear();
-        return widget.count(probe);
-      },
-    );
-    if (res == null || !mounted) return;
-    setState(() {
-      f.units
-        ..clear()
-        ..addAll(res.units);
-      f.basics
-        ..clear()
-        ..addAll(res.basics);
-      // 媒体库/旧分组维度并入目录树后不再单独存在。
-      f.bigs.clear();
-      f.tops.clear();
-    });
-  }
+  /// 内联目录树：直接展开在本面板里，不再弹第二层。
+  Widget _libTreeInline() => LibTreeView(
+        roots: _buildTree(),
+        initialUnits: f.units,
+        initialBasics: f.basics,
+        onChanged: (units, basics) => setState(() {
+          f.units
+            ..clear()
+            ..addAll(units);
+          f.basics
+            ..clear()
+            ..addAll(basics);
+          f.bigs.clear();
+          f.tops.clear();
+        }),
+      );
 
   Widget _chip(String label, bool selected, VoidCallback onTap) {
     return FilterChip(
@@ -383,7 +337,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // owner 2026-12-10：「作者筛选也用目录树，因为同名文件夹
                   // 太多了，摊在一起不好找」。库维度统一收进目录树面板：
                   // 媒体库（库根）→ 单元库 → 基础库，展开着找。
-                  _libTreeTile(),
+                  _libTreeInline(),
                   _section('作者等级', gradeChips),
                   // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选……
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单

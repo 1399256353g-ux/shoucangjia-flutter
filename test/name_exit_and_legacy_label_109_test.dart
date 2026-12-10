@@ -216,7 +216,7 @@ void main() {
       final ui = _codeOnly(_code('lib/author_filter_ui.dart'));
       // owner 2026-12-10：库维度改用目录树，旧分组的 chip 分节不再出现；
       // 常量仍由摘要使用，改名只需一处。
-      expect(ui.contains('_libTreeTile()'), isTrue);
+      expect(ui.contains('_libTreeInline()'), isTrue);
       expect(ui.contains("_section('其他历史筛选'"), isFalse,
           reason: '字面量再写一遍就还会分叉');
     });

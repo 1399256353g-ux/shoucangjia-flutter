@@ -38,15 +38,10 @@ void main() {
       expect(tail.contains('fontSize: 13'), isTrue);
     });
 
-    // owner 2026-12-10：库维度改成目录树，分节标题右侧的「已选 N」不再存在；
-    // 选择摘要挪到目录树入口的副标题上，计数同样必须走等宽数字出口。
-    test('目录树入口的选择摘要同样经过唯一出口', () {
-      final hit = src.indexOf('parts.isEmpty ?');
-      expect(hit, greaterThan(0), reason: '目录树摘要写法变了，测试需同步更新');
-      final tail = src.substring(hit, (hit + 900).clamp(0, src.length));
-      expect(tail.contains('withTabularNumerals('), isTrue,
-          reason: '摘要里的计数没走 withTabularNumerals');
-      expect(tail.contains('fontSize: 12'), isTrue);
+    // owner 2026-12-10：库维度改为**内联**目录树（不再有摘要入口/二级面板）。
+    test('库维度走内联目录树', () {
+      expect(src.contains('LibTreeView('), isTrue);
+      expect(src.contains('_libTreeTile()'), isFalse);
     });
 
     test('本文件不得手写 fontFeatures（只允许经过唯一出口）', () {

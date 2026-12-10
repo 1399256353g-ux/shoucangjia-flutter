@@ -11,6 +11,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'lib_names.dart' show libEntryTitle;
+import 'text_styles.dart';
 import 'unit_library.dart';
 
 /// 由服务端结构树（`/api/nodes` → `UnitLibrary`）递归生成筛选树。
@@ -280,6 +281,135 @@ class _LibTreeSheetState extends State<_LibTreeSheet> {
         children: [
           for (final c in e.children) _nodeTile(c, depth + 1),
         ],
+      ),
+    );
+  }
+}
+
+/// 内联目录树（不再弹第二个面板）：直接嵌在筛选页里。
+///
+/// owner 2026-12-10：「不要做二级页面，所有筛选操作在一个页面完成」。
+class LibTreeView extends StatefulWidget {
+  final List<LibTreeEntry> roots;
+  final Set<String> initialUnits;
+  final Set<String> initialBasics;
+  final void Function(Set<String> units, Set<String> basics) onChanged;
+
+  const LibTreeView({
+    super.key,
+    required this.roots,
+    this.initialUnits = const <String>{},
+    this.initialBasics = const <String>{},
+    required this.onChanged,
+  });
+
+  @override
+  State<LibTreeView> createState() => _LibTreeViewState();
+}
+
+class _LibTreeViewState extends State<LibTreeView> {
+  late Set<String> _units = {...widget.initialUnits};
+  late Set<String> _basics = {...widget.initialBasics};
+
+  ({Set<String> units, Set<String> basics}) _subtree(LibTreeEntry e) {
+    final u = <String>{};
+    final b = <String>{};
+    void walk(LibTreeEntry n) {
+      if (n.isBasic) {
+        b.add(n.id);
+      } else {
+        u.add(n.id);
+        for (final c in n.children) {
+          walk(c);
+        }
+      }
+    }
+
+    walk(e);
+    return (units: u, basics: b);
+  }
+
+  bool _all(LibTreeEntry e) {
+    final s = _subtree(e);
+    if (s.basics.isNotEmpty) return s.basics.every(_basics.contains);
+    return s.units.every(_units.contains);
+  }
+
+  bool _partial(LibTreeEntry e) {
+    if (_all(e)) return false;
+    final s = _subtree(e);
+    return s.basics.any(_basics.contains) || s.units.any(_units.contains);
+  }
+
+  void _toggle(LibTreeEntry e) {
+    final s = _subtree(e);
+    setState(() {
+      if (_all(e)) {
+        _units.removeAll(s.units);
+        _basics.removeAll(s.basics);
+      } else {
+        _units.addAll(s.units);
+        _basics.addAll(s.basics);
+      }
+    });
+    widget.onChanged({..._units}, {..._basics});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.roots.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        child: Text('暂无可筛选的库信息', style: kHintTextStyle),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final r in widget.roots) _tile(r, 0),
+        const Divider(height: 20),
+      ],
+    );
+  }
+
+  Widget _tile(LibTreeEntry e, int depth) {
+    final cs = Theme.of(context).colorScheme;
+    final pad = EdgeInsets.only(left: depth * 16.0);
+    if (e.isBasic) {
+      return Padding(
+        padding: pad,
+        child: CheckboxListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.only(left: 0, right: 0),
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _basics.contains(e.id),
+          title: Text(libEntryTitle(e.id, e.name),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13)),
+          onChanged: (_) => _toggle(e),
+        ),
+      );
+    }
+    return Padding(
+      padding: pad,
+      child: ExpansionTile(
+        key: ValueKey('lib-tree-inline-${e.id}'),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.only(left: 0, right: 8),
+        childrenPadding: EdgeInsets.zero,
+        leading: Checkbox(
+          value: _all(e) ? true : (_partial(e) ? null : false),
+          tristate: true,
+          onChanged: (_) => _toggle(e),
+        ),
+        title: Text(libEntryTitle(e.id, e.name),
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: _all(e) ? cs.primary : null)),
+        children: [for (final c in e.children) _tile(c, depth + 1)],
       ),
     );
   }

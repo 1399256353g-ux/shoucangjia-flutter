@@ -129,28 +129,19 @@ void main() {
     ));
     await t.tap(find.text('open'));
     await t.pumpAndSettle();
-    // owner 2026-12-10：库维度改成目录树入口，不再有平铺的分组词条。
-    expect(find.text('媒体库 / 单元库 / 基础库'), findsOneWidget);
-    await t.tap(find.text('媒体库 / 单元库 / 基础库'));
-    await t.pumpAndSettle();
-    // 树里能看到单元库 T2；T1 同时是媒体库根名与单元库名。
+    // owner 2026-12-10：目录树改为**内联**展开（不再弹第二层），
+    // 打开筛选面板就能直接看到单元库/基础库。
     expect(find.text('T2'), findsOneWidget);
     expect(find.text('T1'), findsWidgets);
-    // 展开 T1，露出它的下级单元库 MID。
     await t.tap(find.text('T1').last);
     await t.pumpAndSettle();
     expect(find.text('MID'), findsOneWidget);
-    // 勾选最后一个复选框（MID 这一层），再应用两级面板。
     await t.tap(find.byType(Checkbox).last);
     await t.pumpAndSettle();
-    // 两层面板都叫「应用」：先点目录树那层（后压上来的，取 last），
-    // 关掉后再点作者筛选面板的（此时唯一）。
-    await t.tap(find.text('应用').last);
-    await t.pumpAndSettle();
+    // 只有一个面板了：直接应用。
     await t.tap(find.text('应用'));
     await t.pumpAndSettle();
     expect(out, isNotNull);
-    // 目录树选择生效：MID 进入了单元库集合。
     expect(out!.units, isNotEmpty);
   });
 }

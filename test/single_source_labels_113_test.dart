@@ -30,7 +30,7 @@ void main() {
       // 三个 levelName 平铺分节已不存在。这条断言防的是**写死字面量**，
       // 不是逼着面板保留三列；现在防的是「按媒体库分组」这件事本身。
       // owner 2026-12-10：分组改成目录树面板（媒体库 → 单元库 → 基础库）。
-      expect(ui.contains('_libTreeTile()'), isTrue,
+      expect(ui.contains('_libTreeInline()'), isTrue,
           reason: '筛选面板必须走目录树，不能退回平铺');
     });
 
