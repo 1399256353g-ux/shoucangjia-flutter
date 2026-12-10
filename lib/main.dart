@@ -6407,6 +6407,19 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
   String? err;
   int _seq = 0;
 
+  /// 刷新失败但手里已经有一份同步源清单时的顶部提示（不清列表）。
+  ///
+  /// 此前 `load()` 一进来就 `loading = true`、失败只写 `err`，而 `build` 是
+  /// `loading ? 转圈 : err != null ? 错误页 : 列表` —— 「立即同步全部同步源」
+  /// 结束后那次回调（`syncAllCollectionsFlow(onFinished: load)`，本页唯一的
+  /// 运行时重读入口）只要网络一抖，刚同步完的清单、默认星标与排序全部消失，
+  /// 只剩「加载失败」，而服务端设置其实没变。与 `LibraryPage` /
+  /// `SyncLogPanel` / 作者挂载页同一口径：有读数只挂 `warn`，空列表才走错误页。
+  String? warn;
+
+  /// 是否成功读到过至少一次同步源清单：决定失败时是错误页还是横幅。
+  bool _hasLoaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -6415,8 +6428,10 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
+      // 已有清单时重读不置 loading：列表保持挂载，不闪骨架、不丢滚动位置。
+      loading = !_hasLoaded;
       err = null;
+      warn = null;
     });
     try {
       final r = await http
@@ -6424,8 +6439,18 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
           .timeout(kTimeoutRead);
       throwIfHttpFailed(r.statusCode);
       _apply(jsonMapOf(r), setLoading: true);
+      _hasLoaded = true;
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里已有清单：只挂横幅，不清 cols、不置 err。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+          } else {
+            err = errorText(e);
+          }
+        });
+      }
     }
     if (mounted) setState(() => loading = false);
   }
@@ -6616,13 +6641,29 @@ class _CollectionAdminPageState extends State<CollectionAdminPage> {
                     child: InlineSpinner())),
           ),
       ]),
-      body: loading
+      // 只拦首载（还没有任何清单）：刷新失败时 cols 仍在，列表不能被错误页替掉。
+      body: loading && !_hasLoaded
           ? const LoadingView()
           : err != null
               ? LoadErrorView.loadFailed(err!, onRetry: load)
               : cols.isEmpty
                   ? const Center(child: Text('没有同步源'))
                   : Column(children: [
+                      if (warn != null)
+                        Container(
+                          color: statusTint(kStatusWarn),
+                          padding:
+                              const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                          child: Row(children: [
+                            const Icon(Icons.warning_amber_rounded,
+                                size: 16, color: kStatusWarn),
+                            const SizedBox(width: 6),
+                            Expanded(
+                                child: Text(warn!,
+                                    style: const TextStyle(
+                                        fontSize: 11, color: kStatusWarn))),
+                          ]),
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                         child: Row(children: [
