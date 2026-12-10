@@ -129,29 +129,28 @@ void main() {
     ));
     await t.tap(find.text('open'));
     await t.pumpAndSettle();
-    // owner 2026-11-29：媒体库名就是分组标题，不再有「媒体库 / 单元库」两级节名。
-    expect(find.text('媒体库'), findsNothing);
-    expect(find.text('单元库'), findsNothing);
-    // 每个媒体库一个分组标题；不再是可点选的 FilterChip。
-    expect(find.text('T1'), findsOneWidget);
-    expect(find.text('T2'), findsOneWidget);
-    expect(find.widgetWithText(FilterChip, 'T1'), findsNothing,
-        reason: '媒体库总筛选词条已被删除，标题不应再是 FilterChip');
-    // T1 排在 T2 之上（媒体库自己就是分组标题）。
-    final t1Y = t.getTopLeft(find.text('T1')).dy;
-    final t2Y = t.getTopLeft(find.text('T2')).dy;
-    expect(t1Y, lessThan(t2Y));
-    // 未展开时它下面的单元库收起。
-    expect(find.widgetWithText(FilterChip, 'MID'), findsNothing);
-    // 点标题 = 展开（不改变筛选状态）。
-    await t.tap(find.text('T1'));
+    // owner 2026-12-10：库维度改成目录树入口，不再有平铺的分组词条。
+    expect(find.text('媒体库 / 单元库 / 基础库'), findsOneWidget);
+    await t.tap(find.text('媒体库 / 单元库 / 基础库'));
     await t.pumpAndSettle();
-    expect(find.widgetWithText(FilterChip, 'MID'), findsOneWidget);
+    // 树里能看到单元库 T2；T1 同时是媒体库根名与单元库名。
+    expect(find.text('T2'), findsOneWidget);
+    expect(find.text('T1'), findsWidgets);
+    // 展开 T1，露出它的下级单元库 MID。
+    await t.tap(find.text('T1').last);
+    await t.pumpAndSettle();
+    expect(find.text('MID'), findsOneWidget);
+    // 勾选最后一个复选框（MID 这一层），再应用两级面板。
+    await t.tap(find.byType(Checkbox).last);
+    await t.pumpAndSettle();
+    // 两层面板都叫「应用」：先点目录树那层（后压上来的，取 last），
+    // 关掉后再点作者筛选面板的（此时唯一）。
+    await t.tap(find.text('应用').last);
+    await t.pumpAndSettle();
     await t.tap(find.text('应用'));
     await t.pumpAndSettle();
     expect(out, isNotNull);
-    // 展开/收起不产生筛选条件；媒体库维度已从面板移除。
-    expect(out!.tops, isEmpty);
-    expect(out!.isActive, isFalse);
+    // 目录树选择生效：MID 进入了单元库集合。
+    expect(out!.units, isNotEmpty);
   });
 }

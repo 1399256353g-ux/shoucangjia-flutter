@@ -17,7 +17,6 @@ import 'count_label.dart';
 
 import 'sync_ledger.dart';
 import 'error_text.dart';
-import 'status_color.dart';
 import 'text_numerals.dart';
 import 'toast.dart';
 import 'loading_view.dart';
@@ -53,17 +52,6 @@ class SyncLogPanelState extends State<SyncLogPanel> {
   String? err;
   bool retrying = false;
 
-  /// 是否已经成功读到过一轮日志。
-  ///
-  /// 刷新（右上角刷新键、设置保留天数后的重读、失败项重试后的重读）失败时，
-  /// 只有手里真的没有读数才该退回「读取失败」；已经铺开的轮次列表不该因为
-  /// 一次网络抖动整块消失——与 `LibraryPage` / 文件结构页 / 分类树页 / 作者
-  /// 挂载页同一口径。
-  bool _hasLoaded = false;
-
-  /// 刷新失败但手里已有日志时的顶部提示（不清空列表）。
-  String? warn;
-
   /// owner 2026-11-25：「日志在设置页上限显示 10 条，剩下的点展开按键才显示」。
   /// 默认只铺 10 条，其余收起来——日志是排查用的，不该占满整页。
   bool expanded = false;
@@ -91,12 +79,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
   }
 
   Future<void> load() async {
-    setState(() {
-      // 手里已有日志时不置 loading：刷新只是再读一遍，不能先把列表换成转圈。
-      loading = !_hasLoaded;
-      err = null;
-      warn = null;
-    });
+    if (mounted) setState(() => loading = true);
     try {
       final r = await _client
           .get(syncLogsUri(widget.base, lib: widget.libId, limit: widget.limit),
@@ -112,21 +95,14 @@ class SyncLogPanelState extends State<SyncLogPanel> {
       if (!mounted) return;
       setState(() {
         log = parseSyncLog(raw);
-        _hasLoaded = true;
         err = null;
         loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        err = errorText(e);
         loading = false;
-        if (_hasLoaded) {
-          // 已读到过日志：只提示一句，轮次列表保持原样（服务端账本没变，
-          // 变的只是这一次读取没成功）。
-          warn = '${failureLine('同步日志读取', errorText(e))}（显示的是上次结果）';
-        } else {
-          err = errorText(e);
-        }
       });
     }
   }
@@ -211,21 +187,6 @@ class SyncLogPanelState extends State<SyncLogPanel> {
             ),
           ]),
         ),
-        if (warn != null)
-          Container(
-            key: const ValueKey('sync-log-warn'),
-            color: statusTint(kStatusWarn),
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-            child: Row(children: [
-              const Icon(Icons.warning_amber_rounded,
-                  size: 15, color: kStatusWarn),
-              const SizedBox(width: 6),
-              Expanded(
-                  child: Text(warn!,
-                      style:
-                          const TextStyle(fontSize: 11, color: kStatusWarn))),
-            ]),
-          ),
         if (loading)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),

@@ -7,6 +7,8 @@ library;
 import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
+import 'lib_tree_filter.dart';
+import 'lib_names.dart' show libEntryTitle;
 import 'count_label.dart';
 import 'text_numerals.dart';
 import 'work_forms.dart';
@@ -169,7 +171,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
   /// 已选中的媒体库默认展开——否则选了却看不见。
   /// 显式的展开集合：默认空 = 全部收起。
   /// 只有用户点开、或该媒体库已有选中项时才在这里。
-  final Set<String> _expanded = <String>{};
 
   Widget _section(String title, List<Widget> chips) {
     if (chips.isEmpty) return const SizedBox.shrink();
@@ -190,121 +191,117 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     );
   }
 
-  /// 「媒体库 → 展开」式分节：标题行可点展开/收起，标题右侧显示已选计数。
-  ///
-  /// owner 2026-11-29：「媒体库下的细分筛选默认收纳到对应媒体库下面去，要用时展开」。
-  /// 标题行**只负责展开/收起**；选中这个媒体库本身由展开区里第一枚词条完成——
-  /// 标题行同时承担「选中」与「展开」两种改状态操作，一次点击就分不清用户想
-  /// 要哪一个（同一行两个跳转目标）。
-  Widget _groupSection({
-    required String title,
-    required String groupId,
-    required List<Widget> chips,
-    required int selected,
-  }) {
-    // 已选中的媒体库默认展开：否则在下拉里勾了它，它下面的细分仍是收起的，
-    // 用户会以为「勾了没生效」。展开状态只增不减（用户手动收起过就尊重收起）。
-    if (selected > 0) _expanded.add(groupId);
-    final open = _expanded.contains(groupId);
+  /// 目录树入口：显示当前选择摘要，点击打开树面板。
+  Widget _libTreeTile() {
+    final parts = <String>[];
+    if (f.basics.isNotEmpty) parts.add('基础库 ${f.basics.length}');
+    if (f.units.isNotEmpty) parts.add('单元库 ${f.units.length}');
+    final summary = parts.isEmpty ? '全部' : parts.join(' · ');
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            key: ValueKey('filter-group-$groupId'),
-            onTap: () => _toggle(() {
-              if (!_expanded.remove(groupId)) _expanded.add(groupId);
-            }),
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-              child: Row(children: [
-                Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w600)),
-                ),
-                if (selected > 0)
-                  Text('已选 $selected',
-                      style: withTabularNumerals(TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.primary))),
-              ]),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 4, 0),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              if (open) ...chips,
-            ]),
-          ),
-        ],
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest
+            .withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(8),
+        child: ListTile(
+          dense: true,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8)),
+          leading: const Icon(Icons.account_tree_outlined, size: 20),
+          title: const Text('媒体库 / 单元库 / 基础库',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          subtitle: Text(summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              // 计数（基础库 2 · 单元库 1）走同一个等宽数字出口。
+              style: withTabularNumerals(const TextStyle(fontSize: 12))),
+          trailing: const Icon(Icons.chevron_right, size: 18),
+          onTap: _openTree,
+        ),
       ),
     );
   }
-  /// 库维度分节：每个媒体库一块，其下排它的单元库与基础库。
-  ///
-  /// 挂载不跨库：基础库只归一个单元库、单元库只归一个媒体库。
-  /// 归不上去的单独收一档，不丢项、不猜。
-  List<Widget> _libSections() {
-    final topIds = {for (final t in widget.tops) t.id};
-    // 展开区里只放它下面的单元库/基础库；媒体库自身的词条在 _groupSection 里画
-    // （否则标题行与词条同名，两个块都不知道哪个是哪个）。
-    final byTop = <String, List<Widget>>{
-      for (final t in widget.tops) t.id: <Widget>[],
-    };
-    final selectedOf = <String, int>{};
-    final orphan = <Widget>[];
 
-    void put(String? owner, Widget chip, bool sel) {
-      if (owner == null || !topIds.contains(owner)) {
-        orphan.add(chip);
-        return;
-      }
-      byTop[owner]!.add(chip);
-      if (sel) selectedOf[owner] = (selectedOf[owner] ?? 0) + 1;
-    }
-
-    for (final u in widget.units) {
-      if (topIds.contains(u.id)) continue; // 媒体库自身已在展开区第一行
-      final sel = f.units.contains(u.id);
-      put(widget.unitTopOf[u.id],
-          _chip(u.name, sel, () => f.toggleUnit(u.id)), sel);
-    }
+  /// 由面板收到的选项构建「媒体库 → 单元库 → 基础库」树。
+  List<LibTreeEntry> _buildTree() {
+    final byUnit = <String, List<LibTreeEntry>>{};
     for (final b in widget.basics) {
-      // 归属链：基础库 → 单元库 → 媒体库。旧写法只看 `bigId`，而新服务端
-      // 不下发 `big_id`，基础库于是全部落到「未归属媒体库」。
       final unitId = widget.basicUnitOf[b.id] ??
           (b.bigId.isNotEmpty ? b.bigId : '');
-      final owner = unitId.isEmpty ? null : widget.unitTopOf[unitId];
-      final sel = f.basics.contains(b.id);
-      put(owner, _chip(b.name, sel, () => f.toggleBasic(b.id)), sel);
+      byUnit.putIfAbsent(unitId, () => <LibTreeEntry>[]).add(
+            LibTreeEntry(id: b.id, name: b.name, isBasic: true),
+          );
     }
-
-    final out = <Widget>[];
+    final unitEntries = <String, LibTreeEntry>{};
+    for (final u in widget.units) {
+      unitEntries[u.id] = LibTreeEntry(
+        id: u.id,
+        name: u.name,
+        children: sortedLibEntries(byUnit.remove(u.id) ?? const []),
+      );
+    }
+    // 没有对应单元库的基础库（旧数据）挂到「未归属」下，不丢项。
+    final leftoverBasics = <LibTreeEntry>[
+      for (final list in byUnit.values) ...list,
+    ];
+    final byTop = <String, List<LibTreeEntry>>{};
+    for (final e in unitEntries.values) {
+      final topId = widget.unitTopOf[e.id] ?? '';
+      byTop.putIfAbsent(topId, () => <LibTreeEntry>[]).add(e);
+    }
+    final roots = <LibTreeEntry>[];
     for (final t in widget.tops) {
-      // 计数只看展开区里真正可点的细分项（`tops` 词条已移除）。
-      final sel = selectedOf[t.id] ?? 0;
-      final chips = byTop[t.id]!;
-      out.add(_groupSection(
-        title: t.name,
-        groupId: t.id,
-        chips: chips,
-        selected: sel,
+      roots.add(LibTreeEntry(
+        id: t.id,
+        name: t.name,
+        children: sortedLibEntries(byTop.remove(t.id) ?? const []),
       ));
     }
-    if (orphan.isNotEmpty) {
-      out.add(_groupSection(
-        title: '未归属媒体库',
-        groupId: '__orphan__',
-        chips: orphan,
-        selected: 0,
-      ));
+    final rest = <LibTreeEntry>[
+      for (final list in byTop.values) ...list,
+      ...leftoverBasics,
+    ];
+    if (rest.isNotEmpty) {
+      roots.add(LibTreeEntry(
+          id: '__orphan__',
+          name: '未归属媒体库',
+          children: sortedLibEntries(rest)));
     }
-    return out;
+    return roots;
+  }
+
+  Future<void> _openTree() async {
+    final res = await showLibTreeSheet(
+      context: context,
+      mediaName: widget.tops.isEmpty
+          ? '媒体库'
+          : libEntryTitle(widget.tops.first.id, widget.tops.first.name),
+      roots: _buildTree(),
+      initialUnits: f.units,
+      initialBasics: f.basics,
+      count: (units, basics) {
+        final probe = f.copy()
+          ..units.clear()
+          ..units.addAll(units)
+          ..basics.clear()
+          ..basics.addAll(basics)
+          ..bigs.clear()
+          ..tops.clear();
+        return widget.count(probe);
+      },
+    );
+    if (res == null || !mounted) return;
+    setState(() {
+      f.units
+        ..clear()
+        ..addAll(res.units);
+      f.basics
+        ..clear()
+        ..addAll(res.basics);
+      // 媒体库/旧分组维度并入目录树后不再单独存在。
+      f.bigs.clear();
+      f.tops.clear();
+    });
   }
 
   Widget _chip(String label, bool selected, VoidCallback onTap) {
@@ -323,12 +320,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     final matched = widget.count(f);
 
     // P3：顶级节点作为一级筛选（在单元库之前），点它即收敛整棵子树。
-    final bigChips = [
-      for (final b in widget.bigs)
-        // 已被单元库维度接管的旧分组不再画一次（同一个节点两个词条）。
-        if (!_takenOver.contains(b.id))
-          _chip(b.name, f.bigs.contains(b.id), () => f.toggleBig(b.id)),
-    ];
     final gradeChips = [
       for (final g in widget.grades)
         _chip(g, f.grades.contains(g), () => f.toggleGrade(g)),
@@ -380,10 +371,10 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 现在按媒体库分组是**唯一**的展示方式：基础库只在它所属
                   // 媒体库的展开区里出现一次。只有归不到任何媒体库的
                   // （`_libSections` 里的「未归属」组已经包含）才在那里出现。
-                  ..._libSections(),
-                  // 旧 `big_id` 分组已并入单元库维度；只有搬不动的历史选择
-                  // （节点已不在树里）还会出现在这里，标题写明它是什么。
-                  _section(kLegacyFilterLabel, bigChips),
+                  // owner 2026-12-10：「作者筛选也用目录树，因为同名文件夹
+                  // 太多了，摊在一起不好找」。库维度统一收进目录树面板：
+                  // 媒体库（库根）→ 单元库 → 基础库，展开着找。
+                  _libTreeTile(),
                   _section('作者等级', gradeChips),
                   // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选……
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单

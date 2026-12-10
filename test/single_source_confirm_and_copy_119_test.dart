@@ -111,6 +111,7 @@ void main() {
       //     明确列在白名单里并写明理由——它们不是同一个东西。
       const customAllowed = <String>{
         'lib/author_filter_ui.dart', // 底部筛选面板的「取消/应用」，不是确认框
+        'lib/lib_tree_filter.dart', // 目录树筛选面板的「取消/应用」，同上
         'lib/cover_crop_page.dart', // 裁切遮罩上的白字按钮，自绘叠层
         'lib/author_mount_sheet.dart', // 多选组成员（StatefulBuilder + 文件选择器）
         'lib/basic_lib_page.dart', // 新建作者（输入框 + 多库勾选）

@@ -29,8 +29,9 @@ void main() {
       // owner 2026-11-29：面板改成「每个媒体库一块、标题行可展开」，
       // 三个 levelName 平铺分节已不存在。这条断言防的是**写死字面量**，
       // 不是逼着面板保留三列；现在防的是「按媒体库分组」这件事本身。
-      expect(ui.contains('_libSections()'), isTrue,
-          reason: '筛选面板必须按媒体库分组，不能退回平铺');
+      // owner 2026-12-10：分组改成目录树面板（媒体库 → 单元库 → 基础库）。
+      expect(ui.contains('_libTreeTile()'), isTrue,
+          reason: '筛选面板必须走目录树，不能退回平铺');
     });
 
     test('首页标题与「N 个」计数同源', () {

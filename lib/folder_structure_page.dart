@@ -13,7 +13,6 @@ import 'home_action.dart';
 import 'rel_path.dart';
 import 'top_node.dart';
 import 'error_text.dart';
-import 'status_color.dart';
 import 'load_error_view.dart';
 import 'confirm_dialog.dart';
 import 'toast.dart';
@@ -227,13 +226,6 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
   bool saving = false;
   String? err;
 
-  /// 刷新失败时的顶部提示（保留上次结果，不整屏顶掉）。
-  String? warn;
-
-  /// 是否成功读到过一次目录树。首屏失败仍走错误页；已经有一份读数时，
-  /// 后续刷新失败只挂 [warn]，不把手里这份替换掉。
-  bool _hasLoaded = false;
-
   /// 接口可能直接给出的「是否基础库」字段名。
   static const List<String> _basicFlagKeys = <String>[
     'basic',
@@ -314,9 +306,6 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
       rows = const [];
       topName = '';
       topRel = '';
-      // 已清空目录树，此时再刷新失败不能挂 warn 显示空列表：
-      // 让 `_load` 回到首屏口径（骨架 → 失败则错误页）。
-      _hasLoaded = false;
     });
     await _load();
   }
@@ -353,11 +342,8 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
 
   Future<void> _load() async {
     setState(() {
-      // 手里已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架
-      // （骨架会把已展开的分组、滚动位置一起清空）。
-      loading = !_hasLoaded;
+      loading = true;
       err = null;
-      warn = null;
     });
     try {
       final rs = await Future.wait<Object?>([
@@ -402,38 +388,15 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
       _openSections.clear();
       _initSections();
       if (!mounted) return;
-      setState(() {
-        _hasLoaded = true;
-        loading = false;
-      });
+      setState(() => loading = false);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         loading = false;
-        if (_hasLoaded) {
-          // 失败时保留上次的目录树：刷新抖一下不能让用户重看空页面，
-          // 更不能把手上那份勾选状态连根拔掉。
-          warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
-        } else {
-          err = errorText(e);
-        }
+        err = errorText(e);
       });
     }
   }
-
-  /// 顶部 warn 横幅：与 `LibraryPage` / `LibraryRankPage` / 作者挂载页同一套
-  /// 样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
-  Widget _warnBanner() => Container(
-        color: statusTint(kStatusWarn),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Row(children: [
-          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
-          const SizedBox(width: 6),
-          Expanded(
-              child: Text(warn!,
-                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
-        ]),
-      );
 
   /// 读取 `/api/libraries.json` 的基础库 rel 集合；失败不影响主流程。
   /// 失败返回 `null`（与「读到了但一个都没有」区分）：只有真读到注册表时，
@@ -862,7 +825,6 @@ class _FolderStructurePageState extends State<FolderStructurePage> {
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 24),
                     children: [
-                      if (warn != null) _warnBanner(),
                       Container(
                         margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
                         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),

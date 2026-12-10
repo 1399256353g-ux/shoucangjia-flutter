@@ -35,7 +35,6 @@ import 'text_styles.dart';
 import 'toast.dart';
 import 'ui_copy.dart';
 import 'split_libs_dialog.dart';
-import 'status_color.dart';
 import 'unit_author_groups.dart';
 import 'unit_author_post.dart';
 import 'unit_library.dart';
@@ -64,13 +63,6 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
   bool loading = true;
   bool busy = false;
   String? err;
-
-  /// 刷新失败时的顶部提示（保留上次结果，不整屏顶掉）。
-  String? warn;
-
-  /// 是否成功读到过一次分组表。首屏失败仍走错误页；已经有一份读数时，
-  /// 后续刷新失败只挂 [warn]，不把手里这份替换掉。
-  bool _hasLoaded = false;
 
   /// 基础库里要建目录的那些（勾选）。
   final Set<String> _pickedBasics = <String>{};
@@ -102,11 +94,8 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
   /// 那两个请求也一起删了——少两次往返，页面开屏更快。
   Future<void> load() async {
     setState(() {
-      // 手里已有读数时不置 loading：刷新只是再读一遍，不能让整页先退回骨架
-      // （骨架会把勾选、滚动位置一起清空）。
-      loading = !_hasLoaded;
+      loading = true;
       err = null;
-      warn = null;
     });
     if (_unitRel.trim().isEmpty) {
       setState(() {
@@ -125,20 +114,13 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
       if (!mounted) return;
       setState(() {
         state = UnitAuthorGroupsState.fromJson(g);
-        _hasLoaded = true;
         loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         loading = false;
-        if (_hasLoaded) {
-          // 失败时保留上次的分组表：合并组是逐库核对出来的，重新拉一次要等
-          // 一轮往返，抖一下就让用户重看空页面。
-          warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
-        } else {
-          err = errorText(e);
-        }
+        err = errorText(e);
       });
     }
   }
@@ -391,7 +373,6 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
       children: [
-        if (warn != null) _warnBanner(),
         _sectionTitle('选基础库'),
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -443,20 +424,6 @@ class _UnitAuthorMountPageState extends State<UnitAuthorMountPage> {
       ],
     );
   }
-
-  /// 顶部 warn 横幅：与 `LibraryPage` / `LibraryRankPage` / 删除监测页同一套
-  /// 样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
-  Widget _warnBanner() => Container(
-        color: statusTint(kStatusWarn),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Row(children: [
-          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
-          const SizedBox(width: 6),
-          Expanded(
-              child: Text(warn!,
-                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
-        ]),
-      );
 
   // L14：分组标题带计数（「跨基础库合并 N」「同名自动合并 N」），
   // 拆出一组就少一个、钉住一个就少一个，位数一变标题右端就跟着动。

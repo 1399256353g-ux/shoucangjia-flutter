@@ -115,7 +115,8 @@ void main() {
       expect(ui.contains('Set<String> _takenOver = const <String>{};'), isTrue);
       // 循环条件里不再建集合（旧写法 O(n²) 且第二份判定）。
       expect(ui.contains('{for (final u in widget.units) u.id}.contains('), isFalse);
-      expect(RegExp(r'_takenOver\.contains\(').allMatches(ui).length, 2);
+      // 画 chip 的分支已随目录树移除，只剩「迁移历史 bigs」这一处使用。
+      expect(RegExp(r'_takenOver\.contains\(').allMatches(ui).length, 1);
       // 集合只在 initState / didUpdateWidget 两处重算（一个入口函数）。
       expect(RegExp(r'_takenOver = _unitIds\(\);').allMatches(ui).length, 2);
     });
