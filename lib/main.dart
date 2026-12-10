@@ -8576,6 +8576,20 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
   bool loading = true;
   bool saving = false;
   String? err;
+
+  /// 刷新失败但已经读到过配置时，只挂这条顶部横幅。
+  ///
+  /// 此前 `load()` 的 catch 只写 `err`，而 `build` 是
+  /// `err != null ? 错误页 : loading ? 骨架 : 表单` —— 保存成功后紧接着的
+  /// 那次重读（`save()` 末尾 `await load()`，也是本页唯一的运行时重读入口）
+  /// 只要网络一抖，整页配置表单就被「加载失败」顶掉：用户刚点完保存，
+  /// 服务端其实已经写入，界面却说加载失败，开关/频率/备注全部看不见。
+  /// 与 `LibraryPage` / `CrawlerConfigPage` 的同类页同一口径：已有配置只挂
+  /// `warn`，不清表单、不置 `err`；首屏失败仍走错误页。
+  String? warn;
+
+  /// 是否成功读到过至少一次配置：决定失败时是错误页还是横幅。
+  bool _hasLoaded = false;
   bool enabled = false;
   String schedule = '04:10';
   int intervalMin = 0;
@@ -8603,8 +8617,10 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
 
   Future<void> load() async {
     setState(() {
-      loading = true;
       err = null;
+      warn = null;
+      // 已有配置时重读不置 loading：表单保持挂载，不闪骨架、不丢已填内容。
+      if (!_hasLoaded) loading = true;
     });
     try {
       final r = await http
@@ -8620,11 +8636,22 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
         intervalMin = intOf(c['intervalMin']);
         note = '${c['note'] ?? ''}';
         scripts = UnitCrawlerScript.listFrom(j['scripts']);
+        _hasLoaded = true;
+        loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() => err = errorText(e));
+      if (mounted) {
+        setState(() {
+          // 手里已有配置：只挂横幅，不清表单、不置 err（与同类页同口径）。
+          if (_hasLoaded) {
+            warn = '${failureLine('刷新', errorText(e))}（设置仍可编辑）';
+          } else {
+            err = errorText(e);
+          }
+          loading = false;
+        });
+      }
     }
-    if (mounted) setState(() => loading = false);
   }
 
   Future<void> save() async {
@@ -8669,11 +8696,27 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
             onPressed: saving ? null : save,
             child: Text(saving ? '保存中…' : '保存')),
       ]),
-      body: err != null
-          ? LoadErrorView.loadFailed(err!)
-          : loading
+      body: err != null && !_hasLoaded
+          ? LoadErrorView.loadFailed(err!, onRetry: load)
+          : loading && !_hasLoaded
               ? const LoadingView()
               : ListView(padding: const EdgeInsets.all(16), children: [
+                  if (warn != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      color: statusTint(kStatusWarn),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 16, color: kStatusWarn),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(warn!,
+                                style: const TextStyle(
+                                    fontSize: 11, color: kStatusWarn))),
+                        TextButton(onPressed: load, child: const Text('重试')),
+                      ]),
+                    ),
                   Text('库根：${widget.lib['base']}',
                       style: kHintTextStyle),
                   const SizedBox(height: 10),
