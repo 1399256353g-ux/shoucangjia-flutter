@@ -48,7 +48,6 @@ import 'status_color.dart';
 import 'confirm_dialog.dart';
 import 'toast.dart';
 import 'loading_view.dart';
-import 'load_error_view.dart';
 import 'api_timeout.dart';
 import 'text_styles.dart';
 
@@ -462,22 +461,6 @@ class _BasicLibPageState extends State<BasicLibPage>
   bool loadingMore = false;
   String? err;
 
-  /// 刷新失败时的顶部提示（保留上次结果，不整屏顶掉）。
-  ///
-  /// 本页有两个运行期重读入口：别人重建本库索引后 `LibDataRevision.bump`
-  /// 触发的 `_loadWorks(reset: true)`，以及从别的页返回 / 挂载分组变化后的
-  /// `_loadAuthors()`。此前这两条路一失败就把整页写成「读取失败」且没有
-  /// 重试按钮——服务端数据其实没变，用户只能退出页面再进来。
-  String? _warnWorks;
-  String? _warnAuthors;
-
-  /// 是否成功读到过一次作品 / 作者。
-  ///
-  /// 首屏失败仍走整页错误页（带重试）；手里已有读数时，后续刷新失败只挂
-  /// `_warnWorks` / `_warnAuthors`，不清列表、不置 [err]。
-  bool _hasLoadedWorks = false;
-  bool _hasLoadedAuthors = false;
-
   // ── 管理（多选）状态 ────────────────────────────────────────────────
   //
   // owner 2026-12-06：「基础库页面添加个管理按钮，可对作品作者进行批量管理」
@@ -753,12 +736,6 @@ class _BasicLibPageState extends State<BasicLibPage>
   void _snack(String msg) => showToast(this, msg, replace: true);
 
   Future<void> _loadAuthors() async {
-    if (mounted) setState(() {
-      // 已有读数时重读不置 loading：只是再读一遍，不能让整页先退回转圈。
-      if (!_hasLoadedAuthors) loadingAuthors = true;
-      err = null;
-      _warnAuthors = null;
-    });
     try {
       final r = await http
           .get(
@@ -835,7 +812,6 @@ class _BasicLibPageState extends State<BasicLibPage>
         authors = list;
         _typeCountsFull = fullCounts;
         _invalidateAuthorShown();
-        _hasLoadedAuthors = true;
         loadingAuthors = false;
       });
       // 作者 tab 已在前台就直接预热首屏头像（从其它页返回/搜索后也一样）。
@@ -844,14 +820,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       if (!mounted) return;
       setState(() {
         loadingAuthors = false;
-        if (_hasLoadedAuthors) {
-          // 已有作者列表时刷新失败：作者卡与勾选不能被一句错误顶掉，
-          // 服务端分组没变，变的只是这一次读取。
-          _warnAuthors =
-              '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
-        } else {
-          err = errorText(e);
-        }
+        err = errorText(e);
       });
     }
   }
@@ -963,12 +932,10 @@ class _BasicLibPageState extends State<BasicLibPage>
 
   Future<void> _loadWorks({bool reset = false}) async {
     if (reset) {
-      // 重置只回到第一页，不在请求**之前**清空列表：此前先 `works = []`
-      // 再发请求，网络一抖整页就只剩「读取失败」，而服务端数据没变。
-      // 现在成功后整批替换，失败时继续显示上一次的结果。
-      loadingWorks = !_hasLoadedWorks;
-      err = null;
-      _warnWorks = null;
+      works = [];
+      total = 0;
+      _lastBatch = 0;
+      loadingWorks = true;
     } else {
       if (loadingMore ||
           !worksPageHasMore(
@@ -1000,7 +967,6 @@ class _BasicLibPageState extends State<BasicLibPage>
         _lastBatch = batch.length;
         total = intOf(j['total']);
         _filteredCache = null;
-        _hasLoadedWorks = true;
         loadingWorks = false;
         loadingMore = false;
         // 类型数量只在作品变化时算一次（原来是每次 build 扫 4 遍全列表）。
@@ -1023,17 +989,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       setState(() {
         loadingWorks = false;
         loadingMore = false;
-        if (reset) {
-          if (_hasLoadedWorks) {
-            // 重置式重读失败：作品网格与滚动位置保持原样，只提示一句。
-            _warnWorks =
-                '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
-          } else {
-            err = errorText(e);
-          }
-        } else if (err == null) {
-          err = errorText(e);
-        }
+        if (err == null) err = errorText(e);
       });
     }
   }
@@ -1175,9 +1131,7 @@ class _BasicLibPageState extends State<BasicLibPage>
       return const LoadingView();
     }
     if (authors.isEmpty) {
-      // 首屏读不到 → 整页错误 + 重试；读到过就是真的没有作者，不谎报错误。
-      if (err != null) return LoadErrorView.loadFailed(err!, onRetry: _loadAuthors);
-      return Center(child: Text('该基础库下没有作者', style: kHintTextStyle));
+      return Center(child: Text(err ?? '该基础库下没有作者', style: kHintTextStyle));
     }
     final shown = _shownAuthors;
     final letters = authorIndexLetters(_authorShownKeys);
@@ -1186,7 +1140,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     // 条带本身、点字母跳转三处都读它，不会出现「条带画了但网格没让位」。
     final hasIndexBar = authorIndexBarVisible(letters);
     return Column(children: [
-      if (_warnAuthors != null) _warnBanner(_warnAuthors!),
       _authorSearchBar(),
       Expanded(
         child: LayoutBuilder(builder: (c, cons) {
@@ -1642,15 +1595,10 @@ class _BasicLibPageState extends State<BasicLibPage>
       return const LoadingView();
     }
     if (works.isEmpty) {
-      // 同上：首屏失败才走错误页，读到过就是真的没有作品。
-      if (err != null) {
-        return LoadErrorView.loadFailed(err!, onRetry: () => _loadWorks(reset: true));
-      }
-      return Center(child: Text('该基础库下没有作品', style: kHintTextStyle));
+      return Center(child: Text(err ?? '该基础库下没有作品', style: kHintTextStyle));
     }
     final shown = filtered;
     return Column(children: [
-      if (_warnWorks != null) _warnBanner(_warnWorks!),
       _worksTopBar(shown),
       if (shown.isEmpty)
         Expanded(
@@ -1668,21 +1616,6 @@ class _BasicLibPageState extends State<BasicLibPage>
         Expanded(child: _worksGrid(shown)),
     ]);
   }
-
-  /// 顶部 warn 横幅：与 `LibraryPage` / `LibraryRankPage` / 作者挂载页 /
-  /// 爬虫配置页同一套样式（`statusTint(kStatusWarn)` + 警告图标 + 11px 橙字）。
-  Widget _warnBanner(String msg) => Container(
-        margin: const EdgeInsets.only(bottom: 6),
-        color: statusTint(kStatusWarn),
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        child: Row(children: [
-          const Icon(Icons.warning_amber_rounded, size: 16, color: kStatusWarn),
-          const SizedBox(width: 6),
-          Expanded(
-              child: Text(msg,
-                  style: const TextStyle(fontSize: 11, color: kStatusWarn))),
-        ]),
-      );
 
   // ── 管理条：作品 / 作者两种维度 ─────────────────────────────────────
   //

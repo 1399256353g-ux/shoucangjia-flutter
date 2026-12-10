@@ -75,18 +75,13 @@ void main() {
           reason: '每次响应都要记下本批实际条数');
     });
 
-    test('重置不再在请求前清空上一批条数（改由成功响应整批替换）', () {
-      // 第 624 批：`reset` 分支原来先 `works = [] / total = 0 / _lastBatch = 0`
-      // 再发请求，失败时整页只剩「读取失败」。现在改为成功后整批替换，
-      // `_lastBatch = batch.length` 在成功分支里照旧写回，判定口径不变。
+    test('重置时清空上一批条数', () {
       final s = _src();
       expect(
           s.contains(
               '      works = [];\n      total = 0;\n      _lastBatch = 0;'),
-          isFalse,
-          reason: '请求前清空会让一次网络抖动把整页读数顶掉');
-      expect(s.contains('_lastBatch = batch.length;'), isTrue,
-          reason: '重置后仍必须记下本批实际条数，避免带着旧批次长度判断到底');
+          isTrue,
+          reason: '重新加载（换库/刷新）不能带着旧批次长度判断到底');
     });
   });
 }

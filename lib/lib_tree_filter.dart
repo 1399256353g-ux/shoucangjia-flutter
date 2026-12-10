@@ -11,6 +11,26 @@ library;
 import 'package:flutter/material.dart';
 
 import 'lib_names.dart' show libEntryTitle;
+import 'unit_library.dart';
+
+/// 由服务端结构树（`/api/nodes` → `UnitLibrary`）递归生成筛选树。
+///
+/// owner 2026-12-10：「目录树不符合文件结构里的设置」——筛选树必须和
+/// 文件结构设置里那棵树同源，而不是按 tops/units/basics 三张平表重新猜层级。
+/// `UnitLibrary.basics` 是该层直接挂的基础库，`children` 是下级单元库，
+/// 顺序与结构页一致。
+LibTreeEntry libTreeFromUnit(UnitLibrary u) {
+  final kids = <LibTreeEntry>[
+    for (final c in u.children) libTreeFromUnit(c),
+    for (final b in u.basics)
+      LibTreeEntry(id: b.id, name: b.name, isBasic: true),
+  ];
+  return LibTreeEntry(
+    id: u.id,
+    name: u.name,
+    children: sortedLibEntries(kids),
+  );
+}
 
 /// 按显示名排序树节点（同名按 id，保证稳定）。
 List<LibTreeEntry> sortedLibEntries(List<LibTreeEntry> list,

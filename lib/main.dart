@@ -97,6 +97,7 @@ import 'cover_badges.dart';
 import 'decode_fallback.dart';
 import 'home_action.dart';
 import 'lib_names.dart';
+import 'lib_tree_filter.dart';
 import 'registry_lib_id.dart';
 import 'level_names.dart';
 import 'basic_lib.dart';
@@ -1253,6 +1254,27 @@ class LibMeta {
 /// 各写了一份，**字节完全相同**。四张表的合并规则（`bigNames` 同名取谁、
 /// 单元库名先问哪份 meta）只该有一条：改一处而漏另一处时，两个页面的
 /// 筛选面板就会对同一份数据给出不同名字，而两边各自都「汇总成功」。
+/// 目录树筛选的结构根：直接把每份 meta 的「媒体库（库根）」子树转成筛选树。
+///
+/// 与「文件结构设置」同源（`/api/nodes` → `UnitLibrary`），不做二次分组。
+List<LibTreeEntry> libTreeRootsOf(Iterable<LibMeta> ms) {
+  final out = <LibTreeEntry>[];
+  for (final m in ms) {
+    for (final t in m.tops) {
+      out.add(libTreeFromUnit(t));
+    }
+  }
+  return out;
+}
+
+/// 媒体库（库根）显示名：取第一份有名字的 meta。
+String libMediaNameOf(Iterable<LibMeta> ms) {
+  for (final m in ms) {
+    if (m.topName.trim().isNotEmpty) return m.topName;
+  }
+  return '媒体库';
+}
+
 AuthorFilterOptions authorFilterOptionsOfMetas(List<LibMeta> ms) =>
     authorFilterOptionsFrom(
       basics: [for (final m in ms) ...m.filterBasics],
@@ -9607,6 +9629,8 @@ class _RankPageState extends State<RankPage> {
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
+      treeRoots: libTreeRootsOf(metas.values),
+      mediaName: libMediaNameOf(metas.values),
       count: (f) =>
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
     );
@@ -9923,6 +9947,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 空串＝不筛；两个下拉互斥（选单元库会收敛到它所属媒体库）。
   String filterTop = '';
   String filterUnit = '';
+
+  /// 结构树（`/api/nodes`）来源：库排行的目录树筛选要用它。
+  LibMeta? _libMeta;
   String filterBasic = '';
 
   /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
@@ -10261,98 +10288,32 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     );
   }
 
-  /// 目录树筛选面板：媒体库（库根）→ 单元库 → 基础库，单选。
+  /// 目录树筛选：与作者/推荐/搜索用同一个组件（`showLibTreeSheet`），
+  /// 树体来自 `/api/nodes` 的结构（与文件结构设置同源）。
   Future<void> _showTreeFilter() async {
-    // 单元库 → 它的基础库行；按显示名排序。
-    final units = <String, List<LibraryRankRow>>{};
-    for (final r in rows) {
-      if (r.unitId.isEmpty) continue;
-      units.putIfAbsent(r.unitId, () => <LibraryRankRow>[]).add(r);
+    if (_libMeta == null) {
+      try {
+        _libMeta = await LibMeta.load(cfg.lib);
+      } catch (_) {}
+      if (!mounted) return;
     }
-    final unitIds = sortedIdsByName(
-        units.keys, (id) => libEntryTitle(id, _unitNameOf(id)));
-
-    void pick({String unit = '', String basic = ''}) {
-      setState(() {
-        filterUnit = unit;
-        filterBasic = basic;
-        filterTop = ''; // 媒体库＝库根，本项目单连接下只有一层，选子项即已限定
-      });
-      Navigator.of(context).pop();
-    }
-
-    await showModalBottomSheet<void>(
+    final roots = libTreeRootsOf([if (_libMeta != null) _libMeta!]);
+    final res = await showLibTreeSheet(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.8),
-          child: StatefulBuilder(
-            builder: (c, setLocal) => ListView(
-              shrinkWrap: true,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Text('筛选（媒体库 › 单元库 › 基础库）',
-                      style: TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.bold)),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.folder_outlined),
-                  title: Text(_mediaName),
-                  subtitle: const Text('媒体库（库根）'),
-                  trailing: (filterUnit.isEmpty && filterBasic.isEmpty)
-                      ? const Icon(Icons.check, color: Colors.lightBlueAccent)
-                      : null,
-                  onTap: () => pick(),
-                ),
-                for (final uid in unitIds)
-                  ExpansionTile(
-                    key: ValueKey('rank-tree-unit-$uid'),
-                    leading: const Icon(Icons.folder_open_outlined),
-                    title: Text(libEntryTitle(uid, _unitNameOf(uid)),
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: const Text('单元库'),
-                    trailing: (filterUnit == uid && filterBasic.isEmpty)
-                        ? const Icon(Icons.check, color: Colors.lightBlueAccent)
-                        : null,
-                    children: [
-                      ListTile(
-                        dense: true,
-                        leading: const SizedBox(width: 24),
-                        title: Text('全部 ${libEntryTitle(uid, _unitNameOf(uid))}',
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: (filterUnit == uid && filterBasic.isEmpty)
-                            ? const Icon(Icons.check, size: 18,
-                                color: Colors.lightBlueAccent)
-                            : null,
-                        onTap: () => pick(unit: uid),
-                      ),
-                      for (final r in sortedRowsByName(units[uid]!,
-                          (r) => libEntryTitle(r.id, r.name)))
-                        ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.only(left: 56, right: 16),
-                          title: Text(libEntryTitle(r.id, r.name),
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: filterBasic == r.id
-                              ? const Icon(Icons.check, size: 18,
-                                  color: Colors.lightBlueAccent)
-                              : null,
-                          onTap: () => pick(unit: uid, basic: r.id),
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 12),
-              ],
-            ),
-          ),
-        ),
-      ),
+      mediaName: _libMeta?.topName ?? '媒体库',
+      roots: roots,
+      initialUnits: filterBasic.isEmpty && filterUnit.isNotEmpty
+          ? {filterUnit}
+          : const <String>{},
+      initialBasics:
+          filterBasic.isNotEmpty ? {filterBasic} : const <String>{},
     );
+    if (res == null || !mounted) return;
+    setState(() {
+      filterUnit = res.units.isEmpty ? '' : res.units.first;
+      filterBasic = res.basics.isEmpty ? '' : res.basics.first;
+      filterTop = '';
+    });
   }
 
   @override
@@ -11841,6 +11802,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
+      treeRoots: libTreeRootsOf(metas.values),
+      mediaName: libMediaNameOf(metas.values),
       count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
     );
     if (res == null || !mounted) return;
@@ -19427,6 +19390,10 @@ class _RecommendPageState extends State<RecommendPage> {
       basicUnitOf: meta?.basicToUnit ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
+      treeRoots: libTreeRootsOf([
+        if (meta != null) meta!,
+      ]),
+      mediaName: meta?.topName ?? '媒体库',
       count: (f) => works.where((w) => _matches(w, f)).length,
     );
     if (res == null || !mounted) return;
@@ -19797,6 +19764,8 @@ class _SearchPageState extends State<SearchPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
+      treeRoots: libTreeRootsOf(metas.values),
+      mediaName: libMediaNameOf(metas.values),
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );
     if (res == null || !mounted) return;

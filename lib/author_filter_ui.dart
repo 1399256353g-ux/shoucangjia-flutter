@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
 import 'lib_tree_filter.dart';
-import 'lib_names.dart' show libEntryTitle;
 import 'count_label.dart';
 import 'text_numerals.dart';
 import 'work_forms.dart';
@@ -24,6 +23,11 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   Map<String, String> unitTopOf = const {},
   Map<String, String> basicUnitOf = const {},
   required List<String> grades,
+  /// 结构树（来自 `/api/nodes`）。给定时筛选树直接用它，
+  /// 保证与「文件结构设置」完全一致。
+  List<LibTreeEntry> treeRoots = const [],
+  /// 媒体库（库根）显示名，配合 treeRoots 使用。
+  String mediaName = '媒体库',
   /// 是否显示「作品类型」分节。owner 2026-12-08：「作者排行榜筛选里就不该有
   /// 作品筛选」——排行榜每行是作者，没有作品类型，勾了只会把整张榜筛空。
   bool showWorkTypes = true,
@@ -44,6 +48,8 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
       unitTopOf: unitTopOf,
       basicUnitOf: basicUnitOf,
       grades: grades,
+      treeRoots: treeRoots,
+      mediaName: mediaName,
       showWorkTypes: showWorkTypes,
       count: count,
     ),
@@ -71,6 +77,8 @@ class _AuthorFilterSheet extends StatefulWidget {
   /// 分组等于没做。现在优先走这条链；链上没有时再回落旧 `big_id`。
   final Map<String, String> basicUnitOf;
   final List<String> grades;
+  final List<LibTreeEntry> treeRoots;
+  final String mediaName;
   final bool showWorkTypes;
   final int Function(AuthorFilterState) count;
 
@@ -83,6 +91,8 @@ class _AuthorFilterSheet extends StatefulWidget {
     this.unitTopOf = const {},
     this.basicUnitOf = const {},
     required this.grades,
+    this.treeRoots = const [],
+    this.mediaName = '媒体库',
     this.showWorkTypes = true,
     required this.count,
   });
@@ -224,6 +234,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
 
   /// 由面板收到的选项构建「媒体库 → 单元库 → 基础库」树。
   List<LibTreeEntry> _buildTree() {
+    if (widget.treeRoots.isNotEmpty) return widget.treeRoots;
     final byUnit = <String, List<LibTreeEntry>>{};
     for (final b in widget.basics) {
       final unitId = widget.basicUnitOf[b.id] ??
@@ -273,9 +284,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
   Future<void> _openTree() async {
     final res = await showLibTreeSheet(
       context: context,
-      mediaName: widget.tops.isEmpty
-          ? '媒体库'
-          : libEntryTitle(widget.tops.first.id, widget.tops.first.name),
+      mediaName: widget.mediaName,
       roots: _buildTree(),
       initialUnits: f.units,
       initialBasics: f.basics,
