@@ -75,13 +75,16 @@ void main() {
           reason: '每次响应都要记下本批实际条数');
     });
 
-    test('重置时清空上一批条数', () {
+    // owner 2026-12-10：设计已改成“刷新失败保留列表”，重置分支不再预先
+    // 清空 works/total/_lastBatch（批次长度在成功替换时重记）。
+    // 旧断言要求的三行预清空属于被替换的旧设计，这里改为反向断言。
+    test('重置时不再预先清空列表与批次', () {
       final s = _src();
-      expect(
-          s.contains(
-              '      works = [];\n      total = 0;\n      _lastBatch = 0;'),
-          isTrue,
-          reason: '重新加载（换库/刷新）不能带着旧批次长度判断到底');
+      expect(s.contains('      works = [];\n      total = 0;\n      _lastBatch = 0;'),
+          isFalse,
+          reason: '重置前不得清空列表（失败要保留上次结果）');
+      expect(s.contains('_hasLoadedWorks'), isTrue,
+          reason: '失败/首屏分流依赖 _hasLoadedWorks');
     });
   });
 }
