@@ -36,6 +36,7 @@ import 'label_fallback.dart';
 import 'loading_view.dart';
 import 'main.dart' show cfg;
 import 'rel_path.dart' show lastRelName, normalizeRelPath;
+import 'status_color.dart';
 import 'text_numerals.dart';
 import 'text_styles.dart';
 import 'ui_copy.dart';
@@ -141,6 +142,13 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   bool loading = true;
   bool busy = false;
   String? err;
+
+  /// 刷新失败但手里已有挂载结果时的顶部提示（不清空面板）。
+  String? warn;
+
+  /// 是否成功读到过一次挂载结果。首屏失败仍走错误页；已经有一份读数时，
+  /// 后续刷新失败只挂 [warn]，不把合并卡/勾选草稿整块顶掉。
+  bool _hasLoaded = false;
 
   /// 面板内的操作回执（**不用 SnackBar**）。
   ///
@@ -263,7 +271,15 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   }
 
   Future<void> load() async {
-    if (mounted) setState(() => loading = true);
+    if (mounted) {
+      setState(() {
+        // 手里已有读数时不置 loading：保存后的重读只是再取一遍，
+        // 不能让整块合并卡先退回骨架（骨架会把勾选草稿的展示位置一起清空）。
+        loading = !_hasLoaded;
+        err = null;
+        warn = null;
+      });
+    }
     try {
       final r = await _client
           .get(
@@ -282,6 +298,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
       setState(() {
         mounts = m;
         cards = found;
+        _hasLoaded = true;
         err = null;
         loading = false;
       });
@@ -294,8 +311,14 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        err = errorText(e);
         loading = false;
+        if (_hasLoaded) {
+          // 失败时保留上次的合并结果：它是逐单元核对出来的，重新拉一次要
+          // 多轮往返，抖一下就让用户重看空页面、丢掉刚勾的成员。
+          warn = '${failureLine('刷新', errorText(e))}（显示的是上次结果）';
+        } else {
+          err = errorText(e);
+        }
       });
     }
   }
@@ -757,6 +780,21 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
               style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
             ),
           ),
+          if (warn != null)
+            Container(
+              key: const ValueKey('ams-warn'),
+              color: statusTint(kStatusWarn),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(children: [
+                const Icon(Icons.warning_amber_rounded,
+                    size: 16, color: kStatusWarn),
+                const SizedBox(width: 6),
+                Expanded(
+                    child: Text(warn!,
+                        style:
+                            const TextStyle(fontSize: 11, color: kStatusWarn))),
+              ]),
+            ),
           const Divider(height: 1),
           Flexible(child: _body(cs)),
         ]),
