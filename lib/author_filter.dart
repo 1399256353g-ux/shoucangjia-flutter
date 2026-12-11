@@ -368,6 +368,31 @@ class AuthorFilterShared extends ValueNotifier<AuthorFilterState> {
   }
 }
 
+/// 每页筛选的落盘键：`{页面: {basics:[], units:[], ...}}`。
+///
+/// owner 2026-12-11：「筛选没有记忆功能，筛选设置选项保存到本地软件数据」。
+/// 每个页面独立保存，互不影响。
+const String kPageFilterPrefKey = 'page_filters_v1';
+
+/// 读取某页上次的筛选；没有或坏数据返回空筛选。
+Future<AuthorFilterState> loadPageFilter(String page) async {
+  final raw = await readPrefJson(kPageFilterPrefKey);
+  if (raw is Map && raw[page] is Map) {
+    return authorFilterFromJson(raw[page]);
+  }
+  return AuthorFilterState();
+}
+
+/// 保存某页的筛选（应用/清空都写）。只写本机，不碰服务端。
+Future<void> savePageFilter(String page, AuthorFilterState s) async {
+  final raw = await readPrefJson(kPageFilterPrefKey);
+  final m = raw is Map
+      ? Map<String, dynamic>.from(raw)
+      : <String, dynamic>{};
+  m[page] = authorFilterToJson(s);
+  await savePrefString(kPageFilterPrefKey, jsonEncode(m));
+}
+
 /// 全局单例；页面只读 [value]，通过 [apply]/[clearAll] 修改。
 final AuthorFilterShared authorFilter = AuthorFilterShared();
 

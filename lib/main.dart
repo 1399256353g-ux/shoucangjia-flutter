@@ -9466,6 +9466,9 @@ class _RankPageState extends State<RankPage> {
   @override
   void initState() {
     super.initState();
+    loadPageFilter('rank').then((v) {
+      if (mounted) setState(() => _filter = v);
+    });
     sel = widget.initialLib ?? 'all';
     load();
     // 从「各库排行」点某一行进来时 `sel` 是注册库 id：这一页要靠它的
@@ -9638,6 +9641,7 @@ class _RankPageState extends State<RankPage> {
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
+    savePageFilter('rank', res);
   }
 
   /// 榜单行用的元数据：选中库优先 → 行自己的库 → 当前库。
@@ -9824,7 +9828,11 @@ class _RankPageState extends State<RankPage> {
         AuthorFilterBar(
           filter: _filter,
           onOpen: _openFilter,
-          onClear: () => setState(() => _filter = AuthorFilterState()),
+          onClear: () {
+                      final empty = AuthorFilterState();
+                      setState(() => _filter = empty);
+                      savePageFilter('rank', empty);
+                    },
           summary: _filter.isActive
               ? '${authorFilterSummary(_filter, _options)}'
                   ' · 命中 ${visible.length}/${rows.length}'
@@ -9969,6 +9977,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   @override
   void initState() {
     super.initState();
+    loadPageFilter('librank').then((v) {
+      if (mounted) setState(() => _libFilter = v);
+    });
     load();
   }
 
@@ -10236,46 +10247,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   }
 
 
-  Widget _levelFilterBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest
-            .withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _showTreeFilter,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            child: Row(children: [
-              const Icon(Icons.account_tree_outlined, size: 16),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(_filterSummary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12)),
-              ),
-              if (filterUnit.isNotEmpty || filterBasic.isNotEmpty)
-                IconButton(
-                  tooltip: '清除筛选',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.close, size: 16),
-                  onPressed: () => setState(() {
-                    filterTop = '';
-                    filterUnit = '';
-                    filterBasic = '';
-                  }),
-                )
-              else
-                const Icon(Icons.expand_more, size: 16),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// 与作者/推荐/搜索同一个筛选面板（内联目录树），只按基础库过滤。
   Future<void> _showTreeFilter() async {
@@ -10302,6 +10273,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     );
     if (res == null || !mounted) return;
     setState(() => _libFilter = res);
+    savePageFilter('librank', res);
   }
 
   @override
@@ -10353,7 +10325,18 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
           ],
         ),
         // owner 2026-12-08：「还有加个不同类型库排行的筛选项」。
-        if (!loading && (err == null || rows.isNotEmpty)) _levelFilterBar(),
+        if (!loading && (err == null || rows.isNotEmpty))
+          AuthorFilterBar(
+            filter: _libFilter,
+            loading: false,
+            onOpen: _showTreeFilter,
+            onClear: () {
+              final empty = AuthorFilterState();
+              setState(() => _libFilter = empty);
+              savePageFilter('librank', empty);
+            },
+            summary: _libFilter.isActive ? _filterSummary : null,
+          ),
         if (warn != null)
           Container(
             color: statusTint(kStatusWarn),
@@ -10970,6 +10953,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   @override
   void initState() {
     super.initState();
+    loadPageFilter('authors').then((v) {
+      if (mounted) setState(() => _filter = v);
+    });
     PerfDiagnostics.instance.beginSpan('page:authors');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:authors');
@@ -11785,6 +11771,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
+    savePageFilter('authors', res);
   }
 
   /// 搜索词变化：重算可见列表并回到顶部。
@@ -12133,7 +12120,11 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                     builder: (_, f, __) => AuthorFilterBar(
                     filter: f,
                     onOpen: _openFilter,
-                    onClear: () => setState(() => _filter = AuthorFilterState()),
+                    onClear: () {
+                      final empty = AuthorFilterState();
+                      setState(() => _filter = empty);
+                      savePageFilter('authors', empty);
+                    },
                     summary: f.isActive
                         ? '${authorFilterSummary(f, _options)} · 命中 '
                             '${_ordered.length}/${authors.length}'
@@ -19066,6 +19057,9 @@ class _RecommendPageState extends State<RecommendPage> {
   @override
   void initState() {
     super.initState();
+    loadPageFilter('recommend').then((v) {
+      if (mounted) setState(() => _filter = v);
+    });
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:recommend');
@@ -19372,6 +19366,7 @@ class _RecommendPageState extends State<RecommendPage> {
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
+    savePageFilter('recommend', res);
   }
 
   /// 首屏展示数量：默认铺满一屏；设置更大时按设置；续播过则全部展示。
@@ -19423,7 +19418,11 @@ class _RecommendPageState extends State<RecommendPage> {
                     filter: _filter,
                     loading: typesLoading,
                     onOpen: _openFilter,
-                    onClear: () => setState(() => _filter = AuthorFilterState()),
+                    onClear: () {
+                      final empty = AuthorFilterState();
+                      setState(() => _filter = empty);
+                      savePageFilter('recommend', empty);
+                    },
                     summary: _filter.isActive
                         ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
                         : null,
@@ -19501,6 +19500,9 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    loadPageFilter('search').then((v) {
+      if (mounted) setState(() => _filter = v);
+    });
     sel = cfg.lib;
     PerfDiagnostics.instance.beginSpan('page:search');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -19741,6 +19743,7 @@ class _SearchPageState extends State<SearchPage> {
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
+    savePageFilter('search', res);
   }
 
   @override
@@ -19805,7 +19808,11 @@ class _SearchPageState extends State<SearchPage> {
           filter: _filter,
           loading: typesLoading,
           onOpen: _openFilter,
-          onClear: () => setState(() => _filter = AuthorFilterState()),
+          onClear: () {
+                      final empty = AuthorFilterState();
+                      setState(() => _filter = empty);
+                      savePageFilter('search', empty);
+                    },
           // 「命中」必须是**筛选认定**的条数，不是「有搜索词时」才成立的条数。
           // 此前这里写死 `res.length`：`res` 只在 `kw` 非空时才计算，于是
           // 「已勾选筛选、还没输入关键词」时摘要显示「命中 0/300」——筛选
