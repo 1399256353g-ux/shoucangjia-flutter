@@ -301,7 +301,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
             padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
             child: Row(children: [
               const Expanded(
-                  child: Text('作者筛选',
+                  child: Text('筛选',
                       style: TextStyle(
                           fontSize: 16, fontWeight: FontWeight.bold))),
               TextButton.icon(
