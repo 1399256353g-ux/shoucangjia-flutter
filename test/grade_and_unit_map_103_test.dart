@@ -57,8 +57,10 @@ void main() {
       // 0.9.419 起作者总览重新有了筛选入口，面板数从 2 变 3。
       // 0.9.483：第四个面板是排行榜页（owner：「排行榜界面也要有筛选功能」）。
       // 数的是调用点；`AuthorGrade.gradesDescending` 仍只有一处定义。
+      // owner 2026-12-10：库排行也改用同一个筛选面板（不再自建一套），
+      // 调用点从 4 处增加到 5 处。
       expect(RegExp(r'grades:\s*AuthorGrade\.gradesDescending').allMatches(all).length,
-          4);
+          5);
       expect(all.contains('AuthorGrade.gradesDescending.where(grades.contains)'),
           isTrue);
     });

@@ -9950,6 +9950,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
 
   /// 结构树（`/api/nodes`）来源：库排行的目录树筛选要用它。
   LibMeta? _libMeta;
+
+  /// 库排行的筛选：与作者/推荐/搜索同一份状态结构。
+  AuthorFilterState _libFilter = AuthorFilterState();
   String filterBasic = '';
 
   /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
@@ -10147,9 +10150,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
 
   /// 当前层级筛选后的行（空筛选 = 全部）。
   List<LibraryRankRow> get _filteredRows => rows.where((r) {
-        if (filterBasic.isNotEmpty) return r.id == filterBasic;
-        if (filterUnit.isNotEmpty) return r.unitId == filterUnit;
-        if (filterTop.isNotEmpty) return r.topId == filterTop;
+        final f = _libFilter;
+        if (f.basics.isNotEmpty) return f.basics.contains(r.id);
+        if (f.units.isNotEmpty) return f.units.contains(r.unitId);
         return true;
       }).toList();
 
@@ -10222,30 +10225,15 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     return segs.isEmpty ? '媒体库' : segs.last;
   }
 
-  String _unitNameOf(String unitId) {
-    for (final r in rows) {
-      if (r.unitId == unitId && r.unitName.trim().isNotEmpty) return r.unitName;
-    }
-    return unitId;
-  }
 
-  String _basicNameOf(String basicId) {
-    for (final r in rows) {
-      if (r.id == basicId) return r.name;
-    }
-    return basicId;
-  }
 
   String get _filterSummary {
-    if (filterBasic.isNotEmpty) {
-      return '$_mediaName › ${libEntryTitle(filterUnit, _unitNameOf(filterUnit))}'
-          ' › ${libEntryTitle(filterBasic, _basicNameOf(filterBasic))}';
-    }
-    if (filterUnit.isNotEmpty) {
-      return '$_mediaName › ${libEntryTitle(filterUnit, _unitNameOf(filterUnit))}';
+    if (_libFilter.basics.isNotEmpty) {
+      return '已筛选 ${_libFilter.basics.length} 个基础库';
     }
     return '全部（$_mediaName）';
   }
+
 
   Widget _levelFilterBar() {
     return Padding(
@@ -10288,8 +10276,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     );
   }
 
-  /// 目录树筛选：与作者/推荐/搜索用同一个组件（`showLibTreeSheet`），
-  /// 树体来自 `/api/nodes` 的结构（与文件结构设置同源）。
+  /// 与作者/推荐/搜索同一个筛选面板（内联目录树），只按基础库过滤。
   Future<void> _showTreeFilter() async {
     if (_libMeta == null) {
       try {
@@ -10297,23 +10284,23 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       } catch (_) {}
       if (!mounted) return;
     }
-    final roots = libTreeRootsOf([if (_libMeta != null) _libMeta!]);
-    final res = await showLibTreeSheet(
+    final res = await showAuthorFilterSheet(
       context: context,
+      initial: _libFilter.copy(),
+      basics: const [],
+      bigs: const [],
+      units: const [],
+      tops: const [],
+      treeRoots: libTreeRootsOf([if (_libMeta != null) _libMeta!]),
       mediaName: _libMeta?.topName ?? '媒体库',
-      roots: roots,
-      initialUnits: filterBasic.isEmpty && filterUnit.isNotEmpty
-          ? {filterUnit}
-          : const <String>{},
-      initialBasics:
-          filterBasic.isNotEmpty ? {filterBasic} : const <String>{},
+      grades: AuthorGrade.gradesDescending,
+      showWorkTypes: false,
+      count: (f) => rows
+          .where((r) => f.basics.isEmpty || f.basics.contains(r.id))
+          .length,
     );
     if (res == null || !mounted) return;
-    setState(() {
-      filterUnit = res.units.isEmpty ? '' : res.units.first;
-      filterBasic = res.basics.isEmpty ? '' : res.basics.first;
-      filterTop = '';
-    });
+    setState(() => _libFilter = res);
   }
 
   @override
