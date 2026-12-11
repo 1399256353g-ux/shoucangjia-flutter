@@ -9417,6 +9417,8 @@ class RankPeriodBar extends StatelessWidget {
 }
 
 class _RankPageState extends State<RankPage> {
+  /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
+  AuthorFilterState _filter = AuthorFilterState();
   String period = 'week';
   String metric = 'play';
   String sel = '';
@@ -9620,7 +9622,7 @@ class _RankPageState extends State<RankPage> {
       context: context,
       // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选」。
       // 榜单每行是作者，没有作品类型；判定时也不受共享筛选里的 types 影响。
-      initial: authorFilter.value.withoutWorkTypes(),
+      initial: _filter.withoutWorkTypes(),
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -9635,7 +9637,7 @@ class _RankPageState extends State<RankPage> {
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
     );
     if (res == null || !mounted) return;
-    authorFilter.apply(res);
+    setState(() => _filter = res);
   }
 
   /// 榜单行用的元数据：选中库优先 → 行自己的库 → 当前库。
@@ -9660,7 +9662,7 @@ class _RankPageState extends State<RankPage> {
     // 先按作者筛选收敛，再按「选中库」收敛——两层都是 AND。
     final base = applyAuthorFilter<Map<String, dynamic>>(
       [for (final e in rows) _rowMap(e)],
-      authorFilter.value,
+      _filter,
       (e, f) => _rowMatchesFilter(e, f),
     );
     if (sel == 'all') return base;
@@ -9820,11 +9822,11 @@ class _RankPageState extends State<RankPage> {
         // owner 2026-12-03：「排行榜界面也要有筛选功能」。
         // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
         AuthorFilterBar(
-          filter: authorFilter.value,
+          filter: _filter,
           onOpen: _openFilter,
-          onClear: authorFilter.clearAll,
-          summary: authorFilter.value.isActive
-              ? '${authorFilterSummary(authorFilter.value, _options)}'
+          onClear: () => setState(() => _filter = AuthorFilterState()),
+          summary: _filter.isActive
+              ? '${authorFilterSummary(_filter, _options)}'
                   ' · 命中 ${visible.length}/${rows.length}'
               : null,
         ),
@@ -10149,12 +10151,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   }
 
   /// 当前层级筛选后的行（空筛选 = 全部）。
-  List<LibraryRankRow> get _filteredRows => rows.where((r) {
-        final f = _libFilter;
-        if (f.basics.isNotEmpty) return f.basics.contains(r.id);
-        if (f.units.isNotEmpty) return f.units.contains(r.unitId);
-        return true;
-      }).toList();
+  List<LibraryRankRow> get _filteredRows => filterRankRows(
+        rows,
+        basics: _libFilter.basics,
+        units: _libFilter.units,
+      );
 
   /// 与 `_filteredRows` 同口径的「已跳过」数。
   ///
@@ -10830,6 +10831,8 @@ bool authorRowAlreadyListed({
 }
 
 class _AuthorGridPageState extends State<AuthorGridPage> {
+  /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
+  AuthorFilterState _filter = AuthorFilterState();
   static const _sorts = <String, String>{
     'plays': '播放量',
     'visits': '访问次数',
@@ -10981,16 +10984,11 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     _loadSort();
     load();
     _scroll.addListener(_maybeLoadMore);
-    // 回调槽各占用一个：重排（_onSharedFilter）与重建（_rebuildForFilter）
     // 必须由页面自己挂，走 `ValueListenableBuilder` 会让前者被顶掉。
-    authorFilter.addListener(_onSharedFilter);
-    authorFilter.addListener(_rebuildForFilter);
   }
 
   @override
   void dispose() {
-    authorFilter.removeListener(_onSharedFilter);
-    authorFilter.removeListener(_rebuildForFilter);
     syncTimer?.cancel();
     _scroll.removeListener(_maybeLoadMore);
     _queryCtl.dispose();
@@ -10999,10 +10997,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   }
 
   /// 全局筛选一变就重算本页列表（推荐/搜索/总览共用同一份状态）。
-  void _onSharedFilter() {
-    if (!mounted) return;
-    setState(() => _applyOrder());
-  }
 
   /// 筛选变了，字母条要跟着可见作者重算。
   ///
@@ -11010,10 +11004,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 摘要文字会停在旧值——与「筛选坏了」是同一种观感，只是慢半拍。
   /// 本页的字母条/分页都在 build 里由 `_ordered` 现算，所以这一次重建
   /// 同时把条带宽度、索引分组、可见项数一起对齐，不必再单独同步条带。
-  void _rebuildForFilter() {
-    if (!mounted) return;
-    setState(() {});
-  }
 
   /// 作者是否命中当前筛选。
   ///
@@ -11780,7 +11770,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
-      initial: authorFilter.value,
+      initial: _filter,
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -11794,7 +11784,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
     );
     if (res == null || !mounted) return;
-    authorFilter.apply(res);
+    setState(() => _filter = res);
   }
 
   /// 搜索词变化：重算可见列表并回到顶部。
@@ -11824,7 +11814,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     //
     // owner 2026-11-30：筛选在这里生效——`_ordered` 就是「筛选后的可见作者」，
     // 下游的分页、首字母索引、头像预热全都读它，不必各改一遍。
-    final f = authorFilter.value;
+    final f = _filter;
     final q = _query.trim();
     Iterable<MapEntry<String, Map<String, dynamic>>> base =
         f.isActive ? authors.where((e) => _matchesAuthor(e.key, f)) : authors;
@@ -12143,7 +12133,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                     builder: (_, f, __) => AuthorFilterBar(
                     filter: f,
                     onOpen: _openFilter,
-                    onClear: authorFilter.clearAll,
+                    onClear: () => setState(() => _filter = AuthorFilterState()),
                     summary: f.isActive
                         ? '${authorFilterSummary(f, _options)} · 命中 '
                             '${_ordered.length}/${authors.length}'
@@ -19046,6 +19036,8 @@ class RecommendPage extends StatefulWidget {
 }
 
 class _RecommendPageState extends State<RecommendPage> {
+  /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
+  AuthorFilterState _filter = AuthorFilterState();
   List works = [];
   List<Map<String, dynamic>> libs = [];
   final Map<String, LibMeta> metas = {};
@@ -19074,7 +19066,6 @@ class _RecommendPageState extends State<RecommendPage> {
   @override
   void initState() {
     super.initState();
-    authorFilter.addListener(_onSharedFilter);
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:recommend');
@@ -19084,13 +19075,9 @@ class _RecommendPageState extends State<RecommendPage> {
 
   @override
   void dispose() {
-    authorFilter.removeListener(_onSharedFilter);
     super.dispose();
   }
 
-  void _onSharedFilter() {
-    if (mounted) setState(() {});
-  }
 
   Future<void> load({required bool refresh}) async {
     if (refresh) batch++;
@@ -19159,7 +19146,7 @@ class _RecommendPageState extends State<RecommendPage> {
 
   /// 本次请求数量：筛选时多取（筛完仍要够数），否则用设置值（0/空 = 40）。
   int get _fetchCount =>
-      authorFilter.value.isActive ? 600 : RecommendCountSettings.value;
+      _filter.isActive ? 600 : RecommendCountSettings.value;
 
   Future<List<Map<String, dynamic>>> _fetchPage(int seed, int n) async {
     // 推荐池是 `lib=all`（激活连接），鉴权也必须取激活连接那份。
@@ -19352,7 +19339,7 @@ class _RecommendPageState extends State<RecommendPage> {
   /// 统一筛选后的可见作品；筛选未激活时原样返回。
   List get _visibleWorks => applyAuthorFilter(
         works,
-        authorFilter.value,
+        _filter,
         (w, f) => _matches(w, f),
       );
 
@@ -19365,7 +19352,7 @@ class _RecommendPageState extends State<RecommendPage> {
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
-      initial: authorFilter.value,
+      initial: _filter,
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -19384,7 +19371,7 @@ class _RecommendPageState extends State<RecommendPage> {
       count: (f) => works.where((w) => _matches(w, f)).length,
     );
     if (res == null || !mounted) return;
-    authorFilter.apply(res);
+    setState(() => _filter = res);
   }
 
   /// 首屏展示数量：默认铺满一屏；设置更大时按设置；续播过则全部展示。
@@ -19433,12 +19420,12 @@ class _RecommendPageState extends State<RecommendPage> {
                     ),
                   // J11：推荐与总览/排行/搜索共用同一套作者筛选与状态
                   AuthorFilterBar(
-                    filter: authorFilter.value,
+                    filter: _filter,
                     loading: typesLoading,
                     onOpen: _openFilter,
-                    onClear: authorFilter.clearAll,
-                    summary: authorFilter.value.isActive
-                        ? '${authorFilterSummary(authorFilter.value, opts)} · 命中 ${visible.length}/${works.length}'
+                    onClear: () => setState(() => _filter = AuthorFilterState()),
+                    summary: _filter.isActive
+                        ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
                         : null,
                   ),
                   Expanded(
@@ -19492,6 +19479,8 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
+  AuthorFilterState _filter = AuthorFilterState();
   final TextEditingController q = TextEditingController();
   List<Map<String, dynamic>> libs = [];
   String sel = '';
@@ -19512,7 +19501,6 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
-    authorFilter.addListener(_onSharedFilter);
     sel = cfg.lib;
     PerfDiagnostics.instance.beginSpan('page:search');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -19523,13 +19511,9 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
-    authorFilter.removeListener(_onSharedFilter);
     super.dispose();
   }
 
-  void _onSharedFilter() {
-    if (mounted) setState(() {});
-  }
 
   Future<void> _init() async {
     await loadLibs();
@@ -19743,7 +19727,7 @@ class _SearchPageState extends State<SearchPage> {
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
-      initial: authorFilter.value,
+      initial: _filter,
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -19756,14 +19740,14 @@ class _SearchPageState extends State<SearchPage> {
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );
     if (res == null || !mounted) return;
-    authorFilter.apply(res);
+    setState(() => _filter = res);
   }
 
   @override
   Widget build(BuildContext context) {
     final opts = _options;
-    final base = authorFilter.value.isActive
-        ? all.where((e) => _matchesFilter(e, authorFilter.value)).toList()
+    final base = _filter.isActive
+        ? all.where((e) => _matchesFilter(e, _filter)).toList()
         : all;
     // 搜索词与被搜字段都走 [foldForMatch]（全角折叠 + 小写）：
     // 中文输入法下打出的全角字母/数字/括号与半角是同一个字，此前这里用裸
@@ -19818,10 +19802,10 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         AuthorFilterBar(
-          filter: authorFilter.value,
+          filter: _filter,
           loading: typesLoading,
           onOpen: _openFilter,
-          onClear: authorFilter.clearAll,
+          onClear: () => setState(() => _filter = AuthorFilterState()),
           // 「命中」必须是**筛选认定**的条数，不是「有搜索词时」才成立的条数。
           // 此前这里写死 `res.length`：`res` 只在 `kw` 非空时才计算，于是
           // 「已勾选筛选、还没输入关键词」时摘要显示「命中 0/300」——筛选
@@ -19829,8 +19813,8 @@ class _SearchPageState extends State<SearchPage> {
           // 写错了。关键词为空时命中口径就是筛选后的可见集合 `base`；输入
           // 关键词后仍以「筛选 ∩ 关键词」的 `res` 为准。两种情形同一个词
           // 「命中」，数的是同一件事。
-          summary: authorFilter.value.isActive
-              ? '${authorFilterSummary(authorFilter.value, opts)} · 命中 '
+          summary: _filter.isActive
+              ? '${authorFilterSummary(_filter, opts)} · 命中 '
                   '${k.isEmpty ? base.length : res.length}/${all.length}'
               : null,
         ),
@@ -19861,7 +19845,7 @@ class _SearchPageState extends State<SearchPage> {
               : res.isEmpty
                   ? Center(
                       child: Text(
-                          authorFilter.value.isActive
+                          _filter.isActive
                               ? '没有符合筛选条件的结果'
                               : '没有找到相关作品',
                           style: const TextStyle(color: Colors.grey)))

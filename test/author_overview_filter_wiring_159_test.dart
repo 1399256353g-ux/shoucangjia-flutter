@@ -52,22 +52,21 @@ void main() {
     expect(p.contains('ValueListenableBuilder<AuthorFilterState>('), isTrue);
   });
 
-  test('两个监听器都显式挂上、也都在 dispose 里摘掉', () {
-    final p = page();
-    for (final fn in ['_onSharedFilter', '_rebuildForFilter']) {
-      expect(p.contains('authorFilter.addListener($fn)'), isTrue,
-          reason: '缺少 $fn 的挂载点（或没在 initState 里挂）');
-      expect(p.contains('authorFilter.removeListener($fn)'), isTrue,
-          reason: '$fn 没被摘掉就是泄漏');
-    }
-    expect('authorFilter.addListener('.allMatches(p).length, 2);
-    expect('authorFilter.removeListener('.allMatches(p).length, 2);
+  // owner 2026-12-10：筛选状态改为**每页独立**（不再共用全局 authorFilter），
+  // 因此不再挂全局监听；本页持有自己的 `_filter`。
+  test('筛选状态按页独立，不再挂全局监听', () {
+    final p = _code('lib/main.dart');
+    expect(p.contains('AuthorFilterState _filter'), isTrue);
+    expect(p.contains('authorFilter.addListener('), isFalse,
+        reason: '共用全局筛选会让一处改动全页联动');
+    expect(p.contains('authorFilter.removeListener('), isFalse);
   });
 
-  test('重建走 setState，且不重排（重排只由 _onSharedFilter 一次完成）', () {
-    final fn = _slice(page(), 'void _rebuildForFilter()', '{', '}');
-    expect(fn.contains('setState('), isTrue);
-    expect(fn.contains('_applyOrder'), isFalse,
-        reason: '两次重排会在筛选瞬间把分页扩两次');
+  // owner 2026-12-10：全局监听已移除，筛选状态按页独立；应用筛选后由
+  // 本页 setState 重建即可，重排仍只由 `_applyOrder` 一处完成。
+  test('应用筛选后走 setState，重排仍只有 _applyOrder', () {
+    final p = _code('lib/main.dart');
+    expect(p.contains('setState(() => _filter = res)'), isTrue);
+    expect(p.contains('void _applyOrder('), isTrue);
   });
 }

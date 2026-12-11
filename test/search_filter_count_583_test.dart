@@ -28,7 +28,7 @@ void main() {
     final src = codeOf('lib/main.dart');
 
     test('摘要里的命中数同时读 base 与 res（三态同一口径）', () {
-      final hit = src.indexOf(r"'${authorFilterSummary(authorFilter.value, opts)} · 命中 '");
+      final hit = src.indexOf(r"'${authorFilterSummary(_filter, opts)} · 命中 '");
       expect(hit, greaterThan(0), reason: '搜索页摘要写法变了，测试需同步更新');
       final tail = src.substring(hit, (hit + 400).clamp(0, src.length));
       expect(tail.contains(r'${k.isEmpty ? base.length : res.length}'), isTrue,

@@ -230,3 +230,22 @@ List<LibraryRankRow> buildLibraryRank({
   // 排序与名次只由 [rankOrder] 一处产出（与页面切指标时同一套规则）。
   return rankOrder(rows, metric);
 }
+
+/// 按筛选集合过滤榜行（库排行专用，纯函数，便于直接测试）。
+///
+/// 判定顺序：基础库集合非空 → 只认基础库 id；否则单元库集合非空 → 认单元库 id；
+/// 都为空 → 全部。页面不再自己写这段逻辑，避免「树里是 A 套 id、行里是 B 套」。
+List<LibraryRankRow> filterRankRows(
+  List<LibraryRankRow> rows, {
+  Set<String> basics = const <String>{},
+  Set<String> units = const <String>{},
+}) {
+  if (basics.isEmpty && units.isEmpty) return [...rows];
+  return [
+    for (final r in rows)
+      if (basics.isNotEmpty
+          ? basics.contains(r.id)
+          : units.contains(r.unitId))
+        r,
+  ];
+}
