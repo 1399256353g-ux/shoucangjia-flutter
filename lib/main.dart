@@ -5535,7 +5535,6 @@ class SettingsHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const CustomizationHubPage())),
         ),
-        const _RecommendCountTile(),
         const Divider(),
         ListTile(
           leading: const Icon(Icons.info_outline),
@@ -5589,6 +5588,7 @@ class CustomizationHubPage extends StatelessWidget {
               builder: (_) => const CornerBadgeSettingsPage())),
         ),
         const _StripIndexTile(),
+        const _RecommendCountTile(),
         ListTile(
           leading: const Icon(Icons.keyboard),
           title: const Text('按键绑定'),

@@ -25,6 +25,11 @@ void main() {
 
   testWidgets('自定义页列出全部外观类入口', (tester) async {
     AppTheme.current.value = kDefaultThemeId;
+    // 入口变多后，默认 800 高的测试视口装不下，ListView 懒构建会让
+    // 后面的项根本不存在；这里给足高度再断言。
+    tester.view.physicalSize = const Size(1080, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.themeData,
       home: const CustomizationHubPage(),

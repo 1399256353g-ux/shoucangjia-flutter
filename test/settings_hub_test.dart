@@ -19,8 +19,8 @@ void main() {
     expect(find.textContaining('收藏夹'), findsNothing);
     // 双击点赞（0.9.19 引入）已在 0.9.174 按 owner 要求整体移除：
     // 设置里不应再出现该开关，避免出现「有开关但画面已无点赞」的死配置。
-    await tester.scrollUntilVisible(find.text('推荐数量'), 200,
-        scrollable: find.byType(Scrollable).first);
+    // owner 2026-12-11：「推荐数量」「省略序号」都移到自定义页了，
+    // 这里不再依赖它们做滚动锚点；只断言这些死配置不存在。
     expect(find.text('双击点赞'), findsNothing);
     expect(find.text('点赞'), findsNothing);
   });
