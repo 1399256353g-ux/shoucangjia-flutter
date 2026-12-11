@@ -14,9 +14,14 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+      # owner 2026-12-11：GitHub 把 Node20 action 强制升到 Node24 后，
+      # subosito/flutter-action 在该步骤直接 exit 127，后面步骤全不执行。
+      # 改为直接 clone Flutter stable 并加入 PATH，绕开这个 action 的运行时。
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Gen platform
         run: flutter create --platforms=windows --org com.zzx --project-name shoucangjia .
       # 模板测试会被 flutter create 重新生成且无法编译，删除后再跑测试闸门
