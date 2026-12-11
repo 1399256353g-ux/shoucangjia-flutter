@@ -161,7 +161,13 @@ class LibCardInfo extends StatelessWidget {
               style: withTabularNumerals(
                   const TextStyle(fontSize: 10.5, color: Colors.white70))),
           if (server.isNotEmpty || online != null)
-            Row(children: [
+            // owner 2026-12-11：小绿点与旁边 IP 的**垂直高度对不齐**。
+            // 圆点 7×7 居中在文字整行盒里，而文字行盒含 ascent/descent，
+            // 视觉上圆点偏高。这里把圆点也放进与文字同高的盒子居中，
+            // 并让文字行高严格等于字号（height: 1），两者中线重合。
+            Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
               // owner 2026-11-25：在线绿点 / 离线红点，简约不占字。
               if (online != null) ...[
                 Container(
@@ -179,7 +185,10 @@ class LibCardInfo extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style:
-                        const TextStyle(fontSize: 10, color: Colors.white54)),
+                        const TextStyle(
+                            fontSize: 10,
+                            height: 1,
+                            color: Colors.white54)),
               ),
             ]),
         ],
@@ -1730,7 +1739,12 @@ class _BasicLibCardState extends State<BasicLibCard> {
               unitId: widget.unitKey,
               stats: '${formatCount(basic.authors)} 作者 · '
                   '${formatCount(basic.works)} 作品',
-              server: basic.serverLabel,
+              // owner 2026-12-11：媒体库卡改成了「IP:端口」的写法，下级卡片
+              // 有 IP 的地方也要一致。基础库有 serverBase 就按主机解析显示，
+              // 没有才回落到连接标签；样式与媒体库卡共用同一个 LibCardInfo。
+              server: basic.serverBase.trim().isNotEmpty
+                  ? hostLabelOf(basic.serverBase)
+                  : basic.serverLabel,
               dense: true,
             ),
           ),

@@ -5258,7 +5258,7 @@ class _StripIndexTileState extends State<_StripIndexTile> {
   Widget build(BuildContext context) {
     return SwitchListTile(
       secondary: const Icon(Icons.format_list_numbered),
-      title: const Text('词条省略序号'),
+      title: const Text('省略序号'),
       subtitle: const Text('显示单元库/基础库词条时自动去掉名称前的「(1) 」编号'),
       value: AppSettings.stripLibIndex,
       onChanged: (v) async {
@@ -5535,7 +5535,6 @@ class SettingsHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const CustomizationHubPage())),
         ),
-        const _StripIndexTile(),
         const _RecommendCountTile(),
         const Divider(),
         ListTile(
@@ -5589,6 +5588,7 @@ class CustomizationHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const CornerBadgeSettingsPage())),
         ),
+        const _StripIndexTile(),
         ListTile(
           leading: const Icon(Icons.keyboard),
           title: const Text('按键绑定'),

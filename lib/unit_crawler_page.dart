@@ -270,9 +270,11 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                     if (widget.onOpenDeletedMonitor != null)
                       _deletedMonitorTile(),
                     const Divider(height: 28),
-                    // owner 2026-11-21：同步源选择并入每个单元库的爬虫设置，
-                    // 不再保留设置页里的全局「同步源选择」入口。
-                    CollectionSyncPanel(
+                    // owner 2026-12-11：「每个媒体库爬虫设置条目展开后最顶上
+                    // 那个东西全删了」——媒体库根（rel 为空）不再显示同步源面板，
+                    // 只有点进具体的下级单元库才需要配置同步。
+                    if (widget.unit.rel.trim().isNotEmpty)
+                      CollectionSyncPanel(
                       base: widget.base,
                       headers: widget.headers,
                       libId: widget.libId,
