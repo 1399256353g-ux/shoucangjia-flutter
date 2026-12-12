@@ -979,12 +979,21 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
       serverId: widget.unit.node.serverId);
 
   /// 服务端下发 / 调用方解析出来的「没有本地意见时」的封面地址。
-  String _serverCoverUrl() => widget.topCard
-      ? (widget.coverUrlOf?.call(widget.unit) ?? widget.coverUrl)
-      : unitCoverUrl(
-          widget.unit,
-          customUrl: widget.coverUrlOf?.call(widget.unit) ?? widget.coverUrl,
-        );
+  String _serverCoverUrl() {
+    if (widget.topCard) {
+      return widget.coverUrlOf?.call(widget.unit) ?? widget.coverUrl;
+    }
+    // 下级卡片先让 `unitCoverUrl` 按完整封面链求值：它会看
+    // `UnitCoverStore` 里的本机意见、子树手动封面、爬虫封面与自动封面。
+    //
+    // 此前把调用方的**完整链**当 `customUrl` 传进去，函数第一行就原样返回：
+    // 刚手动改完、还没写进服务端树快照的下级封面，会被旧自动地址顶掉——
+    // 表现就是「手动封面后上级卡片不更新」。`customUrl` 的语义是「已解析好
+    // 的自定义封面」，不是整条自动链；只有函数自己算不出来时才回落到调用方。
+    final computed = unitCoverUrl(widget.unit);
+    if (computed.isNotEmpty) return computed;
+    return widget.coverUrlOf?.call(widget.unit) ?? widget.coverUrl;
+  }
 
   String _coverUrlNow() {
     final local = UnitCoverStore.rawOf(_coverKey);
