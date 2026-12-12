@@ -343,7 +343,11 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单
                   // 没有作品类型数据，由调用方关掉这一节。
                   if (widget.showWorkTypes) _section('作品类型', typeChips),
-                  if (widget.basics.isEmpty &&
+                  // owner 2026-12-12：各库排行只传目录树、不传四张平表，
+                  // 原来这条提示会挂在树下面说「暂无可筛选的库信息」，
+                  // 看着像筛选坏了。树在就不该出现这句。
+                  if (widget.treeRoots.isEmpty &&
+                      widget.basics.isEmpty &&
                       widget.bigs.isEmpty &&
                       widget.units.isEmpty &&
                       widget.tops.isEmpty)
