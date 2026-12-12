@@ -2961,10 +2961,19 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             ]),
             const SizedBox(height: 8),
             Center(
+              // 实时预览：与「本库词条外观」弹层同一口径，把正在拖动的
+              // 候选值直接画出来（不走落盘表）。此前这里只画落盘值，
+              // 选边框色 / 切底纹图案时预览一动不动，看起来像「配色不生效」。
               child: LibBadgeChip(
                   label: label,
                   color: 0xFF8B5CF6,
-                  kind: kind),
+                  kind: kind,
+                  styleOverride: EntryStyle(
+                      borderWidth: w,
+                      borderAlpha: ba,
+                      fillAlpha: fa,
+                      borderColor: bc),
+                  patternOverride: p),
             ),
           ]),
           actions: [
