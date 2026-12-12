@@ -501,6 +501,22 @@ String _authorAvatarOf(String name) {
   return '';
 }
 
+/// 把某位作者的最新头像写回全局索引（两种名字写法都写），传空串即删除。
+///
+/// 作者页设置/恢复头像后必须同步这一份：播放页的 `avatarFor` 与作者页读的是
+/// 同一个来源，不同步就会出现「作者页换了头像，播放页还是旧图」
+/// （owner 2026-12-12 清单第 27 条）。
+void setAuthorAvatarIndex(String name, String av) {
+  final p = av.trim();
+  for (final form in authorNameForms(name)) {
+    if (p.isEmpty) {
+      authorAvatarIndex.remove(form);
+    } else {
+      authorAvatarIndex[form] = p;
+    }
+  }
+}
+
 /// B2：作者头像索引是异步补进来的，索引到位后通知已渲染的头像/播放页重建。
 ///
 /// 之前的实现只在启动时 fire-and-forget 拉一次，网络慢于首帧时，
@@ -13091,7 +13107,8 @@ class _PlayerPageState extends State<PlayerPage>
     return i < 0 ? '' : fp.substring(i + 1);
   }
 
-  /// 播放页头像优先级（B3）：手动覆盖 > 作品自带 `av`/作者级头像 > 作品缩略图兜底。
+  /// 播放页头像优先级：手动覆盖 > 作者级头像（`authors.json`）> 作品自带 `av`
+  /// > 作品缩略图兜底。
   ///
   /// 兜底索引按「作者 → 首张可用图」预建一次，只在作品列表变化时重建/补新批次；
   /// 结果按作者名缓存，单次 build 内的多次调用都是 O(1)。
@@ -13114,10 +13131,12 @@ class _PlayerPageState extends State<PlayerPage>
     final manual = stored.isNotEmpty ? stored : '';
     // B3：手动头像必须压过作品自带 `av`（爬虫结果），否则手动挑选会失效。
     if (manual.isNotEmpty) return manual;
-    // 作者级头像（authors.json）：作品条目没带 av 时用它兜底。
+    // 作者级头像（authors.json）：与作者主页同一个来源，作者页换了头像这里
+    // 必须立刻跟上；作品自带 `av` 只是这条作品的快照，常停在旧爬虫图，只能在
+    // 作者级索引没有时兜底（owner 2026-12-12 第 27 条：两页头像必须一致）。
     // 按名字两种写法查（与索引写入同一规则，见 `_authorAvatarOf`）。
     final byAuthor = _authorAvatarOf(name);
-    final crawled = av.isNotEmpty ? av : byAuthor;
+    final crawled = byAuthor.isNotEmpty ? byAuthor : av;
     // 有爬虫/作品自带头像就不用建兜底索引（避免为了兜底白扫一遍全部作品）。
     if (crawled.isNotEmpty) return crawled;
     // 先确保索引与当前作品列表一致，再查缓存：否则列表换了一批后
@@ -20754,6 +20773,7 @@ class _AuthorPageState extends State<AuthorPage> {
                     setState(() {
                       if (r.path.isNotEmpty) av = r.path;
                     });
+                    setAuthorAvatarIndex(widget.name, r.path);
                     authorAvatarRevision.value++;
                     _toast(r.message);
                     return;
@@ -20851,6 +20871,7 @@ class _AuthorPageState extends State<AuthorPage> {
     setState(() {
       if (r.path.isNotEmpty) av = r.path;
     });
+    setAuthorAvatarIndex(widget.name, r.path);
     _toast(r.message);
   }
 
@@ -20889,6 +20910,7 @@ class _AuthorPageState extends State<AuthorPage> {
     // 两层都清完才是「自动」；只清一层时画面仍由剩余那层决定，
     // 因此只发一次通知，由订阅方按新来源取「服务端 > 本机 > 爬虫」。
     setState(() {});
+    if (clearServer) setAuthorAvatarIndex(widget.name, '');
     authorAvatarRevision.value++;
     showToast(this, clearServer && clearLocal ? '已恢复自动头像' : '已清除',
         replace: true);
