@@ -4150,14 +4150,18 @@ class AuthorAvatar extends StatelessWidget {
     // 0.9.290：优先级合成与绘制都只有一处（`author_avatar_view`）。
     // 与基础库页作者 tab 共用同一个组件——此前那页自己画一遍，于是不监听
     // `AuthorAvatarStore`（手动头像在那页不生效）而且占位样式也不同。
+    //
+    // owner 2026-12-12 第 27 条：这里与播放页必须是同一条顺序——作者级索引
+    // 头像优先，作品自带 `av` 只在索引没有时兜底。此前把两档一起交给
+    // `pickAuthorAvatarPath`（`own` 排在 `crawler` 前、同档同一时刻先到先得），
+    // 作品快照那张旧爬虫图于是永远压住作者页刚换的那张：同一个人，作者页是
+    // 新图、作者卡/播放页角标还是旧图。播放页 0.9.637 已改成索引优先，这里没跟。
+    final fallbackAvatar = authorAv.isNotEmpty
+        ? authorAv
+        : pickAuthorAvatarPath(own: mediaPath);
     final picked = resolveAvatarSource(
       manual: override,
-      // 0.9.406：作品自带 `av` 与作者级索引 `av` 两档都进优先级链，顺序由
-      // `pickAuthorAvatarPath` 一处决定（作品 `av` 先、索引 `av` 后、兜底最后）。
-      fallback: pickAuthorAvatarPath(
-        own: mediaPath,
-        crawler: authorAv,
-      ),
+      fallback: fallbackAvatar,
       fallbackLib: lib,
     );
     // 「恢复自动」只对**本机覆盖**生效：清掉本档之后，下游（爬虫图/服务端

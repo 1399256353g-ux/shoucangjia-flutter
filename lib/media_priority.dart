@@ -96,7 +96,12 @@ String pickAvatarPath({
 /// 那一页走索引，换成新的；这一页走作品自带 `av`，还是旧爬虫图。作者页
 /// 与播放页对同一个人给出两张不同的头像。
 ///
-/// 现在四档各自竞争，顺序：手动 > 作品自带 `av` > 作者级索引 `av` > 兜底。
+/// 现在四档各自竞争，顺序：手动 > 作者级索引 `av` > 作品自带 `av` > 兜底。
+///
+/// owner 2026-12-12 第 27 条把后两档的顺序定了下来：作者级索引（作者页换头像
+/// 写的就是它）必须先于作品快照，否则「作者页换了头像、播放页还是旧图」。
+/// 本函数本身仍按 `own` 在 `crawler` 前（`own` 只用于旧调用点），**调用方必须
+/// 先选索引**：见 `main.AuthorAvatar._buildWith` 与 `_PlayerPageState`。
 String pickAuthorAvatarPath({
   String manual = '',
   String own = '',
