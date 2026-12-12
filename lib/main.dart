@@ -19319,8 +19319,10 @@ class _RecommendPageState extends State<RecommendPage> {
     final av = '${w['av'] ?? ''}';
     final a = '${w['a'] ?? ''}';
     final type = workFilterType(w);
-    final types =
-        authorTypes[a] ?? (type == 'other' ? const <String>{} : <String>{type});
+    // owner 2026-12-12：「筛选图片，视频图片都出来了」。
+    // 作品列表必须按**这条作品自己的类型**过滤；用作者聚合类型会把
+    // 「有图片的作者」的全部视频也带出来。
+    final types = type == 'other' ? const <String>{} : <String>{type};
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
     final own = meta?.ownershipOf(
             bid: '${w['_bid'] ?? ''}', libTag: workLibTag(w), mediaPath: av) ??
@@ -19689,8 +19691,8 @@ class _SearchPageState extends State<SearchPage> {
     final av = '${w['av'] ?? ''}';
     final author = '${w['a'] ?? ''}';
     final type = workFilterType(Map<String, dynamic>.from(w));
-    final types = authorTypes[author] ??
-        (type == 'other' ? const <String>{} : <String>{type});
+    // 同上：按作品自身类型过滤，不用作者聚合类型。
+    final types = type == 'other' ? const <String>{} : <String>{type};
     final bid = '${e['_bid'] ?? ''}';
     final known = bid.isNotEmpty ? meta?.basicById(bid) : null;
     // 归属链只有 `LibMeta.ownershipOf` 一处（与作者页同一条规则）。
