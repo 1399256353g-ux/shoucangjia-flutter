@@ -843,7 +843,15 @@ class LibraryBadge {
     if (unitId.isEmpty) return gray;
     // 「secret」（无归属的库根词条）是固定灰，不参与自动配色：
     // 它有 topCustom 覆盖时用覆盖色，否则恒为 gray。
-    if (unitId == 'secret') return topColorFor('secret') ?? gray;
+    // 单连接形态下它同时就是媒体库根（树根），所以仍要尊重用户在本行
+    // 选的「自动分配」：否则设置页选了自动、颜色却停在灰色，看起来像
+    // 来源开关没生效（与下级库同一套语义）。
+    if (unitId == 'secret') {
+      if (sourceFor(unitId) == BadgeColorSource.autoAssign) {
+        return autoColorOf(unitId, order: order);
+      }
+      return topColorFor('secret') ?? gray;
+    }
     // owner 2026-11-25：按「颜色来源」决定走哪条链，不再写死「先继承顶级」。
     // owner 2026-11-29：判定顺序与来源表一致——**先看本层设没设色**，再看
     // 来源表怎么说。此前先按 [sourceFor] 分支：中间层选过「自定义」、表里还
@@ -1220,6 +1228,12 @@ class LibraryBadge {
     // 与 [idFormsOf] 的归一规则同源。
     final rel = relOf(id);
     if (isMediaRootId(rel)) return rel;
+    // 单连接形态的媒体库就是树根本身，id 恒为 `secret`（`buildUnitTree`
+    // 的 `topId`），它不带 `media:` 前缀。此前这里不认它，而
+    // [colorForUnit] 对 `secret` 只读 [topCustom]——设置页给媒体库那行
+    // 选色时 [setTopColor] 认为「不是媒体库根」直接返回，色一个字节都没写，
+    // 表现就是「词条配色不生效」。读写两端必须认同一个键。
+    if (rel == 'secret') return rel;
     // 结构表把媒体库根登记成 `topOfUnit[root] = root`（[topOfUnitIds]）。
     // 早期库根 id 不含 `media:` 前缀（裸 rel），这条为它们保留；它要求
     // 「自己的上级是自己」，普通单元库（上级是上级）不会命中。
