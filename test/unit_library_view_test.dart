@@ -192,6 +192,22 @@ void main() {
     expect(toggled, 'big-01');
   });
 
+  testWidgets('星标页的顶级媒体库卡与主页走同一条封面链', (t) async {
+    // 第 28 条：媒体库卡在主页用 topCoverOf（手动指针/自定义 `_cover/`），
+    // 进星标页后若回落到通用自动封面，同一张卡两处图不一致。
+    await t.pumpWidget(host(StarredUnitsPage(
+      units: [tree],
+      onOpenUnit: (_) {},
+      onToggleUnitStar: (_) {},
+      unitCoverOf: (_) => 'http://nas/auto-cover.jpg',
+      topCoverOf: (_) => 'http://nas/top-cover.jpg',
+    )));
+    final card = t.widget<UnitLibraryCard>(find.byType(UnitLibraryCard));
+    expect(card.unit.rel, isEmpty);
+    expect(card.topCard, isTrue);
+    expect(card.coverUrl, 'http://nas/top-cover.jpg');
+  });
+
   group('单元库封面解析', () {
     tearDown(() => WorkPlaysStore.resetForTest(items: const {}));
 

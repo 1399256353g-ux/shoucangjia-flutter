@@ -7522,6 +7522,7 @@ class _LibraryPageState extends State<LibraryPage> {
         onOpenUnit: _openUnit,
         onToggleUnitStar: _toggleUnitStar,
         unitCoverOf: _unitCoverUrl,
+        topCoverOf: _topNodeCoverUrl,
         headersOf: cfg.headersFor,
         coverUploader: uploadCoverFromPicker,
         coverMenuOf: _coverMenuFor,

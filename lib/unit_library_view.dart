@@ -719,6 +719,14 @@ class StarredUnitsPage extends StatefulWidget {
   final void Function(UnitLibrary unit) onToggleUnitStar;
   final UnitCoverOf? unitCoverOf;
 
+  /// 顶级单元库（媒体库根）的封面链；与主页网格同一个入参。
+  ///
+  /// owner 2026-12-11（C 组第 28 条）：媒体库卡片在主页走
+  /// 「手动指针 > 自定义 `_cover/` > 词条色块」，进星标页后却走通用
+  /// `unitCoverUrl`（会回落到子树作品封面），同一张卡片两处封面不一致。
+  /// 顶级卡在这里改走主页同一条链。
+  final UnitCoverOf? topCoverOf;
+
   /// 鉴权头（按基础库 id）；为空时封面请求不带头（公开媒体）。
   final Map<String, String> Function([String? lib])? headersOf;
 
@@ -740,6 +748,7 @@ class StarredUnitsPage extends StatefulWidget {
     required this.onOpenUnit,
     required this.onToggleUnitStar,
     this.unitCoverOf,
+    this.topCoverOf,
     this.headersOf,
     this.coverUploader,
     this.coverMenuOf,
@@ -794,7 +803,12 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
       // 会先把**每一张**卡片的封面链跑一遍（几百个基础库 = 几百次
       // `basicCoverUrl`），再只用前 8 张的结果。
       items: units.map((u) => (
-            cover: widget.unitCoverOf?.call(u) ?? '',
+            // 顶级卡与主页同一条封面链（见 [topCoverOf]）。
+            cover: (u.rel.trim().isEmpty
+                    ? (widget.topCoverOf ?? widget.unitCoverOf)
+                    : widget.unitCoverOf)
+                    ?.call(u) ??
+                '',
             headers: unitHeadersOf(u, widget.headersOf),
           )),
     );
@@ -836,10 +850,21 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
                   itemBuilder: (_, i) {
                     final u = units[i];
                     final coverLib = u.coverLib?.id ?? '';
+                    // 顶级卡（媒体库根 rel 为空）与主页同一套封面优先级；
+                    // 否则星标页会走通用自动封面，两处图不一样（第 28 条）。
+                    final isTop = u.rel.trim().isEmpty;
+                    final coverOf = isTop
+                        ? (widget.topCoverOf ?? widget.unitCoverOf)
+                        : widget.unitCoverOf;
                     return UnitLibraryCard(
                       unit: u,
-                      coverUrl: widget.unitCoverOf?.call(u) ?? '',
-                      coverUrlOf: widget.unitCoverOf,
+                      topCard: isTop,
+                      fallbackTint: isTop
+                          ? LibraryBadge.colorForUnit(u.id,
+                              order: UnitBadgeRegistry.order)
+                          : null,
+                      coverUrl: coverOf?.call(u) ?? '',
+                      coverUrlOf: coverOf,
                       headers: unitHeadersOf(u, widget.headersOf),
                       starred: true,
                       onToggleStar: () => _toggle(u),
