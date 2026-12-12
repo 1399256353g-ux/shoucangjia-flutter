@@ -2954,6 +2954,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             Wrap(spacing: 6, children: [
               for (final e in EntryPattern.values)
                 ChoiceChip(
+                  // 选项自带缩略纹理：点之前就能看到「纯色/斜纹/横线/点阵」
+                  // 长什么样（第 41 条「底纹图案无预览」）。
+                  avatar: EntryPatternSwatch(e),
                   label: Text(kEntryPatternNames[e] ?? e.name),
                   selected: p == e,
                   onSelected: (_) => setDlg(() => p = e),
@@ -3365,6 +3368,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
               Wrap(spacing: 6, children: [
                 for (final e in EntryPattern.values)
                   ChoiceChip(
+                    // 与层级外观弹层同一处缩略预览（第 41 条）。
+                    avatar: EntryPatternSwatch(e),
                     label: Text(kEntryPatternNames[e] ?? e.name),
                     selected: p == e,
                     onSelected: (_) => setDlg(() => p = e),

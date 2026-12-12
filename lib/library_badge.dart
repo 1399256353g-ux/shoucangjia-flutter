@@ -1007,6 +1007,20 @@ class LibraryBadge {
     );
   }
 
+  /// 设置页「底纹图案」选项的缩略预览底：复用词条真正用的图案块
+  /// （同一个 `_EntryPatternImage`），只是把浓度压到 55%，让 22×22 的
+  /// 小方块里既看得到底色也看得到纹理。
+  ///
+  /// 不另画一遍：第 135 批的教训就是设置页与卡片各画一套，最后对不上。
+  static BoxDecoration patternSwatchDecoration(EntryPattern p) {
+    const int argb = 0xFF8B5CF6;
+    return BoxDecoration(
+      color: colorFromArgb(argb).withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(4),
+      image: _patternImage(p, argb, fillAlpha: 0.55),
+    );
+  }
+
   /// 把图案合成进底纹（颜色 + 圆角 + 图案三者同一个 decoration）。
   static BoxDecoration fillDecorationWithPatternFor(
           LibEntryKind kind, int argb) {
@@ -1859,6 +1873,27 @@ class LibBadgeChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 设置页「底纹图案」选项的缩略预览（owner 2026-12-11 第 41 条：
+/// 「底纹图案无预览」——此前四项只有中文名，选之前看不到纹理）。
+///
+/// 绘制来源与词条同一处（[LibraryBadge.patternSwatchDecoration] →
+/// 同一个 `_EntryPatternImage`）；尺寸固定 22×22，纯预览，不参与测量，
+/// 也不改词条本身的形状/尺寸/圆角。
+class EntryPatternSwatch extends StatelessWidget {
+  final EntryPattern pattern;
+
+  const EntryPatternSwatch(this.pattern, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: LibraryBadge.patternSwatchDecoration(pattern),
     );
   }
 }
