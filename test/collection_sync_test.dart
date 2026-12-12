@@ -154,4 +154,28 @@ void main() {
             .map((e) => e.idx),
         [2]);
   });
+
+  test('媒体库根（Secret）按结构展示全部同步源，不看目录名文本', () {
+    final rows = parseCollectionSettings({
+      'collections': [
+        {'idx': 1, 'name': '其他', 'count': 10, 'sync': true},
+        {'idx': 2, 'name': '丝', 'count': 20, 'sync': true},
+      ],
+    });
+    // 单连接媒体库根：rel 为空、名字是 Secret（不是 douyin）。
+    expect(
+        syncCollectionsForUnit(rows, unitName: 'Secret', unitRel: '')
+            .map((e) => e.idx),
+        [1, 2]);
+    // 库根的直接子节点（只有一段 rel）也是同步源容器。
+    expect(
+        syncCollectionsForUnit(rows, unitName: '杂项', unitRel: '杂项')
+            .map((e) => e.idx),
+        [1, 2]);
+    // 更深一层、又无同名项时仍不把全部同步源塞进来。
+    expect(
+        syncCollectionsForUnit(rows, unitName: '杂项', unitRel: 'A/B')
+            .map((e) => e.idx),
+        isEmpty);
+  });
 }

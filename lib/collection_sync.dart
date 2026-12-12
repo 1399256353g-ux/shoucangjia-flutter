@@ -149,7 +149,7 @@ List<String> _unitKeys(String unitName, String unitRel) {
 /// 单个单元库应该展示/管理的同步源。
 ///
 /// - 目录名与同步源同名（去掉序号后）→ 只显示该同步源；
-/// - 顶级单元库（`(2) douyin` 这类只有一段的库）→ 显示全部同步源；
+/// - 媒体库根（rel 为空）及其直接子节点（只有一段 rel）→ 显示全部同步源；
 /// - 找不到同名项时退回「包含」匹配；
 /// - 仍无线索则返回空列表，页面明确提示「未找到同名同步源」，
 ///   不把账号全部同步源错误地塞进无关单元库。
@@ -166,11 +166,13 @@ List<CollectionSyncInfo> syncCollectionsForUnit(
   ];
   if (exact.isNotEmpty) return exact;
   final segs = relSegments(unitRel);
-  // 只有抖音库根这种「本身就是同步源容器」的顶级单元库才展示全部；
-  // 其它无关库根不应把账号全部同步源塞进来。
-  final unitKey = syncUnitKey(unitName);
-  final isSyncRoot = unitKey == 'douyin' || unitKey.contains('抖音');
-  if (segs.length <= 1 && isSyncRoot) return rows;
+  // 媒体库根（rel 为空）与它的直接子节点（只有一段 rel）本身就是同步源
+  // 容器，展示全部同步源。
+  //
+  // owner 2026-12-12：此前这里把「同步源容器」写死成名称 `douyin / 抖音`，
+  // 而单连接媒体库根叫 `Secret`，判定永远不成立——「显示所有同步收藏夹」
+  // 于是失效。层级只由 rel 的段数判定，不看任何目录名文本。
+  if (segs.length <= 1) return rows;
   final fuzzy = <CollectionSyncInfo>[
     for (final r in rows)
       if (keys.any((k) {
