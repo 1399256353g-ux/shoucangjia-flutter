@@ -34,9 +34,15 @@ class PlaybackPrefs {
   /// 是否乱序播放。
   final bool shuffle;
 
+  /// 音量（0–100）与静音状态：owner 2026-12-12「播放器设置记忆」。
+  final double volume;
+  final bool muted;
+
   const PlaybackPrefs({
     this.link = const LoopLink(),
     this.shuffle = false,
+    this.volume = 100,
+    this.muted = false,
   });
 
   static const PlaybackPrefs defaults = PlaybackPrefs();
@@ -49,6 +55,8 @@ class PlaybackPrefs {
         'autoplay': link.autoplay,
         'restoreAutoplay': link.restoreAutoplay,
         'shuffle': shuffle,
+        'volume': volume,
+        'muted': muted,
       };
 
   /// 容错解析：任何字段坏了只影响它自己，其余照常恢复。
@@ -70,18 +78,30 @@ class PlaybackPrefs {
         restoreAutoplay: restore,
       ),
       shuffle: _boolPref(raw['shuffle'], false),
+      volume: _doublePref(raw['volume'], 100),
+      muted: _boolPref(raw['muted'], false),
     );
   }
 
   /// 本机 prefs 只认 bool：类型不对就用默认值（不把服务端兼容规则带进来）。
   static bool _boolPref(dynamic v, bool d) => v is bool ? v : d;
 
-  @override
-  bool operator ==(Object other) =>
-      other is PlaybackPrefs && other.link == link && other.shuffle == shuffle;
+  /// 音量：只认有限数值，夹到 0–100；坏数据回默认。
+  static double _doublePref(dynamic v, double d) {
+    if (v is num && v.isFinite) return v.toDouble().clamp(0, 100);
+    return d;
+  }
 
   @override
-  int get hashCode => Object.hash(link, shuffle);
+  bool operator ==(Object other) =>
+      other is PlaybackPrefs &&
+      other.link == link &&
+      other.shuffle == shuffle &&
+      other.volume == volume &&
+      other.muted == muted;
+
+  @override
+  int get hashCode => Object.hash(link, shuffle, volume, muted);
 }
 
 /// 落盘键（版本化，日后改结构可换键名平滑迁移）。

@@ -13021,6 +13021,9 @@ class _PlayerPageState extends State<PlayerPage>
   /// 两个解码器槽位。反过来若回过连播开启，则要补一次预载。
   Future<void> _restorePlaybackPrefs() async {
     final p = await loadPlaybackPrefs();
+    volume = p.volume;
+    muted = p.muted;
+    if (volume > 0) lastVol = volume;
     if (!mounted) return;
     // 0.9.356：倍速只从 `AppSettings.defaultSpeed` 来（设置页写的也是它）。
     // 此前这里被 `p.speed` 覆盖，那个值在本机恒为默认 1.0 —— 设置页选的
@@ -13047,6 +13050,8 @@ class _PlayerPageState extends State<PlayerPage>
   /// 连播/循环/乱序——同一个量两个落盘处就一定会出现「改一处不生效」。
   void _persistPlaybackPrefs() {
     unawaited(savePlaybackPrefs(PlaybackPrefs(
+      volume: volume,
+      muted: muted,
       link: _link,
       shuffle: shuffle,
     )));
@@ -15577,6 +15582,7 @@ class _PlayerPageState extends State<PlayerPage>
     });
     player.setVolume(volume);
     _keepVolHint();
+    _persistPlaybackPrefs();
   }
 
   // H14：统一设置音量（0–100），静音状态跟随音量归零/恢复。
@@ -15623,6 +15629,7 @@ class _PlayerPageState extends State<PlayerPage>
     });
     // P1b：评论面板打开期间保持静音，关闭时由面板逻辑恢复。
     player.setVolume(_commentVisible ? 0 : nv);
+    _persistPlaybackPrefs();
   }
 
   // 长按/横向拖动喇叭调音量：以按下时的音量为基准累加位移。
