@@ -1867,6 +1867,132 @@ Future<Map<String, dynamic>?> postWorkMove(String lib, String id, String toRel,
   }
 }
 
+
+/// K2：批量移动的目标文件夹候选（按选中作品推断作者前缀，只列同作者目录）。
+///
+/// 作者页与基础库页共用这一处：调用方给的是**作品对象**而不是 id，页面
+/// 不需要再各自按 id 反查（基础库页手里就是作品列表）。
+Future<String?> pickMoveTargetForWorks(
+    BuildContext context, String lib, List<Map<String, dynamic>> works) async {
+  try {
+    final r = await http
+        .get(cfg.u('/api/cat/tree', lib: lib), headers: cfg.headersFor(lib))
+        .timeout(kTimeoutReadHeavy);
+    if (r.statusCode != 200) {
+      failureToastIn(context, '读取目录', httpErrorText(r.statusCode));
+      return null;
+    }
+    final tree = jsonOf(r);
+    // 用选中作品第一条媒体路径推断作者前缀，只列出该作者下的目录。
+    String prefix = '';
+    for (final w in works) {
+      final paths = workMediaPaths(w);
+      final media = paths.isEmpty ? '' : paths.first;
+      if (isMediaPath(media)) {
+        prefix = authorPrefixOfMedia(media);
+        break;
+      }
+    }
+    final cands = moveTargetCandidates(tree, prefix);
+    if (cands.isEmpty) {
+      showToastIn(context, '没有可用的目标文件夹（需同作者同单元库）');
+      return null;
+    }
+    if (!context.mounted) return null;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('移动到文件夹'),
+        content: SizedBox(
+          width: 420,
+          height: 420,
+          child: cands.length > 400
+              ? ListView.builder(
+                  itemCount: 400,
+                  itemBuilder: (_, i) => ListTile(
+                    dense: true,
+                    title: Text(cands[i],
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () => Navigator.of(ctx).pop(cands[i]),
+                  ),
+                )
+              : ListView(
+                  children: [
+                    for (final c in cands)
+                      ListTile(
+                        dense: true,
+                        title: Text(c,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onTap: () => Navigator.of(ctx).pop(c),
+                      ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消')),
+        ],
+      ),
+    );
+  } catch (e) {
+    failureToastIn(context, '读取目录', errorText(e));
+    return null;
+  }
+}
+
+/// K2：作品批量移动的完整流程（选目标 → 确认 → 逐条 dry/confirm）。
+///
+/// 返回 true 表示用户确认过并执行了移动（可能有部分失败，结果已提示）；
+/// false 表示取消/没有候选，调用方保留选中状态即可。
+///
+/// 作者页与基础库页共用，避免两页各写一条移动链：规则（同作者同单元库、
+/// 先预检再确认）只在服务端 `POST /api/work/move` 一处。
+Future<bool> runBatchMoveFlow({
+  required BuildContext context,
+  required String lib,
+  required List<Map<String, dynamic>> works,
+}) async {
+  final targets = <String>[
+    for (final w in works)
+      if ('${w['id'] ?? ''}'.trim().isNotEmpty) '${w['id']}'.trim(),
+  ];
+  if (targets.isEmpty) return false;
+  final target = await pickMoveTargetForWorks(context, lib, works);
+  if (target == null || !canBatchMove(targets.toSet(), target)) return false;
+  if (!context.mounted) return false;
+  final ok = await confirmAction(
+    context,
+    title: '批量移动',
+    message: batchMoveConfirmText(targets.length, target),
+    confirmLabel: '确认移动',
+  );
+  if (!ok) return false;
+  var done = 0;
+  final errors = <String>[];
+  for (final id in targets) {
+    // 先 dry 预检（服务端校验同作者/同单元库），再确认执行。
+    final dry = await postWorkMove(lib, id, target);
+    if (dry == null || !serviceSaidOk(dry)) {
+      errors.add(failureTextOf(dry));
+      continue;
+    }
+    final j = await postWorkMove(lib, id, target, confirm: true);
+    if (j != null && serviceSaidOk(j)) {
+      done++;
+    } else {
+      errors.add(failureTextOf(j));
+    }
+  }
+  if (!context.mounted) return true;
+  showToastIn(
+      context,
+      errors.isEmpty
+          ? '已移动 $done 个作品到「$target」'
+          : '已移动 $done 个，${failureLine('', errors.first)}');
+  return true;
+}
+
 /// K2：从作品媒体路径推断作者目录前缀（VID/PIC 之前的段）。
 /// 路径形如 `/media/<lib>/<rel>`，先去掉 `/media/` 与库 id 再取前缀。
 String authorPrefixOfMedia(String path) {
@@ -7761,6 +7887,9 @@ class _LibraryPageState extends State<LibraryPage> {
         // 删除走服务端同一套接口（回收站 + 可在内容维护里撤销），
         // 不在基础库页另写第二条删除链。
         onDeleteWork: postWorkDelete,
+        // 第 29/30 条：管理条的作品「移动」与作者页共用一条流程。
+        onMoveWorks: (ctx, ws) =>
+            runBatchMoveFlow(context: ctx, lib: b.id, works: ws),
       ),
     ));
   }
@@ -10244,6 +10373,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
+        // 第 29/30 条：从库排行打开的基础库也能在管理条里移动作品。
+        onMoveWorks: (ctx, ws) =>
+            runBatchMoveFlow(context: ctx, lib: b.id, works: ws),
         // owner 2026-12-09：「从库排行榜点进去的库主页不好点击进作品」。
         // 上一版这里没传 `onPlay`，作品卡点了没有去向——补上与
         // 首页打开基础库时同一条播放跳转。
@@ -21386,75 +21518,6 @@ class _AuthorPageState extends State<AuthorPage> {
     }
   }
 
-  Future<String?> _pickMoveTarget(String lib) async {
-    try {
-      final r = await http
-          .get(cfg.u('/api/cat/tree', lib: lib), headers: cfg.headersFor(lib))
-          .timeout(kTimeoutReadHeavy);
-      if (r.statusCode != 200) {
-        failureToast(this, '读取目录', httpErrorText(r.statusCode));
-        return null;
-      }
-      dynamic tree = jsonOf(r);
-      // 用选中作品第一条媒体路径推断作者前缀，只列出该作者下的目录。
-      String prefix = '';
-      for (final id in selectedWorks) {
-        final w = _workById(id);
-        final paths = workMediaPaths(w);
-        final media = paths.isEmpty ? '' : paths.first;
-        if (isMediaPath(media)) {
-          prefix = authorPrefixOfMedia(media);
-          break;
-        }
-      }
-      final cands = moveTargetCandidates(tree, prefix);
-      if (cands.isEmpty) {
-        _toast('没有可用的目标文件夹（需同作者同单元库）');
-        return null;
-      }
-      if (!mounted) return null;
-      return showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('移动到文件夹'),
-          content: SizedBox(
-            width: 420,
-            height: 420,
-            child: cands.length > 400
-                ? ListView.builder(
-                    itemCount: 400,
-                    itemBuilder: (_, i) => ListTile(
-                      dense: true,
-                      title: Text(cands[i],
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                      onTap: () => Navigator.of(ctx).pop(cands[i]),
-                    ),
-                  )
-                : ListView(
-                    children: [
-                      for (final c in cands)
-                        ListTile(
-                          dense: true,
-                          title: Text(c,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          onTap: () => Navigator.of(ctx).pop(c),
-                        ),
-                    ],
-                  ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消')),
-          ],
-        ),
-      );
-    } catch (e) {
-      failureToast(this, '读取目录', errorText(e));
-      return null;
-    }
-  }
-
   Future<void> _batchMove() async {
     if (_batchBusy || !canBatchDelete(selectedWorks)) return;
     final groups = _selectedByLib();
@@ -21463,40 +21526,17 @@ class _AuthorPageState extends State<AuthorPage> {
       return;
     }
     final lib = groups.keys.first;
-    final ids = groups[lib]!;
+    final works = <Map<String, dynamic>>[
+      for (final id in selectedWorks)
+        if (_workById(id) != null) _workById(id)!,
+    ];
     setState(() => _batchBusy = true);
     try {
-      final target = await _pickMoveTarget(lib);
-      if (target == null || !canBatchMove(selectedWorks, target)) return;
-      if (!mounted) return;
-      final ok = await confirmAction(
-        context,
-        title: '批量移动',
-        message: batchMoveConfirmText(ids.length, target),
-        confirmLabel: '确认移动',
-      );
-      if (!ok) return;
-      var done = 0;
-      final errors = <String>[];
-      for (final id in ids) {
-        // 先 dry 预检（服务端校验同作者/同单元库），再确认执行。
-        final dry = await postWorkMove(lib, id, target);
-        if (dry == null || !serviceSaidOk(dry)) {
-          errors.add(failureTextOf(dry));
-          continue;
-        }
-        final j = await postWorkMove(lib, id, target, confirm: true);
-        if (j != null && serviceSaidOk(j)) {
-          done++;
-        } else {
-          errors.add(failureTextOf(j));
-        }
-      }
+      final moved =
+          await runBatchMoveFlow(context: context, lib: lib, works: works);
+      if (!moved) return;
       _exitSelect();
       await load();
-      _toast(errors.isEmpty
-          ? '已移动 $done 个作品到「$target」'
-          : '已移动 $done 个，${failureLine('', errors.first)}');
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }

@@ -382,6 +382,14 @@ class BasicLibPage extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function(String lib, String id,
       {bool confirm})? onDeleteWork;
 
+  /// 作品批量移动（第 29/30 条：基础库页管理条）。
+  ///
+  /// 与删除同一条口径：移动规则只在服务端 `POST /api/work/move` 一处，
+  /// 本页只把选中的**作品对象**交给调用方注入的流程，不另写移动链。
+  /// 为空表示这个入口不提供移动（例如从库排行打开时未接线）。
+  final Future<bool> Function(
+      BuildContext context, List<Map<String, dynamic>> works)? onMoveWorks;
+
   const BasicLibPage({
     super.key,
     required this.basic,
@@ -399,6 +407,7 @@ class BasicLibPage extends StatefulWidget {
     this.basicColor,
     this.siblingBasics = const <BasicLib>[],
     this.onDeleteWork,
+    this.onMoveWorks,
   });
 
   @override
@@ -1770,6 +1779,15 @@ class _BasicLibPageState extends State<BasicLibPage>
             child: Text(allSel ? '取消全选' : '全选',
                 style: const TextStyle(fontSize: 12)),
           ),
+          if (!manageAuthors)
+            TextButton.icon(
+              key: const ValueKey('basic-manage-move'),
+              onPressed: (batchBusy || n == 0 || widget.onMoveWorks == null)
+                  ? null
+                  : _moveSelected,
+              icon: const Icon(Icons.drive_file_move_outline, size: 16),
+              label: const Text('移动', style: TextStyle(fontSize: 12)),
+            ),
           TextButton.icon(
             key: const ValueKey('basic-manage-delete'),
             onPressed: (batchBusy || n == 0) ? null : _deleteSelected,
@@ -1833,6 +1851,38 @@ class _BasicLibPageState extends State<BasicLibPage>
       return _authorIdIn(name, jsonMapOf(r));
     } catch (_) {
       return '';
+    }
+  }
+
+  /// 移动选中的作品：只做作品维度（服务端 `POST /api/work/move` 只认作品）。
+  ///
+  /// 目标候选 / 二次确认 / 逐条预检都在 `onMoveWorks` 注入的流程里，
+  /// 与作者页共用同一条链；本页只负责传作品、清选中、刷新读数。
+  Future<void> _moveSelected() async {
+    if (batchBusy || manageAuthors) return;
+    final mv = widget.onMoveWorks;
+    if (mv == null) {
+      _snack('这个入口不支持移动');
+      return;
+    }
+    final sel = <Map<String, dynamic>>[
+      for (final w in works)
+        if (w is Map && selectedIds.contains('${w['id'] ?? ''}'))
+          Map<String, dynamic>.from(w),
+    ];
+    if (sel.isEmpty) {
+      _snack('没有可移动的作品');
+      return;
+    }
+    setState(() => batchBusy = true);
+    try {
+      final moved = await mv(context, sel);
+      if (!moved || !mounted) return;
+      selectedIds.clear();
+      await _loadAuthors();
+      await _loadWorks(reset: true);
+    } finally {
+      if (mounted) setState(() => batchBusy = false);
     }
   }
 
