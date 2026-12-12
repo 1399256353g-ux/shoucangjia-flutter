@@ -11805,7 +11805,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
     );
     if (res == null || !mounted) return;
-    setState(() => _filter = res);
+    // owner 2026-12-12：作者页筛选「命中数变了、列表不变」——本页列表读的是
+    // 缓存的 `_ordered`，只改 `_filter` 不会重算。筛选应用后必须重跑一次排序/
+    // 过滤，否则界面还停在上一次的结果上。
+    setState(() {
+      _filter = res;
+      _applyOrder();
+    });
     savePageFilter('authors', res);
   }
 
@@ -12157,7 +12163,10 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                     onOpen: _openFilter,
                     onClear: () {
                       final empty = AuthorFilterState();
-                      setState(() => _filter = empty);
+                      setState(() {
+                        _filter = empty;
+                        _applyOrder();
+                      });
                       savePageFilter('authors', empty);
                     },
                     summary: f.isActive
