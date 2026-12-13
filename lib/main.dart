@@ -1283,6 +1283,54 @@ List<LibTreeEntry> libTreeRootsOf(Iterable<LibMeta> ms) {
   return out;
 }
 
+/// 结构树（`/api/nodes`）缺失时的兜底：用单元库/基础库平表拼出同形状的树。
+///
+/// owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。服务端没给出节点
+/// 信息时 `libTreeRootsOf` 返回空列表，面板里一个库都没有；这里按
+/// `units` + `basicToUnit` 还原「媒体库 → 单元库 → 基础库」，保证永远有
+/// 可勾的节点（结构树存在时仍以结构树为准）。
+List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
+  final out = libTreeRootsOf(ms);
+  if (out.any((e) => e.children.isNotEmpty)) return out;
+  final roots = <LibTreeEntry>[];
+  var seq = 0;
+  for (final m in ms) {
+    final byUnit = <String, List<LibTreeEntry>>{};
+    final loose = <LibTreeEntry>[];
+    for (final b in m.filterBasics) {
+      final node = LibTreeEntry(id: b.id, name: b.name, isBasic: true);
+      // 基础库 → 单元库只走 `unitOfBasic` 这一处出口（契约 103 条）。
+      final uid = m.unitOfBasic(b.id);
+      if (uid.isEmpty) {
+        loose.add(node);
+      } else {
+        (byUnit[uid] ??= <LibTreeEntry>[]).add(node);
+      }
+    }
+    if (byUnit.isEmpty && loose.isEmpty) continue;
+    final kids = <LibTreeEntry>[
+      for (final u in m.units)
+        if ((byUnit[u.id] ?? const <LibTreeEntry>[]).isNotEmpty)
+          LibTreeEntry(
+              id: u.id,
+              name: u.name,
+              children: sortedLibEntries(byUnit[u.id]!)),
+      ...loose,
+    ];
+    for (final e in byUnit.entries) {
+      if (m.units.any((u) => u.id == e.key)) continue;
+      kids.add(LibTreeEntry(
+          id: e.key, name: e.key, children: sortedLibEntries(e.value)));
+    }
+    roots.add(LibTreeEntry(
+      id: 'media:${m.topName}#${seq++}',
+      name: m.topName.trim().isEmpty ? '媒体库' : m.topName,
+      children: sortedLibEntries(kids),
+    ));
+  }
+  return roots;
+}
+
 /// 媒体库（库根）显示名：取第一份有名字的 meta。
 String libMediaNameOf(Iterable<LibMeta> ms) {
   for (final m in ms) {
@@ -7887,9 +7935,6 @@ class _LibraryPageState extends State<LibraryPage> {
         // 删除走服务端同一套接口（回收站 + 可在内容维护里撤销），
         // 不在基础库页另写第二条删除链。
         onDeleteWork: postWorkDelete,
-        // 第 29/30 条：管理条的作品「移动」与作者页共用一条流程。
-        onMoveWorks: (ctx, ws) =>
-            runBatchMoveFlow(context: ctx, lib: b.id, works: ws),
       ),
     ));
   }
@@ -10373,9 +10418,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
-        // 第 29/30 条：从库排行打开的基础库也能在管理条里移动作品。
-        onMoveWorks: (ctx, ws) =>
-            runBatchMoveFlow(context: ctx, lib: b.id, works: ws),
         // owner 2026-12-09：「从库排行榜点进去的库主页不好点击进作品」。
         // 上一版这里没传 `onPlay`，作品卡点了没有去向——补上与
         // 首页打开基础库时同一条播放跳转。
@@ -19506,18 +19548,23 @@ class _RecommendPageState extends State<RecommendPage> {
     // 作品列表必须按**这条作品自己的类型**过滤；用作者聚合类型会把
     // 「有图片的作者」的全部视频也带出来。
     final types = type == 'other' ? const <String>{} : <String>{type};
+    // owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。
+    // 树按全部库生成后，节点可能来自别的 meta；再用页面单份 `meta` 求归属，
+    // 选中别的库就一条也命不中，看起来就是「树里的库没用」。
+    // 这里按作品自己的 `_lib` 取对应 meta，取不到才回落页面 meta。
+    final m = metas[workLibTag(w)] ?? meta;
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
-    final own = meta?.ownershipOf(
+    final own = m?.ownershipOf(
             bid: '${w['_bid'] ?? ''}', libTag: workLibTag(w), mediaPath: av) ??
         (basic: '', unit: '');
     final basic = own.basic;
     final unit = own.unit;
     return f.matches(
       basicId: basic,
-      bigId: meta?.bigIdFor(av) ?? '',
+      bigId: m?.bigIdFor(av) ?? '',
       unitId: unit,
-      topId: unit.isEmpty ? '' : (meta?.topIdFor(unit) ?? ''),
-      grade: meta?.gradeFor(a, _authorCount[a] ?? 0) ?? '',
+      topId: unit.isEmpty ? '' : (m?.topIdFor(unit) ?? ''),
+      grade: m?.gradeFor(a, _authorCount[a] ?? 0) ?? '',
       workTypes: types,
     );
   }
@@ -19553,7 +19600,7 @@ class _RecommendPageState extends State<RecommendPage> {
       basicUnitOf: meta?.basicToUnit ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) => works.where((w) => _matches(w, f)).length,
     );
@@ -21523,30 +21570,6 @@ class _AuthorPageState extends State<AuthorPage> {
     }
   }
 
-  Future<void> _batchMove() async {
-    if (_batchBusy || !canBatchDelete(selectedWorks)) return;
-    final groups = _selectedByLib();
-    if (groups.length != 1) {
-      _toast('批量移动一次只能处理同一基础库的作品');
-      return;
-    }
-    final lib = groups.keys.first;
-    final works = <Map<String, dynamic>>[
-      for (final id in selectedWorks)
-        if (_workById(id) != null) _workById(id)!,
-    ];
-    setState(() => _batchBusy = true);
-    try {
-      final moved =
-          await runBatchMoveFlow(context: context, lib: lib, works: works);
-      if (!moved) return;
-      _exitSelect();
-      await load();
-    } finally {
-      if (mounted) setState(() => _batchBusy = false);
-    }
-  }
-
   // K2 第3项：服务端暂未提供"手动新增作品"接口，入口保留但置灰。
   void _manualAddUnavailable() {
     _toast('服务端未提供新增作品接口');
@@ -22199,15 +22222,6 @@ class _AuthorPageState extends State<AuthorPage> {
                                     ? '取消全选'
                                     : '全选',
                                 style: const TextStyle(fontSize: 12))),
-                        TextButton.icon(
-                            onPressed: (_batchBusy ||
-                                    !canBatchMove(selectedWorks, 'x'))
-                                ? null
-                                : _batchMove,
-                            icon: const Icon(Icons.drive_file_move_outline,
-                                size: 16),
-                            label: const Text('移动',
-                                style: TextStyle(fontSize: 12))),
                         TextButton.icon(
                             onPressed:
                                 (_batchBusy || !canBatchDelete(selectedWorks))
