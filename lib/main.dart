@@ -13164,7 +13164,6 @@ class _PlayerPageState extends State<PlayerPage>
   // 连播兜底：视频已就绪但播放器未在播放时补一次 play。
   double? dragFrac;
   // 图文进度条拖动时当前指向的图片序号（null = 未在拖动）
-  int? dragPic;
   bool resumeAfterDrag = false;
   bool dropBusy = false;
   int dropDayLeft = 1;
@@ -17864,20 +17863,25 @@ class _PlayerPageState extends State<PlayerPage>
                           fontSize: 10.5, color: Colors.lightBlueAccent))),
                 ),
               Row(children: [
-                Text(
-                    isV
-                        ? '${fmt(pos)} / ${fmt(dur)}'
-                        // 单图没有“第几张/共几张”，不显示计数
-                        : (pics.length > 1
-                            ? '${(dragging && dragPic != null ? dragPic! : idx) + 1}/${pics.length}'
-                            : ''),
-                    // P0 §3：非全屏时间 11px tabular / 白 90%。
-                    // L14：全屏时间与下排计数用同一 11px 等宽数字，
-                    // 缩小成 10px 会让它与下面的「n / N」字宽不齐。
-                    style: fs
-                        ? kProgressTimeStyle
-                        : kProgressTimeStyle.copyWith(
-                            color: kProgressTimeColor)),
+                // P0 §3：非全屏时间 11px tabular / 白 90%。
+                // L14：全屏时间与下排计数用同一 11px 等宽数字。
+                if (isV)
+                  Text('${fmt(pos)} / ${fmt(dur)}',
+                      style: fs
+                          ? kProgressTimeStyle
+                          : kProgressTimeStyle.copyWith(
+                              color: kProgressTimeColor))
+                // 多图图文：拖动时计数跟随预览索引（实时），单图不显示。
+                else if (pics.length > 1)
+                  ValueListenableBuilder<int?>(
+                    valueListenable: _picDragVN,
+                    builder: (_, drag, __) => Text(
+                        '${(drag ?? idx) + 1}/${pics.length}',
+                        style: fs
+                            ? kProgressTimeStyle
+                            : kProgressTimeStyle.copyWith(
+                                color: kProgressTimeColor)),
+                  ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: LayoutBuilder(builder: (ctx, cons) {
@@ -18289,10 +18293,11 @@ class _PlayerPageState extends State<PlayerPage>
           },
           onHorizontalDragEnd: (_) {
             final k = _picDragVN.value;
-            _picDragVN.value = null;
+            // 先提交索引再清预览：反过来会有一帧回到旧图，观感像「回退」。
             setState(() {
               if (k != null) _setPicIndex(k);
             });
+            _picDragVN.value = null;
           },
           onHorizontalDragCancel: () {
             _picDragVN.value = null;
@@ -18349,8 +18354,9 @@ class _PlayerPageState extends State<PlayerPage>
     required int idx,
     required double width,
   }) {
-    // H1：按下即进入拖动，松手才切换图片（owner 2026-11-21：去掉滑动震动）；
-    // 拖动中的目标段放大到与视频进度条一致（7px）。
+    // owner 2026-12-14：拖动过程中就按目标段换图（实时），不是松手才切。
+    // 预览索引统一走 `_picDragVN`：图片视图监听它，拖动中只重建图片与分段条，
+    // 不触发整页 setState（整页重建播放器树是以前拖动闪退的根因）。
     int picAt(Offset p) => picIndexAtFraction(p.dx / width, pics.length);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -18361,62 +18367,54 @@ class _PlayerPageState extends State<PlayerPage>
       },
       onHorizontalDragStart: (d) {
         stopAuto();
-        final k = picAt(d.localPosition);
-        setState(() {
-          dragging = true;
-          dragPic = k;
-          dragFrac = unitFraction((k + 0.5) / pics.length);
-        });
+        _picDragVN.value = picAt(d.localPosition);
       },
       onHorizontalDragUpdate: (d) {
         final f = scrubFractionOf(d.localPosition.dx, width);
         if (f == null) return;
-        final k = picIndexAtFraction(f, pics.length);
-        setState(() {
-          dragPic = k;
-          dragFrac = f;
-        });
+        _picDragVN.value = picIndexAtFraction(f, pics.length);
       },
       onHorizontalDragEnd: (_) {
-        final k = dragPic;
+        final k = _picDragVN.value;
+        // 先提交再清预览：反过来会有一帧回到旧图。
         setState(() {
           if (k != null) _setPicIndex(k);
-          dragging = false;
-          dragPic = null;
-          dragFrac = null;
         });
+        _picDragVN.value = null;
       },
       onHorizontalDragCancel: () {
-        setState(() {
-          dragging = false;
-          dragPic = null;
-          dragFrac = null;
-        });
+        _picDragVN.value = null;
       },
       child: SizedBox(
         height: 30,
-        child: Row(
-          children: List.generate(pics.length, (k) {
-            final selected = k == (dragging ? dragPic : idx);
-            final active = k <= (dragging ? (dragPic ?? idx) : idx);
-            return Expanded(
-              child: Container(
-                height: 30,
-                alignment: Alignment.center,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  height: dragging ? (selected ? 7 : 3) : (selected ? 6 : 3),
-                  margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? (selected ? Colors.white : Colors.white70)
-                        : Colors.white24,
-                    borderRadius: BorderRadius.circular(3),
+        child: ValueListenableBuilder<int?>(
+          valueListenable: _picDragVN,
+          builder: (_, drag, __) {
+            final dragging = drag != null;
+            return Row(
+              children: List.generate(pics.length, (k) {
+                final selected = k == (drag ?? idx);
+                final active = k <= (drag ?? idx);
+                return Expanded(
+                  child: Container(
+                    height: 30,
+                    alignment: Alignment.center,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      height: dragging ? (selected ? 7 : 3) : (selected ? 6 : 3),
+                      margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? (selected ? Colors.white : Colors.white70)
+                            : Colors.white24,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              }),
             );
-          }),
+          },
         ),
       ),
     );
@@ -18886,7 +18884,20 @@ class _PlayerPageState extends State<PlayerPage>
                                       _picZoom.scale, _picZoom.scale, 1)
                                     ..setTranslationRaw(_picZoom.offset.dx,
                                         _picZoom.offset.dy, 0),
-                                  child: picView(pics[idx], lib: _curLib),
+                                  // owner 2026-12-14：「图文进度条划到哪里就放哪张，
+                                  // 是实时切换的」。旧实现只在松手时切图，拖动中
+                                  // 只重画分段条。这里让图片本身监听拖动目标：
+                                  // 拖到哪一段就渲染哪一张，松手再提交索引。
+                                  // 只重建图片子树，不触发整页 setState。
+                                  child: ValueListenableBuilder<int?>(
+                                    valueListenable: _picDragVN,
+                                    builder: (_, drag, __) {
+                                      final shown = ((drag ?? idx) % pics.length)
+                                          .clamp(0, pics.length - 1);
+                                      return picView(pics[shown],
+                                          lib: _curLib);
+                                    },
+                                  ),
                                 ),
                               ),
                             );
