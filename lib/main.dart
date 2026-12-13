@@ -5655,8 +5655,11 @@ class _RecommendCountTileState extends State<_RecommendCountTile> {
             // 上限与默认值直接读常量：此前这里与下面 subtitle 各写一遍
             // `0–500` / `默认 40`，改 kRecommendMaxCount / kRecommendDefaultCount
             // 时对话框仍说旧数字，用户照着填会被静默夹紧。
+            // owner 2026-12-13：这里就是「推荐上限」——滑到上限后停止续拉，
+            // 下拉刷新换一批。文案必须写清楚，否则用户以为还能无限滑。
             helperText:
-                '0–$kRecommendMaxCount，0 或留空 = 默认 $kRecommendDefaultCount',
+                '0–$kRecommendMaxCount，0 或留空 = 默认 $kRecommendDefaultCount'
+                '；这是推荐上限，到上限后下拉刷新换一批',
           ),
         ),
         actions: [
@@ -5685,8 +5688,8 @@ class _RecommendCountTileState extends State<_RecommendCountTile> {
       // 同一份「默认值 / 上限」不再硬编码：与上面 helperText 共用常量，
       // 只换数字来源，文案措辞与字号一字未动。
       subtitle: Text(v == 0
-          ? '默认 $kRecommendDefaultCount 个 · 续播自动追加'
-          : '$v 个 · 0–$kRecommendMaxCount · 续播自动追加'),
+          ? '默认 $kRecommendDefaultCount 个 · 到上限后下拉刷新'
+          : '$v 个 · 0–$kRecommendMaxCount · 到上限后下拉刷新'),
       onTap: _edit,
     );
   }
@@ -19449,8 +19452,21 @@ class _RecommendPageState extends State<RecommendPage> {
   ///
   /// [target] 是播放器手里的列表实例（可能不是 [works]），追加后播放器
   /// 可以直接继续连播。失败静默返回 false，不打断播放。
+  /// 推荐上限：设置值，且不少于一屏能铺满的数量（否则首屏就空了）。
+  int _capOf(Size size) {
+    final fill = recommendVisibleCount(size);
+    final want = RecommendCountSettings.value;
+    return want > fill ? want : fill;
+  }
+
   Future<bool> _loadMore({List? target}) async {
     if (_loadingMore || _moreExhausted || !mounted) return false;
+    // owner 2026-12-13：iOS 滑久了越来越卡——此前是无限续拉。
+    // 到「推荐数量」上限就停；列表底部提示下拉刷新换一批。
+    if (works.length >= _capOf(MediaQuery.sizeOf(context))) {
+      _moreExhausted = true;
+      return false;
+    }
     _loadingMore = true;
     try {
       final n = _fetchCount;
@@ -19619,20 +19635,39 @@ class _RecommendPageState extends State<RecommendPage> {
       }
     }
     m ??= meta;
+    final bid = '${w['_bid'] ?? ''}'.trim();
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
     final own = m?.ownershipOf(
-            bid: '${w['_bid'] ?? ''}', libTag: workLibTag(w), mediaPath: av) ??
+            bid: bid, libTag: workLibTag(w), mediaPath: av) ??
         (basic: '', unit: '');
     final basic = own.basic;
     final unit = own.unit;
-    return f.matches(
+    final grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
+    if (f.matches(
       basicId: basic,
       bigId: m?.bigIdFor(av) ?? '',
       unitId: unit,
       topId: unit.isEmpty ? '' : (m?.topIdFor(unit) ?? ''),
-      grade: m?.gradeFor(a, _authorCount[a] ?? 0) ?? '',
+      grade: grade,
       workTypes: types,
-    );
+    )) {
+      return true;
+    }
+    // owner 2026-12-13：「推荐页筛选筛不出东西」。元数据缺失/归属算不出时，
+    // 上面每一项都是空串，勾了任何库都零命中。作品自带 `_bid` 是基础库 id，
+    // 直接和所选基础库比一次；选中单元库时树也会带上该子树的全部基础库 id，
+    // 所以这条兜底能让「按目录树勾选」真正生效。
+    if (bid.isNotEmpty && f.basics.contains(bid)) {
+      return f.matches(
+        basicId: bid,
+        bigId: '',
+        unitId: '',
+        topId: '',
+        grade: grade,
+        workTypes: types,
+      );
+    }
+    return false;
   }
 
   /// 统一筛选后的可见作品；筛选未激活时原样返回。
@@ -19716,9 +19751,7 @@ class _RecommendPageState extends State<RecommendPage> {
   /// 首屏展示数量：默认铺满一屏；设置更大时按设置；续播过则全部展示。
   List _displayWorks(List visible, Size size) {
     if (_showAll) return visible;
-    final fill = recommendVisibleCount(size);
-    final want = RecommendCountSettings.value;
-    final cap = want > fill ? want : fill;
+    final cap = _capOf(size);
     if (visible.length <= cap) return visible;
     // 续播时要往播放器手里的同一列表追加，必须是可变列表。
     return visible.take(cap).toList();
@@ -19771,6 +19804,19 @@ class _RecommendPageState extends State<RecommendPage> {
                         ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
                         : null,
                   ),
+                  // owner 2026-12-13：到上限就停，提示下拉刷新换一批。
+                  if (works.length >= _capOf(MediaQuery.sizeOf(context)))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '已达推荐上限（${_capOf(MediaQuery.sizeOf(context))} 个）· 下拉刷新换一批',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey),
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: works.isEmpty
                         ? const Center(

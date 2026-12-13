@@ -58,7 +58,8 @@ void main() {
     });
 
     test('列表副标题两种状态也读同一对常量', () {
-      final hit = src.indexOf(r"'默认 $kRecommendDefaultCount 个 · 续播自动追加'");
+      // owner 2026-12-13：这里就是「推荐上限」——文案改为到上限后下拉刷新。
+      final hit = src.indexOf(r"'默认 $kRecommendDefaultCount 个 · 到上限后下拉刷新'");
       expect(hit, greaterThan(0), reason: '副标题文案变了，测试需同步更新');
       final around = window(src, hit, 220);
       expect(around.contains(r'$kRecommendMaxCount'), isTrue,
