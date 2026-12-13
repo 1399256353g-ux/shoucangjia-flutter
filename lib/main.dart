@@ -1283,6 +1283,55 @@ List<LibTreeEntry> libTreeRootsOf(Iterable<LibMeta> ms) {
   return out;
 }
 
+/// 目录树节点（只用于按 `rel` 还原筛选树）。
+class _RelDirNode {
+  final Map<String, _RelDirNode> dirs = <String, _RelDirNode>{};
+  final List<LibTreeEntry> leaves = <LibTreeEntry>[];
+}
+
+/// 按基础库的**目录相对路径**（`rel`）还原筛选树：媒体库 → 各级目录 → 基础库。
+///
+/// owner 2026-12-13：「筛选项没按照目录树结构，全部摊开在一起」。
+/// `rel` 就是文件结构里的真实路径，逐段建节点；同名文件夹在不同父级下
+/// 各自独立（节点 id 带全路径前缀），不会被合并成一层。
+List<LibTreeEntry> libTreeRootsFromBasics(
+  Iterable<BasicLib> basics, {
+  String rootName = '',
+}) {
+  final root = _RelDirNode();
+  for (final b in basics) {
+    final segs = normalizeRelPath(b.rel).split('/')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    var cur = root;
+    // 最后一段是基础库自己的文件夹，不单独建单元库节点。
+    for (var i = 0; i < segs.length - 1; i++) {
+      cur = cur.dirs.putIfAbsent(segs[i], () => _RelDirNode());
+    }
+    cur.leaves.add(LibTreeEntry(id: b.id, name: b.name, isBasic: true));
+  }
+  if (root.dirs.isEmpty && root.leaves.isEmpty) return const <LibTreeEntry>[];
+
+  List<LibTreeEntry> walk(_RelDirNode d, String prefix) => <LibTreeEntry>[
+        for (final e in d.dirs.entries)
+          LibTreeEntry(
+            id: 'rel:$prefix${e.key}',
+            name: e.key,
+            children: sortedLibEntries(walk(e.value, '$prefix${e.key}/')),
+          ),
+        ...d.leaves,
+      ];
+
+  return <LibTreeEntry>[
+    LibTreeEntry(
+      id: 'media:rel',
+      name: rootName.trim().isEmpty ? '媒体库' : rootName,
+      children: sortedLibEntries(walk(root, '')),
+    ),
+  ];
+}
+
 /// 结构树（`/api/nodes`）缺失时的兜底：用单元库/基础库平表拼出同形状的树。
 ///
 /// owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。服务端没给出节点
@@ -1290,45 +1339,15 @@ List<LibTreeEntry> libTreeRootsOf(Iterable<LibMeta> ms) {
 /// `units` + `basicToUnit` 还原「媒体库 → 单元库 → 基础库」，保证永远有
 /// 可勾的节点（结构树存在时仍以结构树为准）。
 List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
-  final out = libTreeRootsOf(ms);
-  if (out.any((e) => e.children.isNotEmpty)) return out;
-  final roots = <LibTreeEntry>[];
-  var seq = 0;
-  for (final m in ms) {
-    final byUnit = <String, List<LibTreeEntry>>{};
-    final loose = <LibTreeEntry>[];
-    for (final b in m.filterBasics) {
-      final node = LibTreeEntry(id: b.id, name: b.name, isBasic: true);
-      // 基础库 → 单元库只走 `unitOfBasic` 这一处出口（契约 103 条）。
-      final uid = m.unitOfBasic(b.id);
-      if (uid.isEmpty) {
-        loose.add(node);
-      } else {
-        (byUnit[uid] ??= <LibTreeEntry>[]).add(node);
-      }
-    }
-    if (byUnit.isEmpty && loose.isEmpty) continue;
-    final kids = <LibTreeEntry>[
-      for (final u in m.units)
-        if ((byUnit[u.id] ?? const <LibTreeEntry>[]).isNotEmpty)
-          LibTreeEntry(
-              id: u.id,
-              name: u.name,
-              children: sortedLibEntries(byUnit[u.id]!)),
-      ...loose,
-    ];
-    for (final e in byUnit.entries) {
-      if (m.units.any((u) => u.id == e.key)) continue;
-      kids.add(LibTreeEntry(
-          id: e.key, name: e.key, children: sortedLibEntries(e.value)));
-    }
-    roots.add(LibTreeEntry(
-      id: 'media:${m.topName}#${seq++}',
-      name: m.topName.trim().isEmpty ? '媒体库' : m.topName,
-      children: sortedLibEntries(kids),
-    ));
-  }
-  return roots;
+  final all = ms.toList();
+  final out = libTreeRootsOf(all);
+  // 有真正的单元库层级（根下面还有非基础库子节点）就按结构树走。
+  if (out.any((e) => e.children.any((c) => !c.isBasic))) return out;
+  // 没有层级时，用基础库的 rel 路径还原目录树——绝不把基础库平铺成一层。
+  final basics = <BasicLib>[for (final m in all) ...m.filterBasics];
+  final rel = libTreeRootsFromBasics(basics, rootName: libMediaNameOf(all));
+  if (rel.isNotEmpty) return rel;
+  return out;
 }
 
 /// 媒体库（库根）显示名：取第一份有名字的 meta。
@@ -19637,27 +19656,22 @@ class _RecommendPageState extends State<RecommendPage> {
       if (r.statusCode != 200) return const <LibTreeEntry>[];
       final j = jsonOf(r);
       final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
-      final nodes = <LibTreeEntry>[];
+      final bs = <BasicLib>[];
       for (final e in listOf(raw)) {
         if (e is! Map) continue;
         final id = '${e['id'] ?? ''}'.trim();
         if (id.isEmpty) continue;
-        final nm = '${e['name'] ?? ''}'.trim();
-        nodes.add(
-            LibTreeEntry(id: id, name: nm.isEmpty ? id : nm, isBasic: true));
+        final rel = normalizeRelPath('${e['rel'] ?? ''}'.trim());
+        bs.add(basicLibFromJson(e, id: id, rel: rel));
       }
-      if (nodes.isEmpty) return const <LibTreeEntry>[];
-      final name = libMediaNameOf(metas.values);
-      return <LibTreeEntry>[
-        LibTreeEntry(
-            id: 'media:fallback',
-            name: name.trim().isEmpty ? '媒体库' : name,
-            children: sortedLibEntries(nodes)),
-      ];
+      if (bs.isEmpty) return const <LibTreeEntry>[];
+      return libTreeRootsFromBasics(bs,
+          rootName: libMediaNameOf(metas.values));
     } catch (_) {
       return const <LibTreeEntry>[];
     }
   }
+
 
   Future<void> _openFilter() async {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
