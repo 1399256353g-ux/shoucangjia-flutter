@@ -12700,15 +12700,32 @@ class PlayerPage extends StatefulWidget {
 /// 起始段仍要从机械盘随机读的等待。只影响播放器参数，不动任何媒体文件。
 ///
 /// owner 2026-11-22：热媒体常驻不现实（每个库都可能访问），先做磁盘缓存。
+///
+/// Windows 的缓存根目录固定 E 盘（同 `cover_cache.dart` 的 `kWindowsCacheDir`）：
+/// 以前走 `getTemporaryDirectory()`，即 `C:\Users\<用户>\AppData\Local\Temp`，
+/// 每部作品几十 MB 的封装缓存全部写进 C 盘，与 owner「只写 E 盘」规则冲突。
+const String kWindowsMpvCacheDir = r'E:\Dizi\cache\mpv';
+
 Future<void> _setupMpvDiskCache(Player p) async {
   try {
     final np = p.platform;
     if (np is! NativePlayer) return;
-    final dir = await getTemporaryDirectory();
-    final cacheDir = '${dir.path}${Platform.pathSeparator}mpv-cache';
-    try {
-      await Directory(cacheDir).create(recursive: true);
-    } catch (_) {}
+    final String cacheDir;
+    if (Platform.isWindows) {
+      cacheDir = kWindowsMpvCacheDir;
+      try {
+        await Directory(cacheDir).create(recursive: true);
+      } catch (_) {
+        // E 盘不可用：宁可不启用磁盘缓存，也绝不回落到 C 盘临时目录。
+        return;
+      }
+    } else {
+      final dir = await getTemporaryDirectory();
+      cacheDir = '${dir.path}${Platform.pathSeparator}mpv-cache';
+      try {
+        await Directory(cacheDir).create(recursive: true);
+      } catch (_) {}
+    }
     await np.setProperty('cache', 'yes');
     await np.setProperty('cache-on-disk', 'yes');
     // mpv 0.38 起 `cache-dir` 已改名为 `demuxer-cache-dir`，旧名只保留兼容
