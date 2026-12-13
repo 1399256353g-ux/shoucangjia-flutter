@@ -208,7 +208,9 @@ void main() {
     test('七处 libraries.json 读取都走同一出口', () {
       final main = codeOnly(codeOf('lib/main.dart'));
       // 各库排行改读 basicLibraries（旧 /api/libraries 只剩遗留元数据），6→7。
-      expect("cacheBusted('/api/libraries.json')".allMatches(main).length, 7);
+      // 8：推荐页筛选在结构与元数据都缺失时，用 basicLibraries 生成兜底树
+      // （owner 2026-12-13 win 版筛选仍空）。仍走同一个 cacheBusted 出口。
+      expect("cacheBusted('/api/libraries.json')".allMatches(main).length, 8);
       // 换行会让字面量跨行，先压成单行再数。
       final oneLine = main.replaceAll(RegExp(r'\s+'), ' ');
       expect('joinApiUrl( s.base, cacheBusted(\'/api/libraries.json\'))'

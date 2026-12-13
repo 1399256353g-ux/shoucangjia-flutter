@@ -19585,8 +19585,21 @@ class _RecommendPageState extends State<RecommendPage> {
     // owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。
     // 树按全部库生成后，节点可能来自别的 meta；再用页面单份 `meta` 求归属，
     // 选中别的库就一条也命不中，看起来就是「树里的库没用」。
-    // 这里按作品自己的 `_lib` 取对应 meta，取不到才回落页面 meta。
-    final m = metas[workLibTag(w)] ?? meta;
+    // 这里按作品自己的 `_lib` 取对应 meta；`_lib` 缺失（Windows 旧缓存/
+    // 跨连接聚合）时按作品的基础库 id 反查持有它的 meta，最后才回落页面 meta。
+    var m = metas[workLibTag(w)];
+    if (m == null) {
+      final bid = '${w['_bid'] ?? ''}'.trim();
+      if (bid.isNotEmpty) {
+        for (final mm in metas.values) {
+          if (mm.basicById(bid) != null) {
+            m = mm;
+            break;
+          }
+        }
+      }
+    }
+    m ??= meta;
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
     final own = m?.ownershipOf(
             bid: '${w['_bid'] ?? ''}', libTag: workLibTag(w), mediaPath: av) ??
@@ -19610,6 +19623,42 @@ class _RecommendPageState extends State<RecommendPage> {
         (w, f) => _matches(w, f),
       );
 
+  /// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
+  ///
+  /// 只在结构与元数据都拿不到时使用；读到空/失败返回空列表，面板照旧。
+  Future<List<LibTreeEntry>> _fallbackBasicTree() async {
+    try {
+      final r = await http
+          .get(
+              Uri.parse(
+                  joinApiUrl(cfg.base, cacheBusted('/api/libraries.json'))),
+              headers: cfg.headers)
+          .timeout(kTimeoutReadSlow);
+      if (r.statusCode != 200) return const <LibTreeEntry>[];
+      final j = jsonOf(r);
+      final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
+      final nodes = <LibTreeEntry>[];
+      for (final e in listOf(raw)) {
+        if (e is! Map) continue;
+        final id = '${e['id'] ?? ''}'.trim();
+        if (id.isEmpty) continue;
+        final nm = '${e['name'] ?? ''}'.trim();
+        nodes.add(
+            LibTreeEntry(id: id, name: nm.isEmpty ? id : nm, isBasic: true));
+      }
+      if (nodes.isEmpty) return const <LibTreeEntry>[];
+      final name = libMediaNameOf(metas.values);
+      return <LibTreeEntry>[
+        LibTreeEntry(
+            id: 'media:fallback',
+            name: name.trim().isEmpty ? '媒体库' : name,
+            children: sortedLibEntries(nodes)),
+      ];
+    } catch (_) {
+      return const <LibTreeEntry>[];
+    }
+  }
+
   Future<void> _openFilter() async {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
@@ -19620,6 +19669,13 @@ class _RecommendPageState extends State<RecommendPage> {
     if (!mounted) return;
     // 汇总一次，四个维度与摘要共用（getter 每次调用都会重新汇总并排序）。
     final opts = _options;
+    // owner 2026-12-13（win 版仍未好）：元数据/结构树都拿不到时，面板里
+    // 一个库节点都没有。最后一道兜底直接从 `/api/libraries.json` 的
+    // basicLibraries 生成「媒体库 → 基础库」一层树，保证有可勾的库。
+    var roots = libTreeRootsWithFallback(metas.values);
+    if (roots.isEmpty) {
+      roots = await _fallbackBasicTree();
+    }
     final res = await showAuthorFilterSheet(
       context: context,
       initial: _filter,
@@ -19634,7 +19690,7 @@ class _RecommendPageState extends State<RecommendPage> {
       basicUnitOf: meta?.basicToUnit ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsWithFallback(metas.values),
+      treeRoots: roots,
       mediaName: libMediaNameOf(metas.values),
       count: (f) => works.where((w) => _matches(w, f)).length,
     );
