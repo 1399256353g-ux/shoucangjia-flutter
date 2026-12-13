@@ -382,6 +382,14 @@ class BasicLibPage extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function(String lib, String id,
       {bool confirm})? onDeleteWork;
 
+  /// 作者级头像索引（跨基础库，来自 /api/authors.json 与手动设置后的同步）。
+  ///
+  /// owner 2026-12-13：「同一个作者在有的基础库直接就没有头像」。本页
+  /// 此前只读**本库** authors.json 的 `av` 与作品兜底图；某个库恰好没下发
+  /// 该作者的 av 时就只剩首字母占位，而同一作者在别的库有图。这里补一档
+  /// 跨库索引兜底（仅在本库两档都为空时使用，不改原有优先级）。
+  final String Function(String name)? avatarIndexOf;
+
   const BasicLibPage({
     super.key,
     required this.basic,
@@ -399,6 +407,7 @@ class BasicLibPage extends StatefulWidget {
     this.basicColor,
     this.siblingBasics = const <BasicLib>[],
     this.onDeleteWork,
+    this.avatarIndexOf,
   });
 
   @override
@@ -1569,11 +1578,16 @@ class _BasicLibPageState extends State<BasicLibPage>
         // 「恢复自动」）/ null（没有记录）。本页原先只按名字查，改名后这里退回
         // 爬虫图；现在按 uid 键也查得到，且「恢复自动」不会被旧爬虫图立刻盖回。
         final manualRaw = manualAvatarOrNull(name);
+        final localAv = av.isNotEmpty ? av : (_authorAv[name] ?? '');
+        // 本库两档都没有时，才用跨库作者索引兜底（索引里是别的库/作者页
+        // 用过的同一张图）。
+        final indexAv =
+            localAv.isEmpty ? (widget.avatarIndexOf?.call(name) ?? '') : '';
         final picked = resolveAvatarSource(
           manual: manualRaw ?? '',
           manualCleared: manualRaw == '',
           fallback: pickAuthorAvatar(
-              av: av.isNotEmpty ? av : (_authorAv[name] ?? ''),
+              av: localAv.isEmpty ? indexAv : localAv,
               fallback: _authorFallback[name] ?? ''),
           fallbackLib: widget.basic.id,
         );
@@ -1614,10 +1628,14 @@ class _BasicLibPageState extends State<BasicLibPage>
     );
     if (n <= 0) return;
     String avOf(Map<String, dynamic> a) {
-      // 与卡片同一条优先序：合并卡的 av 优先，本库值回落。
+      // 与卡片同一条优先序：合并卡的 av 优先，本库值回落，最后跨库索引。
       final rowAv = '${a['av'] ?? ''}'.trim();
       if (rowAv.isNotEmpty) return rowAv;
-      return _authorAv['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
+      final local = _authorAv['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
+      if (local.isNotEmpty) return local;
+      return widget.avatarIndexOf
+              ?.call('${a['name'] ?? a['name_raw'] ?? ''}') ??
+          '';
     }
     String fbOf(Map<String, dynamic> a) =>
         _authorFallback['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';

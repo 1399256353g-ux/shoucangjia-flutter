@@ -7919,6 +7919,7 @@ class _LibraryPageState extends State<LibraryPage> {
         // owner 2026-12-03：「各处只调用这一个数据」。
         // 合并卡已经写明这个人属于哪几个基础库，直接把它带进作者页——
         // 只传 `[b.id]` 就是「只显示当前库」，看起来就是没合并。
+        avatarIndexOf: _authorAvatarOf,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute<void>(
                 builder: (_) => AuthorPage(
@@ -10447,6 +10448,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
         headersOf: ([lib]) => cfg.headersFor(lib ?? b.id),
         mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
+        avatarIndexOf: _authorAvatarOf,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
@@ -21762,9 +21764,23 @@ class _AuthorPageState extends State<AuthorPage> {
 
   // 点击头像放大查看（可双指缩放，点任意处关闭）；长按设置/清除手动头像。
   void _showAvatar(BuildContext context) {
-    final src = effectiveAv;
+    // owner 2026-12-13：「点开放大查看和直接看到的不一样」。
+    // 卡片走 `AuthorAvatar`：手动 → 作者级索引（authors.json/换头像后同步）
+    // → 页面 av → 兜底；这里却只用了 `effectiveAv`（手动 → 页面 av），
+    // 漏了作者级索引那一档——索引里是新图时，放大看到的就是旧图。
+    // 改为与卡片完全同一条解析链，取到的路径与库归属直接复用。
+    final raw = manualAvatarOrNull(widget.name) ?? '';
+    final indexAv = raw.isEmpty ? _authorAvatarOf(widget.name) : '';
+    final picked = resolveAvatarSource(
+      manual: raw,
+      fallback: indexAv.isNotEmpty
+          ? indexAv
+          : pickAuthorAvatarPath(own: displayAv),
+      fallbackLib: primaryLib,
+    );
+    final src = picked.path;
     if (src.isEmpty) return;
-    final srcLib = libFromMediaPath(src, fallbackLib: primaryLib);
+    final srcLib = (picked.lib ?? '').isEmpty ? primaryLib : picked.lib!;
     showDialog(
       context: context,
       barrierColor: Colors.black87,
