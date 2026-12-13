@@ -8306,6 +8306,23 @@ class _LibraryPageState extends State<LibraryPage> {
 }
 
 
+/// 爬虫设置页的层级小标签（媒体库 / 基础库 / 单元库）。
+///
+/// owner 2026-12-13：爬虫设置里要能区分层级。此前分节头是媒体库、
+/// 库条目是基础库、文件夹条目是单元库，但三者只靠图标与文案差别，
+/// 同一页里「这条是基础库还是单元库」看不出来。文案统一取
+/// `level_names.dart` 的 `levelName`，不在这里再写一遍中文。
+Widget crawlerLevelTag(LibEntryKind kind) => Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: Colors.grey.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(levelName(kind),
+          style: const TextStyle(fontSize: 10, color: Colors.grey)),
+    );
+
 /// 设置 → 爬虫设置：独立管理页，不再打开主页（避免套叠重复）。
 /// 爬虫设置页「一台服务器」的取数结果（`_loadServerPart` 的返回）。
 class _CrawlerServerPart {
@@ -8670,11 +8687,16 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(libEntryTitle(section.key, section.title),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w700)),
+                Row(children: [
+                  Expanded(
+                    child: Text(libEntryTitle(section.key, section.title),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ),
+                  crawlerLevelTag(LibEntryKind.top),
+                ]),
                 // L14 第二十三出口：分节副标题是**每个媒体库一份**的三计数
                 // 读数（库 / 单元库 / 有脚本），与页头那行（第二十二出口）
                 // 同一条规则。上一次只改到页头，分节标题仍留比例字形：
@@ -8707,8 +8729,13 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
     final failed = _crawlFailed.contains(crawlerConfigKey(sid, id));
     return ListTile(
       leading: const Icon(Icons.library_books_outlined),
-      title: Text(libraryDisplayName(id, '${l['name'] ?? id}'),
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(children: [
+        Expanded(
+          child: Text(libraryDisplayName(id, '${l['name'] ?? id}'),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        crawlerLevelTag(LibEntryKind.basic),
+      ]),
       subtitle: Text('$id · ${_libSummary(sid, id, cfgOfLib)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -8758,8 +8785,13 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       // 这里原来直接显示 u.name，序号 `(1) ` 会露出来，与卡片/词条不一致。
       // 0.9.353：只剥序号不够——名字下发成空串时这一行整条空白，与卡片
       // 标题（同一个出口 `libEntryTitle`）不符。
-      title: Text(libEntryTitle(u.id, u.name),
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(children: [
+        Expanded(
+          child: Text(libEntryTitle(u.id, u.name),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        crawlerLevelTag(LibEntryKind.unit),
+      ]),
       subtitle: Text(
         has
             ? '已配置爬虫脚本 · 可单独设置同步频率'
