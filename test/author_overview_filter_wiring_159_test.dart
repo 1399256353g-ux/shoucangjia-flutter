@@ -40,16 +40,17 @@ void main() {
     return main.substring(start, end);
   }
 
-  test('筛选栏不得再读 authorFilter.value（那是第二个回调槽）', () {
+  test('筛选栏与列表同读本页 _filter（不得再读全局 authorFilter）', () {
     final p = page();
     final bar = _slice(p, 'AuthorFilterBar(');
     expect(bar.length, greaterThan(10));
-    expect(bar.contains('authorFilter.value'), isFalse,
-        reason: '总览的筛选栏必须接 ValueListenableBuilder 的 f；'
-            '直接读 value 会把页面自己的 removeListener 顶掉');
-    expect(bar.contains('filter: f,'), isTrue);
-    expect(bar.contains('summary: f.isActive'), isTrue);
-    expect(p.contains('ValueListenableBuilder<AuthorFilterState>('), isTrue);
+    // owner 2026-12-13：「筛选两字后面常驻一个 6」——栏读全局 notifier、
+    // 列表读 _filter 时，列表没筛按钮却显示别处的条件数，且清空清不掉。
+    expect(bar.contains('authorFilter.value'), isFalse);
+    expect(bar.contains('valueListenable: authorFilter'), isFalse);
+    expect(bar.contains('filter: _filter,'), isTrue);
+    expect(bar.contains('summary: _filter.isActive'), isTrue);
+    expect(p.contains('ValueListenableBuilder<AuthorFilterState>('), isFalse);
   });
 
   // owner 2026-12-10：筛选状态改为**每页独立**（不再共用全局 authorFilter），

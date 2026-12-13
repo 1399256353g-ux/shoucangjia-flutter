@@ -11945,6 +11945,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       _applyOrder();
     });
     savePageFilter('authors', res);
+    authorFilter.apply(res);
   }
 
   /// 搜索词变化：重算可见列表并回到顶部。
@@ -12288,10 +12289,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   // `ValueListenableBuilder` 只给一个回调槽，第一份监听在它挂载
                   // 的那一刻就被顶掉。这里不抽「筛选栏 + 摘要」的新组件：
                   // 推荐页/搜索页已有同形调用，三份合成一份是另一轮的事。
-                  ValueListenableBuilder<AuthorFilterState>(
-                    valueListenable: authorFilter,
-                    builder: (_, f, __) => AuthorFilterBar(
-                    filter: f,
+                  // owner 2026-12-13：「筛选两字后面常驻一个 6」。
+                  // 本栏原来读全局 `authorFilter`（存着上次在别处应用过的
+                  // 6 项条件），而本页列表读 `_filter`——列表没筛，按钮却
+                  // 永远显示「筛选 6」，清空也只清本页。改为栏与列表同读
+                  // `_filter`，清空时再同步共享状态。
+                  AuthorFilterBar(
+                    filter: _filter,
                     onOpen: _openFilter,
                     onClear: () {
                       final empty = AuthorFilterState();
@@ -12300,12 +12304,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                         _applyOrder();
                       });
                       savePageFilter('authors', empty);
+                      authorFilter.clearAll();
                     },
-                    summary: f.isActive
-                        ? '${authorFilterSummary(f, _options)} · 命中 '
+                    summary: _filter.isActive
+                        ? '${authorFilterSummary(_filter, _options)} · 命中 '
                             '${_ordered.length}/${authors.length}'
                         : null,
-                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 8, 6),
@@ -19526,7 +19530,10 @@ class _RecommendPageState extends State<RecommendPage> {
       );
 
   Future<void> _openFilter() async {
-    if (meta == null) {
+    // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
+    // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
+    // 树里就没有媒体库节点。改为按全部已装载 meta 建树，没装载先装载。
+    if (metas.isEmpty) {
       await _loadMeta();
     }
     if (!mounted) return;
@@ -19546,10 +19553,8 @@ class _RecommendPageState extends State<RecommendPage> {
       basicUnitOf: meta?.basicToUnit ?? const {},
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf([
-        if (meta != null) meta!,
-      ]),
-      mediaName: meta?.topName ?? '媒体库',
+      treeRoots: libTreeRootsOf(metas.values),
+      mediaName: libMediaNameOf(metas.values),
       count: (f) => works.where((w) => _matches(w, f)).length,
     );
     if (res == null || !mounted) return;
