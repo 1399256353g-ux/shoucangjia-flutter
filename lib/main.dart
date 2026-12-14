@@ -12750,6 +12750,12 @@ class _PlaybackSlot {
 
   /// 每次换媒体/取消预加载时递增，迟到的异步任务据此放弃。
   int epoch = 0;
+  /// mpv 磁盘缓存配置的完成信号。
+  /// `cache` / `cache-on-disk` / `demuxer-cache-dir` 只在 mpv 「打开文件」那一刻
+  /// 被读取；以前这里是 `unawaited(_setupMpvDiskCache(player))`，open 不等它，
+  /// 先起播的那条媒体就拿不到磁盘缓存（机械盘随机读 → 起始段卡）。
+  /// 现在把同一个 future 暴露给所有 open 路径，先 await 再 loadfile。
+  late final Future<void> mpvCacheReady;
   late final Player player;
   late final VideoController vc;
 
@@ -12771,8 +12777,8 @@ class _PlaybackSlot {
           hwdec: hwdecFor(mode, androidCopy: Platform.isAndroid)),
     );
     PerfDiagnostics.instance.slotCreated();
-    // 每个槽位创建后立刻配置磁盘缓存（异步，不阻塞起播）。
-    unawaited(_setupMpvDiskCache(player));
+    // 每个槽位创建后立刻开始配置磁盘缓存；open 前统一 await 它。
+    mpvCacheReady = _setupMpvDiskCache(player);
   }
 }
 
@@ -14442,6 +14448,14 @@ class _PlayerPageState extends State<PlayerPage>
         return false;
       }
       await slot.player.setVolume(0);
+      // 磁盘缓存属性必须在 loadfile 之前落定，否则这条预载媒体用不上缓存。
+      await slot.mpvCacheReady;
+      if (!mounted ||
+          gen != _preloadGen ||
+          slot.epoch != epoch ||
+          identical(slot, _active)) {
+        return false;
+      }
       slot.mediaUrl = cfg.mediaUrl(path, lib: lib);
       await slot.player.open(
         Media(slot.mediaUrl, httpHeaders: cfg.headersFor(lib)),
@@ -14725,6 +14739,9 @@ class _PlayerPageState extends State<PlayerPage>
       at: msFromIso('${w['d'] ?? ''}'),
     );
     if (!canUsePreload) {
+      // 磁盘缓存属性必须在 loadfile 之前落定；await 后复查 token。
+      await _active.mpvCacheReady;
+      if (my != _openToken) return;
       try {
         if (w['t'] == 'v') {
           _openMediaUrl = cfg.mediaUrl(workMediaPaths(w).first, lib: wl);
