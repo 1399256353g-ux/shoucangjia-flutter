@@ -19679,15 +19679,37 @@ class _RecommendPageState extends State<RecommendPage> {
         }
       }
     }
-    m ??= meta;
     final bid = '${w['_bid'] ?? ''}'.trim();
+    // 媒体路径 `/media/<基础库 id>/...` 的库段就是这条作品所属的基础库。
+    final pathLib = libOfMediaPath(av);
+    if (m == null && pathLib.isNotEmpty) {
+      for (final mm in metas.values) {
+        if (mm.basicById(pathLib) != null) {
+          m = mm;
+          break;
+        }
+      }
+    }
+    m ??= meta;
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
-    final own = m?.ownershipOf(
-            bid: bid, libTag: workLibTag(w), mediaPath: av) ??
+    final own = m?.ownershipOf(bid: bid, libTag: workLibTag(w), mediaPath: av) ??
         (basic: '', unit: '');
-    final basic = own.basic;
+    // owner 2026-12-15：「筛个东西显示命中 0」。
+    // 元数据对不上（多连接 / 跨库列表 / 元数据未装载）时 ownershipOf 给空串，
+    // 之后所有库条件都命中不了。作品自己带的 `_bid` 与媒体路径库段都不依赖
+    // 元数据——先用它们当基础库归属，元数据只用来补单元库/等级。
+    var basic = own.basic;
+    if (basic.isEmpty) basic = bid.isNotEmpty ? bid : pathLib;
     final unit = own.unit;
-    final grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
+    var grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
+    if (grade.isEmpty) {
+      for (final mm in metas.values) {
+        if (mm.stats.containsKey(a)) {
+          grade = mm.gradeFor(a, _authorCount[a] ?? 0);
+          break;
+        }
+      }
+    }
     if (f.matches(
       basicId: basic,
       bigId: m?.bigIdFor(av) ?? '',
@@ -19698,13 +19720,11 @@ class _RecommendPageState extends State<RecommendPage> {
     )) {
       return true;
     }
-    // owner 2026-12-13：「推荐页筛选筛不出东西」。元数据缺失/归属算不出时，
-    // 上面每一项都是空串，勾了任何库都零命中。作品自带 `_bid` 是基础库 id，
-    // 直接和所选基础库比一次；选中单元库时树也会带上该子树的全部基础库 id，
-    // 所以这条兜底能让「按目录树勾选」真正生效。
-    if (bid.isNotEmpty && f.basics.contains(bid)) {
+    // 基础库兜底：选中单元库/媒体库时，树会把子树里的基础库 id 一并带进
+    // `f.basics`，所以只要作品的基础库对上就能命中（不依赖单元库归属）。
+    if (basic.isNotEmpty && f.basics.contains(basic)) {
       return f.matches(
-        basicId: bid,
+        basicId: basic,
         bigId: '',
         unitId: '',
         topId: '',
@@ -20124,7 +20144,12 @@ class _SearchPageState extends State<SearchPage> {
     // 归属链只有 `LibMeta.ownershipOf` 一处（与作者页同一条规则）。
     final own = meta?.ownershipOf(bid: bid, libTag: lib, mediaPath: av) ??
         (basic: '', unit: '');
-    final basicId = own.basic;
+    // owner 2026-12-15：「筛个东西显示命中 0」。与推荐页同一条兜底：元数据
+    // 对不上时用作品自带的 `_bid` 或媒体路径库段当基础库归属，不依赖 meta。
+    var basicId = own.basic;
+    if (basicId.isEmpty) {
+      basicId = bid.trim().isNotEmpty ? bid.trim() : libOfMediaPath(av);
+    }
     final unitId = own.unit;
     return f.matches(
       basicId: basicId,
