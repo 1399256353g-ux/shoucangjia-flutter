@@ -19699,7 +19699,13 @@ class _RecommendPageState extends State<RecommendPage> {
     // 之后所有库条件都命中不了。作品自己带的 `_bid` 与媒体路径库段都不依赖
     // 元数据——先用它们当基础库归属，元数据只用来补单元库/等级。
     var basic = own.basic;
-    if (basic.isEmpty) basic = bid.isNotEmpty ? bid : pathLib;
+    if (basic.isEmpty) {
+      // 最后再用来源库标记：跨库列表里 `_lib` 就是基础库 id（推荐回落的
+      // 媒体库 id 不会命中任何 `f.basics`，无副作用）。
+      basic = bid.isNotEmpty
+          ? bid
+          : (pathLib.isNotEmpty ? pathLib : workLibTag(w));
+    }
     final unit = own.unit;
     var grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
     if (grade.isEmpty) {
@@ -20148,7 +20154,11 @@ class _SearchPageState extends State<SearchPage> {
     // 对不上时用作品自带的 `_bid` 或媒体路径库段当基础库归属，不依赖 meta。
     var basicId = own.basic;
     if (basicId.isEmpty) {
-      basicId = bid.trim().isNotEmpty ? bid.trim() : libOfMediaPath(av);
+      basicId = bid.trim().isNotEmpty
+          ? bid.trim()
+          : (libOfMediaPath(av).isNotEmpty
+              ? libOfMediaPath(av)
+              : workLibTag(e));
     }
     final unitId = own.unit;
     return f.matches(
