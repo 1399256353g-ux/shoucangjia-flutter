@@ -40,6 +40,9 @@ enum TaskbarSlot {
   /// 送水滴。
   drop,
 
+  /// 设置封面（owner 2026-12-16：从播放页顶部移到任务栏）。
+  cover,
+
   /// 显示（移动端=全屏+长按横竖屏；桌面端=独立全屏按钮）。
   display,
 }
@@ -58,7 +61,8 @@ const Map<TaskbarSlot, int> kKeepPriority = {
   TaskbarSlot.sound: 3,
   TaskbarSlot.drop: 4,
   TaskbarSlot.volume: 5,
-  TaskbarSlot.settings: 6,
+  TaskbarSlot.cover: 6,
+  TaskbarSlot.settings: 7,
 };
 
 /// 「更多」按钮的固定宽度（触达 ≥44dp）。

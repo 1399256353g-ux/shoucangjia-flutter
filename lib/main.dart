@@ -17614,6 +17614,23 @@ class _PlayerPageState extends State<PlayerPage>
         return _taskbarVolumeModule();
       case TaskbarSlot.drop:
         return _taskbarDropButton(fs: fs, tbBtnW: tbBtnW);
+      case TaskbarSlot.cover:
+        // owner 2026-12-16：封面入口从页面顶部移到任务栏，与其它按钮同尺寸。
+        return Tooltip(
+          message: '设置封面',
+          child: GestureDetector(
+            key: const ValueKey('taskbar-cover'),
+            behavior: HitTestBehavior.opaque,
+            onTap: _openCoverSheet,
+            child: SizedBox(
+              width: fs ? 46 : tbBtnW,
+              height: 48,
+              child: Icon(Icons.image_outlined,
+                  size: kTaskbarIconSize,
+                  color: fs ? Colors.white70 : kTaskbarInactiveColor),
+            ),
+          ),
+        );
       case TaskbarSlot.display:
         // owner 2026-11-23：移动端点按=全屏、长按=横竖屏；桌面端独立全屏按钮。
         return taskbar.showRotate
@@ -17713,6 +17730,7 @@ class _PlayerPageState extends State<PlayerPage>
         TaskbarSlot.sound => '声音',
         TaskbarSlot.volume => '音量',
         TaskbarSlot.drop => '送一颗小水滴',
+        TaskbarSlot.cover => '设置封面',
         TaskbarSlot.display => '显示 / 全屏',
       };
 
@@ -17732,6 +17750,8 @@ class _PlayerPageState extends State<PlayerPage>
         toggleMute();
       case TaskbarSlot.drop:
         if (!dropBusy && dropDayLeft > 0 && dropWeekLeft > 0) _sendDrop();
+      case TaskbarSlot.cover:
+        _openCoverSheet();
       case TaskbarSlot.display:
         toggleFs();
     }
@@ -18504,6 +18524,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (_volumeUi) TaskbarSlot.sound,
       if (_volumeUi) TaskbarSlot.volume,
       TaskbarSlot.drop,
+      TaskbarSlot.cover,
       TaskbarSlot.display,
     ];
     final tbWidthOf = <TaskbarSlot, double>{
@@ -18514,6 +18535,7 @@ class _PlayerPageState extends State<PlayerPage>
       // 桌面端音量模块固定 104dp，明显比其他按钮宽，必须按真实宽度算。
       TaskbarSlot.volume: 104,
       TaskbarSlot.drop: fs ? 48.0 : tbBtnW,
+      TaskbarSlot.cover: fs ? 46.0 : tbBtnW,
       TaskbarSlot.display: taskbar.showRotate ? (fs ? 46.0 : tbBtnW) : 48,
     };
     // 桌面端允许全部可见；移动端按宽度取舍。
@@ -19020,14 +19042,6 @@ class _PlayerPageState extends State<PlayerPage>
                                         overlayColor: Colors.white24)),
                                 // 深页面统一「返回主页」：从作者页/搜索进播放页也能一步回主页。
                                 const HomeOverlayButton(),
-                                // 封面入口做成可见按钮（长按信息区同样可用）
-                                IconButton(
-                                    tooltip: '设置封面',
-                                    onPressed: _openCoverSheet,
-                                    icon: const Icon(Icons.image_outlined,
-                                        color: Colors.white70),
-                                    style: IconButton.styleFrom(
-                                        overlayColor: Colors.white24)),
                               ]
                             : [
                                 StageIconButton(
@@ -19041,11 +19055,6 @@ class _PlayerPageState extends State<PlayerPage>
                                     icon: Icons.home_outlined,
                                     onPressed: () => Navigator.of(context)
                                         .popUntil((r) => r.isFirst)),
-                                const SizedBox(width: kStageIconSpacing),
-                                StageIconButton(
-                                    tooltip: '设置封面',
-                                    icon: Icons.image_outlined,
-                                    onPressed: _openCoverSheet),
                               ]),
                   ),
                 ),

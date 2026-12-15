@@ -14,6 +14,7 @@ void main() {
         TaskbarSlot.sound => 44,
         TaskbarSlot.volume => 104,
         TaskbarSlot.drop => 44,
+        TaskbarSlot.cover => 44,
         TaskbarSlot.display => 44,
       };
 
