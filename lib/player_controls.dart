@@ -36,6 +36,10 @@ List<DeviceOrientation> orientationsFor(ScreenMode mode) =>
             DeviceOrientation.landscapeRight,
           ];
 
+/// 该方向是否只能是全屏形态（手机端 owner 2026-12-16：横屏即全屏，
+/// 非全屏下不存在横屏）。
+bool modeWantsFullscreen(ScreenMode mode) => mode == ScreenMode.landscape;
+
 /// 任务栏播放/暂停按钮：图标与提示随 [paused] 实时变化（M2/M3）。
 ///
 /// owner 2026-11-23：作为任务栏主按钮，触达区不小于 44dp、图标用白色。

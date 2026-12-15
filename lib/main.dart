@@ -13922,6 +13922,8 @@ class _PlayerPageState extends State<PlayerPage>
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
+    // 手机：旋转即切换全屏横屏（横屏=全屏，竖屏=非全屏）。
+    if (_mobileStageTap) _syncFullscreenWithView();
     if (!Platform.isWindows) return;
     // 只记录「窗口正在变化」，**不 setState**：这个标志不参与 build，
     // 重建整棵播放页（含视频舞台）纯属无谓开销，正是第一次切全屏卡顿
@@ -15786,10 +15788,41 @@ class _PlayerPageState extends State<PlayerPage>
   Future<void> toggleOrientation() async {
     final target = toggledMode(screenModeOf(MediaQuery.sizeOf(context)));
     _orientationForced = true;
+    // owner 2026-12-16：手机上横屏没有「非全屏」形态——转到横屏就是进全屏，
+    // 退出全屏就是回竖屏。方向与全屏因此共用同一个状态，不各记一份。
+    if (modeWantsFullscreen(target) != fs) await toggleFs();
     try {
       await SystemChrome.setPreferredOrientations(orientationsFor(target));
     } catch (_) {}
     if (mounted) showUi();
+  }
+
+  /// 手机端把「实际方向」同步到全屏状态（owner 2026-12-16）。
+  ///
+  /// 设备转成横屏 → 直接进全屏横屏；转回竖屏 → 退出全屏。用 [View] 里的
+  /// 实时尺寸判断，不读可能尚未重建的 `MediaQuery`。
+  void _syncFullscreenWithView() {
+    if (!mounted || _fsBusy) return;
+    final view = View.maybeOf(context);
+    if (view == null) return;
+    final size = view.physicalSize / view.devicePixelRatio;
+    final want = modeWantsFullscreen(screenModeOf(size));
+    if (want == fs) {
+      // 目标形态已达成：放开方向锁，让硬件旋转重新成为唯一权威
+      // （否则锁死的白名单会让后续旋转完全不产生度量事件）。
+      if (_orientationForced) {
+        _orientationForced = false;
+        try {
+          SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+        } catch (_) {}
+      }
+      return;
+    }
+    // 度量回调可能发生在布局中，挪到微任务再改状态，避免 build 期间 setState。
+    scheduleMicrotask(() {
+      if (!mounted || _fsBusy || want == fs) return;
+      toggleFs();
+    });
   }
 
   /// 播放/暂停命令串行化：连点只保证最后一次意图落地。
@@ -16129,6 +16162,15 @@ class _PlayerPageState extends State<PlayerPage>
         showUi();
       } else {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        // 手机：横屏只能以全屏形态存在，退出全屏就得回竖屏。这里只锁到
+        // 竖屏让设备转回来，转到竖屏后由 [_syncFullscreenWithView] 解锁。
+        if (_mobileStageTap) {
+          _orientationForced = true;
+          try {
+            SystemChrome.setPreferredOrientations(
+                orientationsFor(ScreenMode.portrait));
+          } catch (_) {}
+        }
         hideTimer?.cancel();
         hideTimer = null;
         _hideDeadline.clear();
