@@ -19455,6 +19455,9 @@ class _RecommendPageState extends State<RecommendPage> {
         loading = false;
       });
       _loadMeta();
+      // 筛选激活且可见条数不足上限时，自动续拉到满（否则用户看到的是
+      // 「筛完只剩 20 条」，还得手动滑到底才会再拉）。
+      if (_filter.isActive) unawaited(_fillVisibleToCap());
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -19504,12 +19507,25 @@ class _RecommendPageState extends State<RecommendPage> {
     return want > fill ? want : fill;
   }
 
+  /// 可见条数不足上限时连续续拉，直到够数或服务端没货。
+  ///
+  /// 只在筛选激活时调用：未筛选时首屏一批就够铺满，滚动时按需续拉即可。
+  Future<void> _fillVisibleToCap() async {
+    final cap = _capOf(MediaQuery.sizeOf(context));
+    var guard = 0;
+    while (mounted && !_moreExhausted && _visibleWorks.length < cap) {
+      if (guard++ >= 20) break;
+      final ok = await _loadMore();
+      if (!ok) break;
+    }
+  }
+
   Future<bool> _loadMore({List? target}) async {
     if (_loadingMore || _moreExhausted || !mounted) return false;
-    // owner 2026-12-13：iOS 滑久了越来越卡——此前是无限续拉。
-    // 到「推荐数量」上限就停；列表底部提示下拉刷新换一批。
-    if (works.length >= _capOf(MediaQuery.sizeOf(context))) {
-      _moreExhausted = true;
+    // owner 2026-12-15：「筛选后拉不满 80 个」——上限此前比的是**拉到的
+    // 原始条数**（80），其中被筛掉的其他库作品也占名额，剩下的可见条数
+    // 自然到不了 80。改为比**筛选后的可见条数**：不够就继续拉下一批。
+    if (_visibleWorks.length >= _capOf(MediaQuery.sizeOf(context))) {
       return false;
     }
     _loadingMore = true;
@@ -19817,6 +19833,8 @@ class _RecommendPageState extends State<RecommendPage> {
     if (res == null || !mounted) return;
     setState(() => _filter = res);
     savePageFilter('recommend', res);
+    // 换筛选后把可见条数补到上限（不够就继续拉下一批）。
+    unawaited(_fillVisibleToCap());
   }
 
   /// 首屏展示数量：默认铺满一屏；设置更大时按设置；续播过则全部展示。
@@ -19876,7 +19894,7 @@ class _RecommendPageState extends State<RecommendPage> {
                         : null,
                   ),
                   // owner 2026-12-13：到上限就停，提示下拉刷新换一批。
-                  if (works.length >= _capOf(MediaQuery.sizeOf(context)))
+                  if (visible.length >= _capOf(MediaQuery.sizeOf(context)))
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
                       child: Align(

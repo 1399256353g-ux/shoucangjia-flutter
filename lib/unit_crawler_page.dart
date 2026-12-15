@@ -9,7 +9,6 @@ import 'http_json.dart';
 import 'home_action.dart';
 import 'interval_label.dart';
 import 'lib_names.dart';
-import 'collection_sync_panel.dart';
 import 'sync_ledger.dart';
 import 'sync_log_panel.dart';
 import 'time_labels.dart';
@@ -269,19 +268,6 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                     // 单元库，入口也只放在这里，不再在总设置页出现一份。
                     if (widget.onOpenDeletedMonitor != null)
                       _deletedMonitorTile(),
-                    const Divider(height: 28),
-                    // owner 2026-12-11：「每个媒体库爬虫设置条目展开后最顶上
-                    // 那个东西全删了」——媒体库根（rel 为空）不再显示同步源面板，
-                    // 只有点进具体的下级单元库才需要配置同步。
-                    if (widget.unit.rel.trim().isNotEmpty)
-                      CollectionSyncPanel(
-                      base: widget.base,
-                      headers: widget.headers,
-                      libId: widget.libId,
-                      unitName: widget.unit.name,
-                      unitRel: widget.unit.rel,
-                      client: widget.client,
-                    ),
                     const Divider(height: 28),
                     SwitchListTile(
                       key: const ValueKey('unit-crawler-quick'),
