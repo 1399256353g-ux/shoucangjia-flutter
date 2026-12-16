@@ -14,21 +14,26 @@ void main() {
       File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
 
   test('AuthorAvatar：作者级 av 优先，作品 av 只兜底', () {
+    // 0.9.663：三处（播放页/作者卡/基础库页）共用 `authorAvatarPathFor`：
+    // 手动 → 作者级索引 → 行值 → 作品 av。这里钉住顺序本身。
+    final at = src.indexOf('String authorAvatarPathFor(');
+    expect(at, greaterThan(0));
+    final body =
+        src.substring(at, (at + 700).clamp(0, src.length));
+    final iManual = body.indexOf('manualAvatarFor(name)');
+    final iIndex = body.indexOf('_authorAvatarOf(name)');
+    final iRow = body.indexOf('rowAv.trim()');
+    final iWork = body.indexOf('workAv.trim()');
+    expect(iManual, greaterThanOrEqualTo(0));
+    expect(iIndex, greaterThan(iManual), reason: '作者级索引必须在手动之后');
+    expect(iRow, greaterThan(iIndex), reason: '行值只能在索引没有时兜底');
+    expect(iWork, greaterThan(iRow), reason: '作品 av 是最后一档');
+    // 作者卡与播放页都必须走这个函数，不能各拼一套。
+    expect(src.contains('authorAvatarPathFor(name, workAv: mediaPath)'), isTrue);
     expect(
-      src.contains('final fallbackAvatar = authorAv.isNotEmpty'),
+      src.contains('authorAvatarPathFor(name, workAv: av)'),
       isTrue,
-      reason: 'AuthorAvatar 必须显式先选作者级 av 再兜底作品 av',
-    );
-    expect(
-      src.contains('? authorAv\n        : pickAuthorAvatarPath(own: mediaPath)'),
-      isTrue,
-      reason: '兜底链只能在没有作者级 av 时才看作品 av',
-    );
-    // 旧写法把两档一起交给同档竞争的纯函数，`own` 在前 → 作品 av 永远赢。
-    expect(
-      src.contains('own: mediaPath,\n        crawler: authorAv,'),
-      isFalse,
-      reason: '不得再把作品 av 与作者级 av 一起塞进 pickAuthorAvatarPath',
+      reason: '播放页 avatarFor 也必须走同一入口',
     );
   });
 }

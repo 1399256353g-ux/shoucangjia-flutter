@@ -501,6 +501,26 @@ String _authorAvatarOf(String name) {
   return '';
 }
 
+/// 全 App 唯一的作者头像来源顺序：手动 → 作者级索引 → 行/库值 → 作品 `av`。
+///
+/// owner 2026-12-15：「播放页和主页和作者卡各处头像不统一」。三处此前各写
+/// 一遍顺序：播放页索引优先、作者卡索引优先、基础库页先看行值再看索引。
+/// 同一个作者于是可能在播放页是新图、基础库页还是旧图。这里收成一条：
+/// 作者级索引（authors.json，作者页换头像后同步）永远压过作品/行快照。
+String authorAvatarPathFor(
+  String name, {
+  String rowAv = '',
+  String workAv = '',
+}) {
+  final manual = manualAvatarFor(name);
+  if (manual.isNotEmpty) return manual;
+  final indexed = _authorAvatarOf(name);
+  if (indexed.isNotEmpty) return indexed;
+  final row = rowAv.trim();
+  if (row.isNotEmpty) return row;
+  return workAv.trim();
+}
+
 /// 把某位作者的最新头像写回全局索引（两种名字写法都写），传空串即删除。
 ///
 /// 作者页设置/恢复头像后必须同步这一份：播放页的 `avatarFor` 与作者页读的是
@@ -4344,22 +4364,11 @@ class AuthorAvatar extends StatelessWidget {
     // av，于是作者级索引（`authors.json`：服务端手动头像与爬虫结果都写这里）
     // 在播放页/作品卡上几乎永远读不到。同一个作者在作者页换了头像，播放页
     // 还是旧图。层序交给 `pickAuthorAvatarPath` 一处决定。
-    final authorAv = override.isEmpty ? _authorAvatarOf(name) : '';
-    // 0.9.290：优先级合成与绘制都只有一处（`author_avatar_view`）。
-    // 与基础库页作者 tab 共用同一个组件——此前那页自己画一遍，于是不监听
-    // `AuthorAvatarStore`（手动头像在那页不生效）而且占位样式也不同。
-    //
-    // owner 2026-12-12 第 27 条：这里与播放页必须是同一条顺序——作者级索引
-    // 头像优先，作品自带 `av` 只在索引没有时兜底。此前把两档一起交给
-    // `pickAuthorAvatarPath`（`own` 排在 `crawler` 前、同档同一时刻先到先得），
-    // 作品快照那张旧爬虫图于是永远压住作者页刚换的那张：同一个人，作者页是
-    // 新图、作者卡/播放页角标还是旧图。播放页 0.9.637 已改成索引优先，这里没跟。
-    final fallbackAvatar = authorAv.isNotEmpty
-        ? authorAv
-        : pickAuthorAvatarPath(own: mediaPath);
+    // 与播放页/基础库页同一条来源顺序（手动 → 作者级索引 → 作品 av）。
+    // 「恢复自动」的 override='' 仍按原语义交给 resolveAvatarSource。
     final picked = resolveAvatarSource(
       manual: override,
-      fallback: fallbackAvatar,
+      fallback: authorAvatarPathFor(name, workAv: mediaPath),
       fallbackLib: lib,
     );
     // 「恢复自动」只对**本机覆盖**生效：清掉本档之后，下游（爬虫图/服务端
@@ -4653,11 +4662,15 @@ class _PerfTab extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Wrap(spacing: 14, runSpacing: 6, children: [
+              // owner 2026-12-15：「诊断里数字间隔很大」。iOS 没有
+              // `monospace` 这个族名，Flutter 会退回系统字体，字符宽度与
+              // 行高都按比例字形走，读数被拉得很散。改用默认字体 + 等宽数字
+              // （真正需要的只是数字对齐），间距同时收小。
+              child: Wrap(spacing: 10, runSpacing: 4, children: [
                 for (final e in snap.entries)
                   Text('${e.key}=${e.value}',
-                      style: const TextStyle(
-                          fontSize: 12, fontFamily: 'monospace')),
+                      style: withTabularNumerals(
+                          const TextStyle(fontSize: 12))),
               ]),
             ),
           ),
@@ -13411,17 +13424,9 @@ class _PlayerPageState extends State<PlayerPage>
     // `manualAvatarFor` 而不是 `pathFor(name)`：手动头像有 uid 时是按
     // `uid:` 键存的，播放页原先只按名字查，作者改名后这里就退回爬虫图
     // （作者页却还认得）。名字→uid 的翻译收在 `author_uid_index` 一处。
-    final stored = manualAvatarFor(name);
-    final manual = stored.isNotEmpty ? stored : '';
-    // B3：手动头像必须压过作品自带 `av`（爬虫结果），否则手动挑选会失效。
-    if (manual.isNotEmpty) return manual;
-    // 作者级头像（authors.json）：与作者主页同一个来源，作者页换了头像这里
-    // 必须立刻跟上；作品自带 `av` 只是这条作品的快照，常停在旧爬虫图，只能在
-    // 作者级索引没有时兜底（owner 2026-12-12 第 27 条：两页头像必须一致）。
-    // 按名字两种写法查（与索引写入同一规则，见 `_authorAvatarOf`）。
-    final byAuthor = _authorAvatarOf(name);
-    final crawled = byAuthor.isNotEmpty ? byAuthor : av;
-    // 有爬虫/作品自带头像就不用建兜底索引（避免为了兜底白扫一遍全部作品）。
+    // 与作者卡/基础库页共用同一个来源顺序（手动 → 作者级索引 → 作品 av）。
+    final crawled = authorAvatarPathFor(name, workAv: av);
+    // 有手动/索引/作品自带头像就不用建兜底索引。
     if (crawled.isNotEmpty) return crawled;
     // 先确保索引与当前作品列表一致，再查缓存：否则列表换了一批后
     // 旧缓存会先命中，索引永远不会被纠正（0.9.77 修复）。
@@ -14616,6 +14621,15 @@ class _PlayerPageState extends State<PlayerPage>
       // 「暂停」，不能留着上一条的 playing/opening。
       _feed(PlaybackEvent.open);
       _feed(PlaybackEvent.pause);
+      // 页面位置与播放索引必须是同一个数：两者不一致时，重建后的翻页物理
+      // 会以新索引为起点，把页面从中间位置拉回上一页（iOS 上表现为
+      // 「刚开始播就卡住、又回到上一条」）。
+      if (_pendingPage == null && pc.hasClients) {
+        final page = pc.page;
+        if (page != null && (page - i.toDouble()).abs() > 0.01) {
+          pc.jumpToPage(i);
+        }
+      }
       setState(() {
         cur = i;
         _setPicIndex(0);
@@ -14667,6 +14681,13 @@ class _PlayerPageState extends State<PlayerPage>
     // `loading = !canUsePreload`（命中时为 false）长期冲突，自检会被这条
     // 假告警持续污染，之后真正的暂停/起播异常就淹没了。
     _feed(canUsePreload ? PlaybackEvent.mediaReady : PlaybackEvent.open);
+    // 同上：让 PageView 的实际位置与播放索引对齐（只在不是程序化翻页时）。
+    if (_pendingPage == null && pc.hasClients) {
+      final page = pc.page;
+      if (page != null && (page - i.toDouble()).abs() > 0.01) {
+        pc.jumpToPage(i);
+      }
+    }
     setState(() {
       cur = i;
       _setPicIndex(0);

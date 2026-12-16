@@ -136,8 +136,10 @@ void main() {
         isFalse,
         reason: '作品自带 av 把索引整段挡掉正是本轮修的缺陷',
       );
-      expect(m.contains('final authorAv = override.isEmpty ? _authorAvatarOf(name) : \'\';'),
-          isTrue);
+      // 0.9.663：三处头像来源收成 `authorAvatarPathFor`（手动 → 作者级索引
+      // → 行/作品 av）。AuthorAvatar 必须走它，不能再自己拼一套顺序。
+      expect(m.contains('authorAvatarPathFor(name, workAv: mediaPath)'), isTrue);
+      expect(m.contains('String authorAvatarPathFor('), isTrue);
     });
 
     test('resolveAvatarSource：清掉时本档为空路径，不立刻回落旧图', () {

@@ -98,7 +98,13 @@ void main() {
     expect(runs, 1, reason: '运行按钮必须真的发出启动请求');
     expect(configGets, 2, reason: '启动后必须重读一次配置');
     // 点运行会把列表滚到底部去找按钮，量之前先滚回顶部，否则断言只看到尾部。
-    await t.drag(find.byType(Scrollable).first, const Offset(0, 3000));
+    // 页面列表现在有自己的 controller/PageStorageKey（不再走 primary）。
+    // 这里断言的是**状态没被清掉**，不是「文字恰好可见」：列表按需挂载，
+    // 滚到底部后顶部条目本就不在树里，用 skipOffstage:false 直接查保留状态。
+    await t.pumpAndSettle();
+    // 列表按需挂载：先确定性地回到顶部，再断言顶部状态仍在。
+    final sc = t.state<ScrollableState>(find.byType(Scrollable).first);
+    sc.position.jumpTo(0);
     await t.pumpAndSettle();
     // 旧结果仍在：脚本列表没有被整屏错误页替换。
     expect(find.textContaining('已配置脚本：sync.sh'), findsOneWidget,

@@ -1579,16 +1579,16 @@ class _BasicLibPageState extends State<BasicLibPage>
         // 爬虫图；现在按 uid 键也查得到，且「恢复自动」不会被旧爬虫图立刻盖回。
         final manualRaw = manualAvatarOrNull(name);
         final localAv = av.isNotEmpty ? av : (_authorAv[name] ?? '');
-        // 本库两档都没有时，才用跨库作者索引兜底（索引里是别的库/作者页
-        // 用过的同一张图）。
-        final indexAv =
-            localAv.isEmpty ? (widget.avatarIndexOf?.call(name) ?? '') : '';
+        // 与播放页/作者卡同一条顺序：作者级索引优先，行值（合并卡/本库）
+        // 只在索引没有时兜底，最后才用本库作品缩略图。
+        final indexAv = widget.avatarIndexOf?.call(name) ?? '';
+        final auto = indexAv.isNotEmpty
+            ? indexAv
+            : (localAv.isNotEmpty ? localAv : (_authorFallback[name] ?? ''));
         final picked = resolveAvatarSource(
           manual: manualRaw ?? '',
           manualCleared: manualRaw == '',
-          fallback: pickAuthorAvatar(
-              av: localAv.isEmpty ? indexAv : localAv,
-              fallback: _authorFallback[name] ?? ''),
+          fallback: auto,
           fallbackLib: widget.basic.id,
         );
         return AuthorAvatarView(
@@ -1628,14 +1628,13 @@ class _BasicLibPageState extends State<BasicLibPage>
     );
     if (n <= 0) return;
     String avOf(Map<String, dynamic> a) {
-      // 与卡片同一条优先序：合并卡的 av 优先，本库值回落，最后跨库索引。
+      // 与卡片同一条优先序：跨库作者索引 → 合并卡 av → 本库值。
+      final nm = '${a['name'] ?? a['name_raw'] ?? ''}';
+      final idx = widget.avatarIndexOf?.call(nm) ?? '';
+      if (idx.isNotEmpty) return idx;
       final rowAv = '${a['av'] ?? ''}'.trim();
       if (rowAv.isNotEmpty) return rowAv;
-      final local = _authorAv['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
-      if (local.isNotEmpty) return local;
-      return widget.avatarIndexOf
-              ?.call('${a['name'] ?? a['name_raw'] ?? ''}') ??
-          '';
+      return _authorAv[nm] ?? '';
     }
     String fbOf(Map<String, dynamic> a) =>
         _authorFallback['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';

@@ -56,6 +56,13 @@ class UnitCrawlerPage extends StatefulWidget {
 }
 
 class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
+  /// 本页滚动位置归本页所有。
+  ///
+  /// owner 2026-12-15：「爬虫配置页滑到最底部自动跳回最顶端」。此前 ListView
+  /// 没给 controller，会挂到 PrimaryScrollController 上；页面里任意子组件
+  /// （日志面板刷新、文本域聚焦）触发一次重新挂载，共享的 primary 位置就可能
+  /// 被重置成 0。这里把 controller 与 PageStorageKey 都归本页，滚动位置只由
+  /// 本页读写。
   bool loading = true;
   bool saving = false;
   bool running = false;
@@ -211,6 +218,8 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
           : loading
               ? const LoadingView()
               : ListView(
+                  key: const PageStorageKey('unit-crawler-scroll'),
+                  primary: false,
                   padding: const EdgeInsets.all(16),
                   children: [
                     if (warn != null) _warnBanner(),
