@@ -147,8 +147,8 @@ void main() {
 
     test('作者主页收起栏的等级词条不再手写', () {
       final main = _code('lib/main.dart');
-      // 收起栏那段：`_headerCollapsed.value` 之后到 `return Padding(` 之前。
-      final i = main.indexOf('if (_headerCollapsed.value) {');
+      // 收起栏那段：`collapsed` 之后到 `return Padding(` 之前。
+      final i = main.indexOf('if (collapsed) {', main.indexOf('Widget _authorHeader('));
       expect(i, greaterThan(0));
       final body = main.substring(i, i + 1600);
       expect(body.contains('AuthorBadgeRow(grade: grade)'), isTrue);

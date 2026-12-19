@@ -21678,10 +21678,34 @@ class _AuthorPageState extends State<AuthorPage> {
   }
 
   // J-A3：作者信息头——展开为完整资料，收起为紧凑条（头像 + 名字 + 等级）。
-  Widget _authorHeader(BuildContext context) {
+  Widget _collapsibleHeader(BuildContext context) {
+    final expanded = _MeasuredSize(
+      onSize: (s) => _headerExpandedH = s.height,
+      child: _authorHeader(context, collapsed: false),
+    );
+    final compact = _MeasuredSize(
+      onSize: (s) => _headerCollapsedH = s.height,
+      child: _authorHeader(context, collapsed: true),
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: _headerCollapsed,
+      builder: (_, collapsed, __) => AnimatedCrossFade(
+        firstChild: expanded,
+        secondChild: compact,
+        crossFadeState: collapsed
+            ? CrossFadeState.showSecond
+            : CrossFadeState.showFirst,
+        duration: const Duration(milliseconds: 220),
+        sizeCurve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+      ),
+    );
+  }
+
+  Widget _authorHeader(BuildContext context, {required bool collapsed}) {
     final grade =
         AuthorGrade.fromStats(meta?.stats[widget.name], works: works.length);
-    if (_headerCollapsed.value) {
+    if (collapsed) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
         child: Row(children: [
@@ -21922,27 +21946,7 @@ class _AuthorPageState extends State<AuthorPage> {
       body: loading
           ? const _AuthorPageSkeleton()
           : Column(children: [
-              // J-A3：可滚动收起的作者信息头（高度动画，不回弹抖动）。
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                // 0.9.153：只重建信息栏本身（滚动回调不再 setState 整页）。
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _headerCollapsed,
-                  builder: (_, __, ___) => _MeasuredSize(
-                    onSize: (s) {
-                      // 布局阶段只记数值，不写状态；下一帧滚动判定读它。
-                      if (_headerCollapsed.value) {
-                        _headerCollapsedH = s.height;
-                      } else {
-                        _headerExpandedH = s.height;
-                      }
-                    },
-                    child: _authorHeader(context),
-                  ),
-                ),
-              ),
+              _collapsibleHeader(context),
               const Divider(height: 1),
               // owner 2026-11-24：顶级单元库作为一级筛选维度。
               // 只有该作者的作品跨越多于一个顶级单元库（媒体库）时才出现，

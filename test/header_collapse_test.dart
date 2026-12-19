@@ -2,6 +2,13 @@ import 'package:shoucangjia/header_collapse.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('回拉展开后同方向滚动不再收起，底部越界不展开', () {
+    expect(headerActionFor(collapsed: false, pixels: 96,
+        maxScrollExtent: 600, delta: -4), HeaderAction.none);
+    expect(headerActionFor(collapsed: true, pixels: 600,
+        maxScrollExtent: 600, overscroll: true), HeaderAction.none);
+  });
+
   test('不可滚动时强制展开（P 锁死回归）', () {
     expect(
       headerActionFor(collapsed: true, pixels: 0, maxScrollExtent: 0),
