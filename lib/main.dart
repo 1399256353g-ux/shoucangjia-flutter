@@ -4707,9 +4707,13 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
   /// `replaceAll('\\', '/')` 再 `lastIndexOf('/')`，是同一规则的第三份；
   /// 与 `unit_crawler`、`rel_path` 两份对 `A\B` 与 `A//B` 的答案不一致
   /// （前者得 `B`、后者得空串），于是「删不掉」或「筛选条没有选项」。
-  String get _scopeName => widget.unitName.trim().isEmpty
-      ? lastRelName(widget.unitRel)
-      : widget.unitName.trim();
+  String get _scopeName {
+    final raw = widget.unitName.trim().isEmpty
+        ? lastRelName(widget.unitRel)
+        : widget.unitName.trim();
+    // 顶部库名也跟随「省略序号」设置（与卡片/筛选/爬虫页同一出口）。
+    return libEntryTitle(widget.unitRel, raw);
+  }
 
   String get _base => widget.base.isEmpty ? cfg.base : widget.base;
 
@@ -10631,6 +10635,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 仅作者总览需要按作者聚合作品类型。
   /// （同一份 kinds 解析与缓存键），不做第二套判断。
   Map<String, Set<String>> authorTypes = {};
+  /// 归一后的作者名 → 作品类型集合（兼容 `@`/全角/大小写写法差异）。
+  Map<String, Set<String>> _authorTypesByKey = {};
   String sort = 'plays';
 
   /// 作者名本地过滤（不发请求）。
@@ -10713,7 +10719,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   void initState() {
     super.initState();
     loadPageFilter('authors').then((v) {
-      if (mounted) setState(() => _filter = v);
+      if (!mounted) return;
+      setState(() {
+        _filter = v;
+        // 本页筛选是异步恢复的：只改 _filter 不重算 _ordered，列表会停在
+        // 未筛选结果上（表现就是「作品类型筛选没有任何作用」）。
+        if (authors.isNotEmpty) _applyOrder();
+      });
     });
     PerfDiagnostics.instance.beginSpan('page:authors');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -10755,6 +10767,24 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
   /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
   /// ——否则多库作者会在按库筛选时整片消失。
+  /// 该行的作者作品类型：先把显示名与全部别名按作者名归一后合并查表，
+  /// 不再只认 `authorTypes[name]` 这一种字面键。
+  Set<String> _typesOf(
+      MapEntry<String, Map<String, dynamic>> row, String name) {
+    final out = <String>{};
+    void addFor(String n) {
+      final k = authorMatchKey(n);
+      if (k.isEmpty) return;
+      out.addAll(authorTypes[n] ?? const <String>{});
+      final hit = _authorTypesByKey[k];
+      if (hit != null) out.addAll(hit);
+    }
+
+    addFor(name);
+    for (final a in stringsOf(row.value['_aliases'])) addFor(a);
+    return out;
+  }
+
   bool _matchesAuthor(
       MapEntry<String, Map<String, dynamic>> row, AuthorFilterState f) {
     final q = _query.trim();
@@ -10773,7 +10803,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final libs = (authorLibs[rowKey]?.isNotEmpty ?? false)
         ? authorLibs[rowKey]!
         : <String>[cfg.lib];
-    final types = authorTypes[name] ?? const <String>{};
+    final types = _typesOf(row, name);
     // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
     // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
     final works = intOf(row.value['n']);
@@ -11161,9 +11191,21 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       metas[cfg.lib] = meta;
-      // 作者按索引中的全量类型匹配。
-      final types = await loadAuthorTypes([cfg.lib],
-          serverIdOf: cfg.serverIdFor);
+      // 作者按索引中的全量类型匹配：作者总览包含全部基础库，不能只读
+      // 注册库 base 下的那一段（否则其它基础库的作者没有类型，一筛就消失）。
+      final typeBasicIds = <String>{
+        for (final b in meta.allBasics) b.id,
+        for (final b in meta.basics) b.id,
+      }.where((e) => e.trim().isNotEmpty).toList();
+      Map<String, Set<String>> types = const {};
+      if (typeBasicIds.isNotEmpty) {
+        final parts = await mapConcurrent<String, Map<String, Set<String>>>(
+            typeBasicIds, 6, (id) => _typesFromLibIndex(cfg.lib, id));
+        types = mergeAuthorTypes(parts);
+      }
+      if (typeBasicIds.isEmpty || types.isEmpty) {
+        types = await loadAuthorTypes([cfg.lib], serverIdOf: cfg.serverIdFor);
+      }
       if (!mounted) return;
       // ── 合并的唯一口径：按单元库 ─────────────────────────────────────
       //
@@ -11270,6 +11312,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
               '_unit': unitId,
               '_uid': c.uid,
               '_uidSrc': c.uidSrc,
+              '_split': c.split,
             };
             rowNames[key] = name;
             rowUnits[key] = unitId;
@@ -11300,7 +11343,63 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           rowNames[e.key] = e.key;
         }
       }
-      final entries = rows.entries.toList();
+      // 跨单元库的同一作者只保留一张卡（owner 2026-12-20：「有的作者有三个
+      // 一摸一样的卡片」）。/api/unit/authors.json 的卡不带 uid，父子/兄弟
+      // 单元库会把同一作者各返回一次；这里按 uid 或归一后的名字收口，
+      // 显式拆分的卡（split）保持独立。来源基础库与别名取并集，作品数取较大值。
+      final deduped = <String, Map<String, dynamic>>{};
+      final dedupedLibs = <String, List<String>>{};
+      final dedupedNames = <String, String>{};
+      final dedupedUnits = <String, String>{};
+      final keyByIdentity = <String, String>{};
+      for (final e in rows.entries) {
+        final v = e.value;
+        final nm = rowNames[e.key] ?? '${v['_name'] ?? e.key}';
+        final uid = '${v['_uid'] ?? v['uid'] ?? ''}'.trim();
+        final nk = authorMatchKey(nm);
+        if (boolOf(v['_split']) || (uid.isEmpty && nk.isEmpty)) {
+          deduped[e.key] = v;
+          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
+          dedupedNames[e.key] = nm;
+          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
+          continue;
+        }
+        final identity = uid.isNotEmpty ? 'u:$uid' : 'n:$nk';
+        final prevKey = keyByIdentity[identity] ?? keyByIdentity['n:$nk'];
+        if (prevKey == null) {
+          keyByIdentity[identity] = e.key;
+          keyByIdentity['n:$nk'] = e.key;
+          deduped[e.key] = v;
+          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
+          dedupedNames[e.key] = nm;
+          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
+          continue;
+        }
+        final prev = deduped[prevKey]!;
+        final w1 = intOf(prev['n']);
+        final w2 = intOf(v['n']);
+        if (w2 > w1) {
+          prev['n'] = w2;
+          if ('${prev['av'] ?? ''}'.isEmpty &&
+              '${v['av'] ?? ''}'.isNotEmpty) prev['av'] = v['av'];
+          if ('${prev['bio'] ?? ''}'.isEmpty &&
+              '${v['bio'] ?? ''}'.isNotEmpty) prev['bio'] = v['bio'];
+        }
+        dedupedLibs[prevKey] =
+            (<String>{...?dedupedLibs[prevKey], ...?rowLibs[e.key]}).toList();
+        keyByIdentity[identity] = prevKey;
+        keyByIdentity['n:$nk'] = prevKey;
+      }
+      rowLibs
+        ..clear()
+        ..addAll(dedupedLibs);
+      rowNames
+        ..clear()
+        ..addAll(dedupedNames);
+      rowUnits
+        ..clear()
+        ..addAll(dedupedUnits);
+      final entries = deduped.entries.toList();
       final sig = _dataSignature(entries, stMap, rowLibs);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
@@ -11312,6 +11411,12 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         authors = entries;
         stats = stMap;
         authorTypes = types;
+        _authorTypesByKey = <String, Set<String>>{};
+        for (final e in types.entries) {
+          final k = authorMatchKey(e.key);
+          if (k.isEmpty) continue;
+          (_authorTypesByKey[k] ??= <String>{}).addAll(e.value);
+        }
         authorLibs
           ..clear()
           ..addAll(rowLibs);
@@ -18952,6 +19057,9 @@ class _RecommendPageState extends State<RecommendPage> {
   final Set<int> _usedSeeds = {};
   bool typesLoading = false;
   final Map<String, int> _authorCount = {};
+  /// 作者总作品数（/api/authors.json?lib=all 的 n）：等级与作者总览同一口径。
+  final Map<String, int> _authorWorks = {};
+  bool _authorWorksLoaded = false;
 
   @override
   void initState() {
@@ -19220,6 +19328,23 @@ class _RecommendPageState extends State<RecommendPage> {
         metas[key] = await LibMeta.load(job.lib, source: job.source);
       } catch (_) {}
     }
+    if (!_authorWorksLoaded) {
+      try {
+        final scope = cfg.aggregate('/api/authors.json');
+        final ar = await http.get(scope.uri, headers: scope.headers)
+            .timeout(kTimeoutReadHeavy);
+        if (ar.statusCode == 200) {
+          final m = await parseJsonMapAsync(ar.bodyBytes);
+          _authorWorks.clear();
+          for (final e in m.entries) {
+            final v = mapOrNull(e.value);
+            if (v == null) continue;
+            _authorWorks['${e.key}'] = intOf(v['n']);
+          }
+          _authorWorksLoaded = true;
+        }
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() {
       typesLoading = false;
@@ -19274,14 +19399,23 @@ class _RecommendPageState extends State<RecommendPage> {
           : (pathLib.isNotEmpty ? pathLib : workLibTag(w));
     }
     final unit = own.unit;
-    var grade = f.grades.isEmpty ? '' : (m?.gradeFor(a, _authorCount[a] ?? 0) ?? '');
-    if (f.grades.isNotEmpty && grade.isEmpty) {
-      for (final mm in candidates) {
-        if (mm.stats.containsKey(a)) {
-          grade = mm.gradeFor(a, _authorCount[a] ?? 0);
-          break;
+    var grade = '';
+    if (f.grades.isNotEmpty) {
+      final works = _authorWorks[a] ?? _authorCount[a] ?? 0;
+      dynamic st;
+      if (m != null && m.stats.containsKey(a)) {
+        st = m.stats[a];
+      } else {
+        for (final mm in metas.values) {
+          if (mm.stats.containsKey(a)) {
+            st = mm.stats[a];
+            break;
+          }
         }
       }
+      // 始终按作者统计算等级（stats 缺失时 has zero 统计，只按作品数），
+      // 不能因为 m 为空或没带某个作者就把整条筛掉/一律按 D。
+      grade = AuthorGrade.fromStats(st, works: works);
     }
     return f.matches(
       basicId: basic,
