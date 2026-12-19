@@ -51,7 +51,7 @@ void main() {
       expect(src.contains('int prefetchAvatarItems('), isTrue);
       expect(src.contains('withImageWidth('), isTrue);
       expect(src.contains('kAvatarImageWidth'), isTrue);
-      expect(src.contains('avatarDecodeWidth('), isTrue);
+      expect(src.contains('decodeWidth: kAvatarImageWidth'), isTrue);
       expect(src.contains('prefetchThumbItems('), isTrue);
     });
 

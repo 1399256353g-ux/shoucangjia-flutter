@@ -458,6 +458,11 @@ Future<void> loadAppVersion() async {
 /// 重启 App（或手动「刷新作者」）。现在加载标记记录**来源作用域**，连接一变
 /// 就当作没加载过。
 final Map<String, String> authorAvatarIndex = <String, String>{};
+// 聚合索引缺少作者时，共享作者详情按来源和时间选出的行值。
+final _authorDetailAvatars = <String, String>{};
+String _detailAvatarKey(String name) =>
+    scopedKey(authorAvatarScopeKey, authorMatchKey(name));
+
 bool _authorAvatarLoading = false;
 
 /// 索引来源（`<base>␁<user>`）：空串＝尚未加载。
@@ -512,7 +517,7 @@ String authorAvatarPathFor(
   if (manual.isNotEmpty) return manual;
   final indexed = _authorAvatarOf(name);
   if (indexed.isNotEmpty) return indexed;
-  final row = rowAv.trim();
+  final row = _authorDetailAvatars[_detailAvatarKey(name)] ?? rowAv.trim();
   if (row.isNotEmpty) return row;
   return workAv.trim();
 }
@@ -523,6 +528,7 @@ String authorAvatarPathFor(
 /// 同一个来源，不同步就会出现「作者页换了头像，播放页还是旧图」
 /// （owner 2026-12-12 清单第 27 条）。
 void setAuthorAvatarIndex(String name, String av) {
+  _authorDetailAvatars.remove(_detailAvatarKey(name));
   final p = av.trim();
   for (final form in authorNameForms(name)) {
     if (p.isEmpty) {
@@ -9191,6 +9197,7 @@ Future<TotalRefreshOutcome> performTotalRefresh({http.Client? client}) async {
       final scopeKey = authorAvatarScopeKey;
       _authorAvatarScope = '';
       authorAvatarIndex.clear();
+      _authorDetailAvatars.clear();
       clearAuthorUidIndex();
       await ensureAuthorAvatarsLoaded();
       // 请求途中连接又变了：那一份结果已经被新一轮覆盖，这里不再提升版本。
@@ -9392,8 +9399,6 @@ class _RankPageState extends State<RankPage> {
           (path: '${e['avatar'] ?? ''}', lib: libOf(e)),
       ],
       limit: n,
-      displaySize: AuthorAvatar.rankSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => cfg.mediaUrl(path, lib: lib),
       headersOf: cfg.headersFor,
     );
@@ -11690,8 +11695,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           ),
       ],
       limit: n,
-      displaySize: AuthorAvatar.gridSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => cfg.mediaUrl(path, lib: lib),
       headersOf: cfg.headersFor,
     );
@@ -12935,7 +12938,8 @@ class _PlayerPageState extends State<PlayerPage>
   // 作者 → 兜底头像缓存。此前每次 build 都全量扫作品列表，
   // 播放中位置每秒 setState 会把「作品数 × 4 次调用」重复扫一遍，
   // 上万条列表时会明显卡住主线程（iOS 上尤其明显）。
-  final Map<String, String> _avatarFallbackCache = <String, String>{};
+  String _workFallback(dynamic work) =>
+      scopedAvatarPath(workAvatarFallbackPath(work), _libFor(work));
   Map<String, String>? _avatarFallbackIndex;
   // 0.9.77：索引对应的作品列表指纹（条数 + 首个作品 id）。
   // 只看条数会漏掉「同一位置换了一批作品」（切筛选/换排序），旧索引会张冠李戴。
@@ -12994,23 +12998,17 @@ class _PlayerPageState extends State<PlayerPage>
         addFirstThumbPerAuthor(
           _avatarFallbackIndex!,
           widget.works.skip(_avatarFallbackBuilt),
-          thumbOf: workAvatarFallbackPath,
+          thumbOf: _workFallback,
         );
       } else {
-        _avatarFallbackIndex = authorFallbackThumbs(widget.works);
-        // 整表重建：旧缓存里的作者可能已不在列表，清掉避免脏数据。
-        _avatarFallbackCache.clear();
+        _avatarFallbackIndex = <String, String>{};
+        addFirstThumbPerAuthor(_avatarFallbackIndex!, widget.works,
+            thumbOf: _workFallback);
       }
       _avatarFallbackBuilt = n;
       _avatarFallbackKey = fp;
     }
-    final cached = _avatarFallbackCache[name];
-    var fb = (cached != null && cached.isNotEmpty) ? cached : '';
-    if (fb.isEmpty) {
-      fb = _avatarFallbackIndex![name] ?? '';
-      if (fb.isNotEmpty) _avatarFallbackCache[name] = fb;
-    }
-    return resolveAuthorAvatarPath(fallback: fb);
+    return resolveAuthorAvatarPath(fallback: _avatarFallbackIndex![name]);
   }
 
   /// 把槽位上「已经发生过的」视频参数同步到页面状态。
@@ -16373,9 +16371,10 @@ class _PlayerPageState extends State<PlayerPage>
                   onLongPress: _showWorkMenu,
                   child: Row(children: [
                     // B2：作者级头像索引异步到位后要重新解析，否则会一直显示人形占位。
-                    ValueListenableBuilder<int>(
-                      valueListenable: authorAvatarRevision,
-                      builder: (context, _, __) {
+                    AnimatedBuilder(
+                      animation: Listenable.merge(
+                          [AuthorAvatarStore.instance, authorAvatarRevision]),
+                      builder: (context, _) {
                         final av = avatarFor(w);
                         // 0.9.291：播放页这处曾是全 App **第三份**手写头像渲染
                         // （38dp / 自算 memCacheWidth / 自己的错误占位），现在
@@ -21193,6 +21192,7 @@ class _AuthorPageState extends State<AuthorPage> {
   }
 
   Future<void> load() async {
+    final avatarScope = authorAvatarScopeKey;
     works = [];
     bio = '';
     bioAt = 0;
@@ -21326,9 +21326,21 @@ class _AuthorPageState extends State<AuthorPage> {
         meta = await LibMeta.load(primaryLib);
       } catch (_) {}
     }
-    fallbackAv =
-        pickFallbackAvatar(avatarCandidatesFromWorks(works.whereType<Map>())) ??
-            '';
+    final rows = works.whereType<Map>();
+    fallbackAv = rows
+        .map((w) => scopedAvatarPath('${w['av'] ?? ''}', _libOfWork(w)))
+        .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    if (fallbackAv.isEmpty) {
+      fallbackAv = rows
+          .map((w) => scopedAvatarPath(workAvatarFallbackPath(w), _libOfWork(w)))
+          .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    }
+    if (mounted && avatarScope == authorAvatarScopeKey) {
+      final key = _detailAvatarKey(widget.name);
+      final previous = _authorDetailAvatars.remove(key);
+      if (displayAv.isNotEmpty) _authorDetailAvatars[key] = displayAv;
+      if (previous != _authorDetailAvatars[key]) authorAvatarRevision.value++;
+    }
     // K3：手动名单按库拉取并缓存，刷新后重取。同样逐库独立 → 有界并发。
     final manual = <String>{};
     final manualLibs = loadLibs.toSet().toList();
@@ -21666,6 +21678,7 @@ class _AuthorPageState extends State<AuthorPage> {
                   cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
                   kAvatarImageWidth),
               httpHeaders: cfg.headersFor(srcLib.isEmpty ? null : srcLib),
+              memCacheWidth: kAvatarImageWidth,
               fit: BoxFit.contain,
               // owner 2026-11-21：同上，去掉图片中央缓冲圈
               placeholder: (_, __) => const SizedBox.shrink(),

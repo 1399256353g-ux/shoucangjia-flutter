@@ -45,7 +45,7 @@ void main() {
       expect(view.contains('CachedNetworkImage('), isTrue);
       expect(view.contains('ClipOval('), isTrue);
       expect(view.contains('kAvatarImageWidth'), isTrue);
-      expect(view.contains('avatarDecodeWidth('), isTrue);
+      expect(view.contains('memCacheWidth: kAvatarImageWidth'), isTrue);
       // 占位也在这里，不再由调用方各算一份。
       expect(view.contains('AvatarLetterPlaceholder('), isTrue);
 
@@ -136,8 +136,8 @@ void main() {
       // 不得自己挑张数/自己拼 w=。
       expect(body.contains('firstScreenThumbCount('), isFalse);
       expect(body.contains('withImageWidth('), isFalse);
-      // 显示尺寸与卡片同源。
-      expect(body.contains('displaySize: kAvatarBasicAuthorSize'), isTrue);
+      // 解码宽度跟随头像缩图，各列表不再按显示尺寸重复解码。
+      expect(body.contains('displaySize:'), isFalse);
     });
 
     test('切到作者 tab 才预热，作品 tab 不白占解码额度', () {

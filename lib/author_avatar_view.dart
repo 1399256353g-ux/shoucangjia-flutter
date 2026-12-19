@@ -30,7 +30,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import 'author_avatar.dart' show AvatarLetterPlaceholder;
-import 'author_grid.dart' show avatarDecodeWidth;
 import 'cover_cache.dart' show DiziCache;
 import 'lib_cover.dart' show libOfMediaPath, libFromMediaPath;
 import 'media_path.dart';
@@ -153,10 +152,8 @@ class AuthorAvatarView extends StatelessWidget {
                     withImageWidth(urlOf(src, lib: lib), kAvatarImageWidth),
                 httpHeaders: headersOf(lib),
                 fit: BoxFit.cover,
-                // 按实际显示尺寸 × 像素比解码，避免整张大图进内存。
-                memCacheWidth: avatarDecodeWidth(
-                    displaySize: size,
-                    devicePixelRatio: MediaQuery.devicePixelRatioOf(context)),
+                // 预热、不同尺寸的圆形头像与放大图共用缩图解码键。
+                memCacheWidth: kAvatarImageWidth,
                 fadeInDuration: Duration.zero,
                 placeholder: (_, __) => placeholder,
                 errorWidget: (_, __, ___) => placeholder,

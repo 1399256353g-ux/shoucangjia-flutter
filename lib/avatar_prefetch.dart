@@ -19,7 +19,6 @@
 /// 的列表/网格几何算（排行榜按行数与行高，作者网格按 `LibGridSpec`）。
 library;
 
-import 'author_grid.dart' show avatarDecodeWidth;
 import 'media_resize.dart';
 import 'thumb_prefetch.dart';
 
@@ -88,16 +87,12 @@ String avatarRequestKey({
 /// 预热一批作者头像，返回实际入队张数。
 ///
 /// - [limit]：最多预热几张，由调用方的几何算出来；
-/// - [displaySize]：头像控件的逻辑边长（`AuthorAvatar.rankSize` / `gridSize`）；
-/// - [devicePixelRatio]：与卡片渲染同一个值；
 /// - [urlOf] / [headersOf]：地址与鉴权头的解析入口，必须与头像控件用的是
 ///   同一套（页面上是全局 `cfg.mediaUrl` / `cfg.headersFor`，基础库页是
 ///   页面注入的绑定表）。这里只注入、不自己拼 base。
 int prefetchAvatarItems(
   Iterable<AvatarPrefetchItem> items, {
   required int limit,
-  required double displaySize,
-  required double devicePixelRatio,
   required String Function(String path, String lib) urlOf,
   required Map<String, String> Function(String lib) headersOf,
 }) {
@@ -108,13 +103,9 @@ int prefetchAvatarItems(
     headersOf: headersOf,
   );
   if (requests.isEmpty) return 0;
-  final px = avatarDecodeWidth(
-    displaySize: displaySize,
-    devicePixelRatio: devicePixelRatio,
-  );
   return prefetchThumbItems(
     requests,
     limit: requests.length,
-    decodeWidth: px,
+    decodeWidth: kAvatarImageWidth,
   );
 }

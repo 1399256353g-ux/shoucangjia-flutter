@@ -1633,8 +1633,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     prefetchAvatarItems(
       shown.take(n).map(itemFor),
       limit: n,
-      displaySize: kAvatarBasicAuthorSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => widget.mediaUrlOf(path, lib: lib),
       headersOf: (lib) => widget.headersOf(lib),
     );
