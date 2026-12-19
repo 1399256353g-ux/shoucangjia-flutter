@@ -376,6 +376,7 @@ const String kPageFilterPrefKey = 'page_filters_v1';
 
 /// 读取某页上次的筛选；没有或坏数据返回空筛选。
 Future<AuthorFilterState> loadPageFilter(String page) async {
+  await _pageWrites;
   final raw = await readPrefJson(kPageFilterPrefKey);
   if (raw is Map && raw[page] is Map) {
     return authorFilterFromJson(raw[page]);
@@ -383,14 +384,19 @@ Future<AuthorFilterState> loadPageFilter(String page) async {
   return AuthorFilterState();
 }
 
-/// 保存某页的筛选（应用/清空都写）。只写本机，不碰服务端。
-Future<void> savePageFilter(String page, AuthorFilterState s) async {
-  final raw = await readPrefJson(kPageFilterPrefKey);
-  final m = raw is Map
-      ? Map<String, dynamic>.from(raw)
-      : <String, dynamic>{};
-  m[page] = authorFilterToJson(s);
-  await savePrefString(kPageFilterPrefKey, jsonEncode(m));
+// 各页共用一个 JSON 键，读改写必须按提交顺序执行。
+Future<void> _pageWrites = Future<void>.value();
+
+Future<void> savePageFilter(String page, AuthorFilterState s) {
+  final snapshot = authorFilterToJson(s);
+  return _pageWrites = _pageWrites.then((_) async {
+    final raw = await readPrefJson(kPageFilterPrefKey);
+    final m = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : <String, dynamic>{};
+    m[page] = snapshot;
+    await savePrefString(kPageFilterPrefKey, jsonEncode(m));
+  });
 }
 
 /// 全局单例；页面只读 [value]，通过 [apply]/[clearAll] 修改。

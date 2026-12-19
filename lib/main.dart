@@ -250,8 +250,6 @@ Future<void> main() async {
   perf.step('watch_progress');
   // G17：载入「继续观看」，主页首帧直接显示
   await ContinueWatchingStore.ensureLoaded();
-  // owner 2026-11-29：上次的筛选设置跨重启保留。
-  await authorFilter.load();
   perf.step('continue_watching');
   // L5-C：载入本机播放量，基础库自动封面首帧即可用
   await WorkPlaysStore.ensureLoaded();
@@ -670,6 +668,7 @@ class LibMeta {
   /// 名字是这份元数据的属性（它读的就是这台服务器的 `root`），所以存在这里；
   /// 全局 `TopNodeName` 只服务「手里没有 meta」的旧页面（文件结构页）。
   final String topName;
+  final String sourceServerId;
 
   LibMeta({
     required this.basics,
@@ -679,6 +678,7 @@ class LibMeta {
     this.unitTree,
     this.units = const [],
     this.basicToUnit = const {},
+    this.sourceServerId = '',
     this.topName = '',
   });
 
@@ -1061,6 +1061,7 @@ class LibMeta {
         }
       } catch (_) {}
       final meta = LibMeta(
+          sourceServerId: source.isScoped ? source.serverId : cfg.serverIdFor(lib),
           basics: basics,
           allBasics: allBasics,
           stats: stats,
@@ -1317,6 +1318,7 @@ class _RelDirNode {
 List<LibTreeEntry> libTreeRootsFromBasics(
   Iterable<BasicLib> basics, {
   String rootName = '',
+  String scope = '',
 }) {
   final root = _RelDirNode();
   for (final b in basics) {
@@ -1336,7 +1338,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   List<LibTreeEntry> walk(_RelDirNode d, String prefix) => <LibTreeEntry>[
         for (final e in d.dirs.entries)
           LibTreeEntry(
-            id: 'rel:$prefix${e.key}',
+            id: 'rel:$scope$prefix${e.key}',
             name: e.key,
             children: sortedLibEntries(walk(e.value, '$prefix${e.key}/')),
           ),
@@ -1345,29 +1347,39 @@ List<LibTreeEntry> libTreeRootsFromBasics(
 
   return <LibTreeEntry>[
     LibTreeEntry(
-      id: 'media:rel',
+      id: 'media:rel$scope',
       name: rootName.trim().isEmpty ? '媒体库' : rootName,
       children: sortedLibEntries(walk(root, '')),
     ),
   ];
 }
 
-/// 结构树（`/api/nodes`）缺失时的兜底：用单元库/基础库平表拼出同形状的树。
-///
-/// owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。服务端没给出节点
-/// 信息时 `libTreeRootsOf` 返回空列表，面板里一个库都没有；这里按
-/// `units` + `basicToUnit` 还原「媒体库 → 单元库 → 基础库」，保证永远有
-/// 可勾的节点（结构树存在时仍以结构树为准）。
+/// 每条连接独立还原目录。注册库可能共享全量结构，只展示一次。
 List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
-  final all = ms.toList();
-  final out = libTreeRootsOf(all);
-  // 有真正的单元库层级（根下面还有非基础库子节点）就按结构树走。
-  if (out.any((e) => e.children.any((c) => !c.isBasic))) return out;
-  // 没有层级时，用基础库的 rel 路径还原目录树——绝不把基础库平铺成一层。
-  final basics = <BasicLib>[for (final m in all) ...m.filterBasics];
-  final rel = libTreeRootsFromBasics(basics, rootName: libMediaNameOf(all));
-  if (rel.isNotEmpty) return rel;
-  return out;
+  final groups = <String, List<LibMeta>>{};
+  for (final m in ms) {
+    groups.putIfAbsent(m.sourceServerId, () => []).add(m);
+  }
+  final result = <LibTreeEntry>[];
+  for (final group in groups.entries) {
+    final roots = <String, LibTreeEntry>{};
+    for (final root in libTreeRootsOf(group.value)) {
+      roots.putIfAbsent(root.id, () => root);
+    }
+    if (roots.values.any((r) => r.children.any((c) => !c.isBasic))) {
+      result.addAll(roots.values);
+      continue;
+    }
+    final basics = <String, BasicLib>{
+      for (final m in group.value)
+        for (final b in m.filterBasics) b.id: b,
+    };
+    final rel = libTreeRootsFromBasics(basics.values,
+        rootName: libMediaNameOf(group.value),
+        scope: group.key.isEmpty ? '' : '${group.key}/');
+    result.addAll(rel.isEmpty ? roots.values : rel);
+  }
+  return result;
 }
 
 /// 媒体库（库根）显示名：取第一份有名字的 meta。
@@ -9268,7 +9280,7 @@ class _RankPageState extends State<RankPage> {
   void initState() {
     super.initState();
     loadPageFilter('rank').then((v) {
-      if (mounted) setState(() => _filter = v);
+      if (mounted) setState(() => _filter = v.withoutWorkTypes());
     });
     sel = widget.initialLib ?? 'all';
     load();
@@ -9435,7 +9447,7 @@ class _RankPageState extends State<RankPage> {
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) =>
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
@@ -9628,6 +9640,7 @@ class _RankPageState extends State<RankPage> {
         // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
         AuthorFilterBar(
           filter: _filter,
+          hint: '按媒体库、作者等级筛选',
           onOpen: _openFilter,
           onClear: () {
                       final empty = AuthorFilterState();
@@ -9779,7 +9792,9 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   void initState() {
     super.initState();
     loadPageFilter('librank').then((v) {
-      if (mounted) setState(() => _libFilter = v);
+      if (!mounted) return;
+      setState(() => _libFilter = AuthorFilterState(
+            units: v.units, basics: v.basics));
     });
     load();
   }
@@ -10065,13 +10080,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       bigs: const [],
       units: const [],
       tops: const [],
-      treeRoots: libTreeRootsOf([if (_libMeta != null) _libMeta!]),
+      treeRoots: libTreeRootsWithFallback([if (_libMeta != null) _libMeta!]),
       mediaName: _libMeta?.topName ?? '媒体库',
-      grades: AuthorGrade.gradesDescending,
+      grades: const [],
       showWorkTypes: false,
-      count: (f) => rows
-          .where((r) => f.basics.isEmpty || f.basics.contains(r.id))
-          .length,
+      count: (f) => filterRankRows(rows, basics: f.basics, units: f.units).length,
     );
     if (res == null || !mounted) return;
     setState(() => _libFilter = res);
@@ -10130,7 +10143,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         if (!loading && (err == null || rows.isNotEmpty))
           AuthorFilterBar(
             filter: _libFilter,
-            loading: false,
+            hint: '按媒体库、单元库或基础库筛选',
             onOpen: _showTreeFilter,
             onClear: () {
               final empty = AuthorFilterState();
@@ -10671,7 +10684,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   /// 作者 → 作品类型集合（筛选「作品类型」用）。
   ///
-  /// 只用于筛选，不参与排序/统计。与推荐页共用 `loadAuthorTypes`
+  /// 仅作者总览需要按作者聚合作品类型。
   /// （同一份 kinds 解析与缓存键），不做第二套判断。
   Map<String, Set<String>> authorTypes = {};
   String sort = 'plays';
@@ -11197,7 +11210,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       metas[cfg.lib] = meta;
-      // 作品类型：筛选「视频/图片/合集/图文」要用，与推荐页同一个加载入口。
+      // 作者按索引中的全量类型匹配。
       final types = await loadAuthorTypes([cfg.lib],
           serverIdOf: cfg.serverIdFor);
       if (!mounted) return;
@@ -11567,7 +11580,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
     );
@@ -11580,7 +11593,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       _applyOrder();
     });
     savePageFilter('authors', res);
-    authorFilter.apply(res);
   }
 
   /// 搜索词变化：重算可见列表并回到顶部。
@@ -11925,10 +11937,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   // 的那一刻就被顶掉。这里不抽「筛选栏 + 摘要」的新组件：
                   // 推荐页/搜索页已有同形调用，三份合成一份是另一轮的事。
                   // owner 2026-12-13：「筛选两字后面常驻一个 6」。
-                  // 本栏原来读全局 `authorFilter`（存着上次在别处应用过的
-                  // 6 项条件），而本页列表读 `_filter`——列表没筛，按钮却
-                  // 永远显示「筛选 6」，清空也只清本页。改为栏与列表同读
-                  // `_filter`，清空时再同步共享状态。
                   AuthorFilterBar(
                     filter: _filter,
                     onOpen: _openFilter,
@@ -11939,7 +11947,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                         _applyOrder();
                       });
                       savePageFilter('authors', empty);
-                      authorFilter.clearAll();
                     },
                     summary: _filter.isActive
                         ? '${authorFilterSummary(_filter, _options)} · 命中 '
@@ -18993,7 +19000,6 @@ class _RecommendPageState extends State<RecommendPage> {
   final Set<int> _usedSeeds = {};
   // J11：推荐页支持作者筛选（与总览/排行/搜索共享状态）
   LibMeta? meta;
-  Map<String, Set<String>> authorTypes = {};
   bool typesLoading = false;
   final Map<String, int> _authorCount = {};
 
@@ -19246,11 +19252,6 @@ class _RecommendPageState extends State<RecommendPage> {
         }
       }
     }
-    // 去重但保持顺序（供类型索引与筛选共用）。
-    final ids = <String>[];
-    for (final j in jobs) {
-      if (!ids.contains(j.lib)) ids.add(j.lib);
-    }
     LibMeta? m;
     for (final job in jobs) {
       if (metas.containsKey(job.lib)) {
@@ -19263,11 +19264,9 @@ class _RecommendPageState extends State<RecommendPage> {
         m ??= loaded;
       } catch (_) {}
     }
-    final types = await loadAuthorTypes(ids, serverIdOf: cfg.serverIdFor);
     if (!mounted) return;
     setState(() {
       meta = m;
-      authorTypes = types;
       typesLoading = false;
     });
   }
@@ -19593,10 +19592,6 @@ class _SearchPageState extends State<SearchPage> {
   // 0.9.23：并行拉取进度（已载入 / 共几个基础库）
   int _loadedBasics = 0;
   int _totalBasics = 0;
-  // J11：搜索页同样支持作者筛选（与总览/排行/推荐共享同一份状态）
-  Map<String, Set<String>> authorTypes = {};
-  bool typesLoading = false;
-  String _typesForSel = '';
 
   @override
   void initState() {
@@ -19728,7 +19723,6 @@ class _SearchPageState extends State<SearchPage> {
       loading = false;
       _loadedBasics = _totalBasics;
     });
-    _ensureTypes();
   }
 
   /// 分页拉取一个基础库的全部作品（搜索用）。失败返回已取到的部分。
@@ -19814,28 +19808,7 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Future<void> _ensureTypes() async {
-    if (typesLoading) return;
-    if (_typesForSel == sel && authorTypes.isNotEmpty) return;
-    final targets = sel == 'all'
-        ? libs.map((e) => '${e['id']}').toList()
-        : [sel.isEmpty ? cfg.lib : sel];
-    if (targets.isEmpty) return;
-    setState(() => typesLoading = true);
-    // 每条库各自属于哪台连接：类型索引缓存与 kinds 都是按 (库, 连接) 存，
-    // 两台服务器各有 `lib-1` 时不能共用一份（同 `LibMeta` 的缓存键规则）。
-    final map = await loadAuthorTypes(targets, serverIdOf: cfg.serverIdFor);
-    if (!mounted) return;
-    setState(() {
-      authorTypes = map;
-      _typesForSel = sel;
-      typesLoading = false;
-    });
-  }
-
   Future<void> _openFilter() async {
-    await _ensureTypes();
-    if (!mounted) return;
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
@@ -19847,7 +19820,7 @@ class _SearchPageState extends State<SearchPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );
@@ -19916,7 +19889,6 @@ class _SearchPageState extends State<SearchPage> {
         ),
         AuthorFilterBar(
           filter: _filter,
-          loading: typesLoading,
           onOpen: _openFilter,
           onClear: () {
                       final empty = AuthorFilterState();
