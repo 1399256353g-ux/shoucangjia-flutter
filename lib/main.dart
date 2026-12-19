@@ -12611,7 +12611,8 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _noticeTimer;
   int _noticeSeq = 0;
   // M2：是否由播放页主动锁定过屏幕方向（退出时需恢复系统默认）。
-  bool _orientationForced = false;
+  ScreenMode? _requestedOrientation;
+  ScreenMode? _lastViewMode;
   bool dragging = false;
   // P2：位置/时长改为 ValueNotifier——播放中每次位置回调只重绘进度条，
   // 不再整页 setState（原来播放页整个视频树/信息区/任务栏都跟着重建）。
@@ -13554,6 +13555,7 @@ class _PlayerPageState extends State<PlayerPage>
       _appForeground = true;
       _stallAttempts = 0;
       PauseTrace.mark('lifecycle:resumed');
+      if (_mobileStageTap) _syncFullscreenWithView();
       // 从后台/模拟器切回时焦点可能丢失，方向键会失效；恢复时重新拿回焦点
       focus.requestFocus();
       if (shouldResumeFromBackground(
@@ -15444,42 +15446,40 @@ class _PlayerPageState extends State<PlayerPage>
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
   // 旋转后 MediaQuery 会更新，按钮图标随之变化。
   Future<void> toggleOrientation() async {
-    final target = toggledMode(screenModeOf(MediaQuery.sizeOf(context)));
-    _orientationForced = true;
-    // owner 2026-12-16：手机上横屏没有「非全屏」形态——转到横屏就是进全屏，
-    // 退出全屏就是回竖屏。方向与全屏因此共用同一个状态，不各记一份。
-    if (modeWantsFullscreen(target) != fs) await toggleFs();
-    try {
-      await SystemChrome.setPreferredOrientations(orientationsFor(target));
-    } catch (_) {}
+    final target = toggledMode(screenModeOf(View.of(context).physicalSize));
+    await _requestOrientation(target);
     if (mounted) showUi();
   }
 
-  /// 手机端把「实际方向」同步到全屏状态（owner 2026-12-16）。
-  ///
-  /// 设备转成横屏 → 直接进全屏横屏；转回竖屏 → 退出全屏。用 [View] 里的
-  /// 实时尺寸判断，不读可能尚未重建的 `MediaQuery`。
+  Future<void> _requestOrientation(ScreenMode target) async {
+    _requestedOrientation = target;
+    try {
+      await SystemChrome.setPreferredOrientations(orientationsFor(target));
+    } on PlatformException {
+      _requestedOrientation = null;
+      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
+  }
+
+  // 仅实际方向变化驱动全屏。系统栏和键盘也会触发 metrics。
   void _syncFullscreenWithView() {
-    if (!mounted || _fsBusy) return;
+    if (!mounted) return;
     final view = View.maybeOf(context);
-    if (view == null) return;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final want = modeWantsFullscreen(screenModeOf(size));
-    if (want == fs) {
-      // 目标形态已达成：放开方向锁，让硬件旋转重新成为唯一权威
-      // （否则锁死的白名单会让后续旋转完全不产生度量事件）。
-      if (_orientationForced) {
-        _orientationForced = false;
-        try {
-          SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-        } catch (_) {}
-      }
+    if (view == null || view.physicalSize.isEmpty) return;
+    final mode = screenModeOf(view.physicalSize);
+    if (_requestedOrientation == mode) {
+      _requestedOrientation = null;
+      unawaited(SystemChrome.setPreferredOrientations(DeviceOrientation.values));
+    }
+    if (_lastViewMode == mode) return;
+    _lastViewMode = mode;
+    final want = modeWantsFullscreen(mode);
+    if (_fsBusy) {
+      _fsPending = want;
       return;
     }
-    // 度量回调可能发生在布局中，挪到微任务再改状态，避免 build 期间 setState。
     scheduleMicrotask(() {
-      if (!mounted || _fsBusy || want == fs) return;
-      toggleFs();
+      if (mounted && _lastViewMode == mode && want != fs) toggleFs();
     });
   }
 
@@ -15829,14 +15829,9 @@ class _PlayerPageState extends State<PlayerPage>
         showUi();
       } else {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        // 手机：横屏只能以全屏形态存在，退出全屏就得回竖屏。这里只锁到
-        // 竖屏让设备转回来，转到竖屏后由 [_syncFullscreenWithView] 解锁。
-        if (_mobileStageTap) {
-          _orientationForced = true;
-          try {
-            SystemChrome.setPreferredOrientations(
-                orientationsFor(ScreenMode.portrait));
-          } catch (_) {}
+        // 只有横屏下手动退出才需请求竖屏，自动转回竖屏不再反锁。
+        if (_mobileStageTap && _lastViewMode == ScreenMode.landscape) {
+          unawaited(_requestOrientation(ScreenMode.portrait));
         }
         hideTimer?.cancel();
         hideTimer = null;
@@ -16168,7 +16163,7 @@ class _PlayerPageState extends State<PlayerPage>
     _authorDrag?.dispose();
     _authorDrag = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
-    if (_orientationForced) {
+    if (_requestedOrientation != null) {
       try {
         SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       } catch (_) {}
