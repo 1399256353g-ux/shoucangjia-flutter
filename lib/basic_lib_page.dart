@@ -183,17 +183,20 @@ Map<String, dynamic>? mergedAuthorsInLibForTest(
 /// 保留（不编 0，不显示假分布）。作品数、头像、简介、顺序一概不动。
 Map<String, dynamic> attachKindsFromLibIndex(
     Map<String, dynamic> merged, Map<String, dynamic> libIndex) {
+  final avatarByDir = <String, String>{};
   final byDir = <String, dynamic>{};
   final byName = <String, dynamic>{};
   for (final a in listOf(libIndex['authors'])) {
     if (a is! Map) continue;
     final kinds = a['kinds'];
-    if (kinds is! Map || kinds.isEmpty) continue;
     final name = '${a['name'] ?? ''}'.trim();
     final raw = '${a['name_raw'] ?? ''}'.trim();
     // 目录名规则只有 `authorDirForName` 一处：这里不能自己拼 `'@'+name`，
     // 否则 `name_raw` 带 `＠` 全角前缀的作者永远对不上。
     final dir = authorDirForName(name, nameRaw: raw);
+    final avatar = '${a['av'] ?? ''}'.trim();
+    if (dir.isNotEmpty && avatar.isNotEmpty) avatarByDir[dir] = avatar;
+    if (kinds is! Map || kinds.isEmpty) continue;
     if (dir.isNotEmpty) byDir.putIfAbsent(dir, () => kinds);
     final key = authorMatchKey(name.isNotEmpty ? name : raw);
     if (key.isNotEmpty) byName.putIfAbsent(key, () => kinds);
@@ -202,9 +205,12 @@ Map<String, dynamic> attachKindsFromLibIndex(
   for (final r in listOf(merged['authors'])) {
     if (r is! Map) continue;
     final row = Map<String, dynamic>.from(r);
+    final dir = '${row['authorDir'] ?? ''}'.trim();
+    if ('${row['av'] ?? ''}'.trim().isEmpty && avatarByDir.containsKey(dir)) {
+      row['av'] = avatarByDir[dir];
+    }
     final own = row['kinds'];
     if (own is! Map || own.isEmpty) {
-      final dir = '${row['authorDir'] ?? ''}'.trim();
       dynamic kinds = dir.isEmpty ? null : byDir[dir];
       if (kinds == null) {
         final key = authorMatchKey('${row['name'] ?? ''}');
@@ -269,7 +275,7 @@ Map<String, dynamic>? _mergedAuthorsInLib(List<int> bytes, String libId) {
       // 作品数是**合计**（同名作者跨库相加），与本页以前的口径不同但正确：
       // 用户看到的是这个人的总量。
       'works': intOf(c['works']),
-      'av': '${c['av'] ?? ''}',
+      'av': mergedAvatarPath(c, files, mine),
       'bio': '${c['bio'] ?? ''}',
       // 来源标记：告诉调用方这是单元库范围合并后的行。
       '_merged': true,
@@ -929,7 +935,10 @@ class _BasicLibPageState extends State<BasicLibPage>
       j.forEach((k, v) {
         if (v is! Map) return;
         final av = '${v['av'] ?? ''}'.trim();
-        if (av.isNotEmpty) map['$k'] = av;
+        if (av.isEmpty) return;
+        for (final form in authorNameForms('$k')) {
+          map[form] = scopedAvatarPath(av, widget.basic.id);
+        }
       });
       if (!mounted) return;
       setState(() {
@@ -1553,9 +1562,16 @@ class _BasicLibPageState extends State<BasicLibPage>
   }
 
   ({String path, String? lib}) _avatarSource(String name, String row) {
-    final local = row.trim().isEmpty ? (_authorAv[name] ?? '') : row;
+    final forms = authorNameForms(name);
+    final key = forms.isEmpty ? name : forms.last;
+    final local = _authorAv[key] ?? row.trim();
+    final indexed = widget.avatarIndexOf?.call(name) ?? manualAvatarFor(name);
+    // 聚合索引没有库段时，使用同一路径在合并行里记录的来源。
+    final source = scopedAvatarPath(indexed, avatarLibOf(row)) == row
+        ? row
+        : indexed;
     return resolveAvatarSource(
-      manual: widget.avatarIndexOf?.call(name) ?? manualAvatarFor(name),
+      manual: source,
       fallback: pickAuthorAvatar(av: local, fallback: _authorFallback[name] ?? ''),
       fallbackLib: widget.basic.id,
     );

@@ -556,12 +556,14 @@ Future<void> ensureAuthorAvatarsLoaded() async {
         .get(scope.uri, headers: scope.headers)
         .timeout(kTimeoutReadHeavy);
     if (r.statusCode == 200) {
+      if (scopeKey != authorAvatarScopeKey) return;
       final m = jsonOf(r);
       if (m is Map) {
         for (final e in m.entries) {
           final v = e.value;
           if (v is! Map) continue;
-          final av = '${v['av'] ?? ''}'.trim();
+          final av = scopedAvatarPath('${v['av'] ?? ''}',
+              '${v['avLib'] ?? v['lib'] ?? ''}'.trim());
           if (av.isEmpty) continue;
           // 键按**裸名**归一：服务端历史数据里同一个作者会出现 `作者` 与
           // `@作者` 两种键，而读取端（`AuthorAvatar` / 播放页）拿到的名字
@@ -21249,7 +21251,9 @@ class _AuthorPageState extends State<AuthorPage> {
           uid: '${info['uid'] ?? ''}'.trim(),
           uidSrc: '${info['uidSrc'] ?? ''}'.trim(),
           bio: '${m is Map ? (m['bio'] ?? '') : ''}',
-          av: '${m is Map ? (m['av'] ?? '') : ''}',
+          av: scopedAvatarPath(
+              pickAuthorAvatar(av: '${info['av'] ?? ''}',
+                  fallback: '${m is Map ? (m['av'] ?? '') : ''}'), lib),
           avManual: boolOf(info['avManual']),
           avAt: intOf(info['avAt']),
           bioSrc: '${info['src'] ?? ''}'.trim(),
