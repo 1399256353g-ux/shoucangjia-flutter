@@ -183,17 +183,20 @@ Map<String, dynamic>? mergedAuthorsInLibForTest(
 /// 保留（不编 0，不显示假分布）。作品数、头像、简介、顺序一概不动。
 Map<String, dynamic> attachKindsFromLibIndex(
     Map<String, dynamic> merged, Map<String, dynamic> libIndex) {
+  final avatarByDir = <String, String>{};
   final byDir = <String, dynamic>{};
   final byName = <String, dynamic>{};
   for (final a in listOf(libIndex['authors'])) {
     if (a is! Map) continue;
     final kinds = a['kinds'];
-    if (kinds is! Map || kinds.isEmpty) continue;
     final name = '${a['name'] ?? ''}'.trim();
     final raw = '${a['name_raw'] ?? ''}'.trim();
     // 目录名规则只有 `authorDirForName` 一处：这里不能自己拼 `'@'+name`，
     // 否则 `name_raw` 带 `＠` 全角前缀的作者永远对不上。
     final dir = authorDirForName(name, nameRaw: raw);
+    final avatar = '${a['av'] ?? ''}'.trim();
+    if (dir.isNotEmpty && avatar.isNotEmpty) avatarByDir[dir] = avatar;
+    if (kinds is! Map || kinds.isEmpty) continue;
     if (dir.isNotEmpty) byDir.putIfAbsent(dir, () => kinds);
     final key = authorMatchKey(name.isNotEmpty ? name : raw);
     if (key.isNotEmpty) byName.putIfAbsent(key, () => kinds);
@@ -202,9 +205,12 @@ Map<String, dynamic> attachKindsFromLibIndex(
   for (final r in listOf(merged['authors'])) {
     if (r is! Map) continue;
     final row = Map<String, dynamic>.from(r);
+    final dir = '${row['authorDir'] ?? ''}'.trim();
+    if ('${row['av'] ?? ''}'.trim().isEmpty && avatarByDir.containsKey(dir)) {
+      row['av'] = avatarByDir[dir];
+    }
     final own = row['kinds'];
     if (own is! Map || own.isEmpty) {
-      final dir = '${row['authorDir'] ?? ''}'.trim();
       dynamic kinds = dir.isEmpty ? null : byDir[dir];
       if (kinds == null) {
         final key = authorMatchKey('${row['name'] ?? ''}');
@@ -269,7 +275,7 @@ Map<String, dynamic>? _mergedAuthorsInLib(List<int> bytes, String libId) {
       // 作品数是**合计**（同名作者跨库相加），与本页以前的口径不同但正确：
       // 用户看到的是这个人的总量。
       'works': intOf(c['works']),
-      'av': '${c['av'] ?? ''}',
+      'av': mergedAvatarPath(c, files, mine),
       'bio': '${c['bio'] ?? ''}',
       // 来源标记：告诉调用方这是单元库范围合并后的行。
       '_merged': true,
@@ -929,7 +935,10 @@ class _BasicLibPageState extends State<BasicLibPage>
       j.forEach((k, v) {
         if (v is! Map) return;
         final av = '${v['av'] ?? ''}'.trim();
-        if (av.isNotEmpty) map['$k'] = av;
+        if (av.isEmpty) return;
+        for (final form in authorNameForms('$k')) {
+          map[form] = scopedAvatarPath(av, widget.basic.id);
+        }
       });
       if (!mounted) return;
       setState(() {
@@ -1553,9 +1562,16 @@ class _BasicLibPageState extends State<BasicLibPage>
   }
 
   ({String path, String? lib}) _avatarSource(String name, String row) {
-    final local = row.trim().isEmpty ? (_authorAv[name] ?? '') : row;
+    final forms = authorNameForms(name);
+    final key = forms.isEmpty ? name : forms.last;
+    final local = _authorAv[key] ?? row.trim();
+    final indexed = widget.avatarIndexOf?.call(name) ?? manualAvatarFor(name);
+    // 聚合索引没有库段时，使用同一路径在合并行里记录的来源。
+    final source = scopedAvatarPath(indexed, avatarLibOf(row)) == row
+        ? row
+        : indexed;
     return resolveAvatarSource(
-      manual: widget.avatarIndexOf?.call(name) ?? manualAvatarFor(name),
+      manual: source,
       fallback: pickAuthorAvatar(av: local, fallback: _authorFallback[name] ?? ''),
       fallbackLib: widget.basic.id,
     );
@@ -1599,7 +1615,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     // 多拉一整行，而且再也不会被纠正。尺寸一到手 LayoutBuilder 会重排预热。
     final viewport = _authorsViewport;
     if (viewport == null) return;
-    final mq = MediaQuery.of(context);
     final hasIndexBar =
         authorIndexBarVisible(authorIndexLetters(_authorShownKeys));
     // 几何与 `_authorsView` 的 delegate / padding 同源：只读
@@ -1617,8 +1632,6 @@ class _BasicLibPageState extends State<BasicLibPage>
     prefetchAvatarItems(
       shown.take(n).map(itemFor),
       limit: n,
-      displaySize: kAvatarBasicAuthorSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => widget.mediaUrlOf(path, lib: lib),
       headersOf: (lib) => widget.headersOf(lib),
     );
@@ -1699,12 +1712,17 @@ class _BasicLibPageState extends State<BasicLibPage>
     final Set<String> selNow = manageAuthors ? selectedAuthors : selectedIds;
     final allSel = visibleIds.isNotEmpty && visibleIds.every(selNow.contains);
     final cs = Theme.of(context).colorScheme;
+    final buttonStyle = TextButton.styleFrom(
+      minimumSize: const Size(48, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+    );
     return Material(
       color: cs.surfaceContainerHighest,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Row(children: [
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-dim-works'),
             // 维度由标签页决定（见 `manageAuthors`），这里只切页 + 清掉
             // 另一维的选中集合；切页后管理条与卡片自动同维。
@@ -1721,6 +1739,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                         manageAuthors ? FontWeight.normal : FontWeight.bold)),
           ),
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-dim-authors'),
             onPressed: manageAuthors
                 ? null
@@ -1741,10 +1760,13 @@ class _BasicLibPageState extends State<BasicLibPage>
           const SizedBox(width: 6),
           Expanded(
             child: Text('共 ${formatCount(totalNow)} 个',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: withTabularNumerals(
                     const TextStyle(fontSize: 11, color: Colors.grey))),
           ),
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-select-all'),
             onPressed: () => setState(() {
               // 两个维度同一件事：可见集合全选 / 全不选。
@@ -1758,6 +1780,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                 style: const TextStyle(fontSize: 12)),
           ),
           TextButton.icon(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-delete'),
             onPressed: (batchBusy || n == 0) ? null : _deleteSelected,
             icon: const Icon(Icons.delete_outline, size: 16, color: kStatusBad),

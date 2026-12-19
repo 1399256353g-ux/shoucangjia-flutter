@@ -458,6 +458,11 @@ Future<void> loadAppVersion() async {
 /// 重启 App（或手动「刷新作者」）。现在加载标记记录**来源作用域**，连接一变
 /// 就当作没加载过。
 final Map<String, String> authorAvatarIndex = <String, String>{};
+// 聚合索引缺少作者时，共享作者详情按来源和时间选出的行值。
+final _authorDetailAvatars = <String, String>{};
+String _detailAvatarKey(String name) =>
+    scopedKey(authorAvatarScopeKey, authorMatchKey(name));
+
 bool _authorAvatarLoading = false;
 
 /// 索引来源（`<base>␁<user>`）：空串＝尚未加载。
@@ -512,7 +517,7 @@ String authorAvatarPathFor(
   if (manual.isNotEmpty) return manual;
   final indexed = _authorAvatarOf(name);
   if (indexed.isNotEmpty) return indexed;
-  final row = rowAv.trim();
+  final row = _authorDetailAvatars[_detailAvatarKey(name)] ?? rowAv.trim();
   if (row.isNotEmpty) return row;
   return workAv.trim();
 }
@@ -523,6 +528,7 @@ String authorAvatarPathFor(
 /// 同一个来源，不同步就会出现「作者页换了头像，播放页还是旧图」
 /// （owner 2026-12-12 清单第 27 条）。
 void setAuthorAvatarIndex(String name, String av) {
+  _authorDetailAvatars.remove(_detailAvatarKey(name));
   final p = av.trim();
   for (final form in authorNameForms(name)) {
     if (p.isEmpty) {
@@ -556,12 +562,14 @@ Future<void> ensureAuthorAvatarsLoaded() async {
         .get(scope.uri, headers: scope.headers)
         .timeout(kTimeoutReadHeavy);
     if (r.statusCode == 200) {
+      if (scopeKey != authorAvatarScopeKey) return;
       final m = jsonOf(r);
       if (m is Map) {
         for (final e in m.entries) {
           final v = e.value;
           if (v is! Map) continue;
-          final av = '${v['av'] ?? ''}'.trim();
+          final av = scopedAvatarPath('${v['av'] ?? ''}',
+              '${v['avLib'] ?? v['lib'] ?? ''}'.trim());
           if (av.isEmpty) continue;
           // 键按**裸名**归一：服务端历史数据里同一个作者会出现 `作者` 与
           // `@作者` 两种键，而读取端（`AuthorAvatar` / 播放页）拿到的名字
@@ -9189,6 +9197,7 @@ Future<TotalRefreshOutcome> performTotalRefresh({http.Client? client}) async {
       final scopeKey = authorAvatarScopeKey;
       _authorAvatarScope = '';
       authorAvatarIndex.clear();
+      _authorDetailAvatars.clear();
       clearAuthorUidIndex();
       await ensureAuthorAvatarsLoaded();
       // 请求途中连接又变了：那一份结果已经被新一轮覆盖，这里不再提升版本。
@@ -9367,7 +9376,6 @@ class _RankPageState extends State<RankPage> {
     // 与说明行，按窗口算会把屏幕外的一行也预热进来。首帧前不预热。
     final viewportHeight = _listViewportHeight;
     if (viewportHeight == null) return;
-    final mq = MediaQuery.of(context);
     // 行步进来自尺寸表：此前这里用 `firstScreenRowCount` 的默认 72 行高，
     // 实测 `AuthorRankTile` 是 67 + 1dp 分隔线 = 68 —— 预热多算约 7%，
     // 最后一行取的是屏幕外的头像。
@@ -9390,8 +9398,6 @@ class _RankPageState extends State<RankPage> {
           (path: '${e['avatar'] ?? ''}', lib: libOf(e)),
       ],
       limit: n,
-      displaySize: AuthorAvatar.rankSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => cfg.mediaUrl(path, lib: lib),
       headersOf: cfg.headersFor,
     );
@@ -11668,7 +11674,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     // 而且再也不会被纠正。尺寸一到手 LayoutBuilder 会重排预热。
     final viewport = _gridViewport;
     if (viewport == null) return;
-    final mq = MediaQuery.of(context);
     // 几何全部来自 `kAuthorGrid`（与页面 delegate 同一份规格）：此前这里
     // 自己写一遍 150/10/10/170，页面 delegate 再写一遍，改一处就预热到屏幕外。
     final n = kAuthorGrid.prefetchCount(
@@ -11688,8 +11693,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           ),
       ],
       limit: n,
-      displaySize: AuthorAvatar.gridSize,
-      devicePixelRatio: mq.devicePixelRatio,
       urlOf: (path, lib) => cfg.mediaUrl(path, lib: lib),
       headersOf: cfg.headersFor,
     );
@@ -12312,6 +12315,15 @@ class _PlaybackSlot {
   late final Player player;
   late final VideoController vc;
 
+  // iOS 各 mpv 实例共享音频会话。预载视频只解画面，交接时才选音轨。
+  Future<void> selectAudio(bool active) async {
+    final native = player.platform;
+    if (native is NativePlayer) {
+      await native.setProperty('aid', active ? 'auto' : 'no');
+      PauseTrace.mark('audio:sid=$sid active=$active');
+    }
+  }
+
   _PlaybackSlot(this.tag,
       {this.sid = 0, DecodeMode mode = DecodeMode.hardware}) {
     player = Player(
@@ -12602,7 +12614,8 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _noticeTimer;
   int _noticeSeq = 0;
   // M2：是否由播放页主动锁定过屏幕方向（退出时需恢复系统默认）。
-  bool _orientationForced = false;
+  ScreenMode? _requestedOrientation;
+  ScreenMode? _lastViewMode;
   bool dragging = false;
   // P2：位置/时长改为 ValueNotifier——播放中每次位置回调只重绘进度条，
   // 不再整页 setState（原来播放页整个视频树/信息区/任务栏都跟着重建）。
@@ -12923,7 +12936,8 @@ class _PlayerPageState extends State<PlayerPage>
   // 作者 → 兜底头像缓存。此前每次 build 都全量扫作品列表，
   // 播放中位置每秒 setState 会把「作品数 × 4 次调用」重复扫一遍，
   // 上万条列表时会明显卡住主线程（iOS 上尤其明显）。
-  final Map<String, String> _avatarFallbackCache = <String, String>{};
+  String _workFallback(dynamic work) =>
+      scopedAvatarPath(workAvatarFallbackPath(work), _libFor(work));
   Map<String, String>? _avatarFallbackIndex;
   // 0.9.77：索引对应的作品列表指纹（条数 + 首个作品 id）。
   // 只看条数会漏掉「同一位置换了一批作品」（切筛选/换排序），旧索引会张冠李戴。
@@ -12982,23 +12996,17 @@ class _PlayerPageState extends State<PlayerPage>
         addFirstThumbPerAuthor(
           _avatarFallbackIndex!,
           widget.works.skip(_avatarFallbackBuilt),
-          thumbOf: workAvatarFallbackPath,
+          thumbOf: _workFallback,
         );
       } else {
-        _avatarFallbackIndex = authorFallbackThumbs(widget.works);
-        // 整表重建：旧缓存里的作者可能已不在列表，清掉避免脏数据。
-        _avatarFallbackCache.clear();
+        _avatarFallbackIndex = <String, String>{};
+        addFirstThumbPerAuthor(_avatarFallbackIndex!, widget.works,
+            thumbOf: _workFallback);
       }
       _avatarFallbackBuilt = n;
       _avatarFallbackKey = fp;
     }
-    final cached = _avatarFallbackCache[name];
-    var fb = (cached != null && cached.isNotEmpty) ? cached : '';
-    if (fb.isEmpty) {
-      fb = _avatarFallbackIndex![name] ?? '';
-      if (fb.isNotEmpty) _avatarFallbackCache[name] = fb;
-    }
-    return resolveAuthorAvatarPath(fallback: fb);
+    return resolveAuthorAvatarPath(fallback: _avatarFallbackIndex![name]);
   }
 
   /// 把槽位上「已经发生过的」视频参数同步到页面状态。
@@ -13109,8 +13117,11 @@ class _PlayerPageState extends State<PlayerPage>
     }));
     _playerSubs.add(p.stream.playing.listen((v) {
       if (!identical(p, player)) return;
-      if (!mounted || _opening) return;
-      if (_workAt(cur)['t'] != 'v') return;
+      if (!mounted) return;
+      if (Platform.isIOS) {
+        PauseTrace.mark('playing:$v opening=$_opening paused=$paused sid=${_active.sid}');
+      }
+      if (_opening || _workAt(cur)['t'] != 'v') return;
       if (v) {
         // 播放器报「在播」不等于画面在动：mpv 管线掉线时仍会报 playing=true。
         // 所以这里不再取消健康检查、也不清空自救计数——统一交给
@@ -13542,6 +13553,7 @@ class _PlayerPageState extends State<PlayerPage>
       _appForeground = true;
       _stallAttempts = 0;
       PauseTrace.mark('lifecycle:resumed');
+      if (_mobileStageTap) _syncFullscreenWithView();
       // 从后台/模拟器切回时焦点可能丢失，方向键会失效；恢复时重新拿回焦点
       focus.requestFocus();
       if (shouldResumeFromBackground(
@@ -13824,6 +13836,9 @@ class _PlayerPageState extends State<PlayerPage>
   /// 池计划（[planPreloadPool]）只认账本判断条目是否常驻，所以活动槽位与
   /// 刚停靠的旧活动槽位都必须登记；否则池计划会把它们当空槽重新 open。
   /// 同一槽位只保留一条登记（先清后写），避免 sid 复用时出现两条记录。
+  // 图文的唯一轨道是声音，iOS 停靠时不能把已无轨道的实例登记为可复用。
+  bool _canParkMedia(dynamic work) => !Platform.isIOS || work['t'] == 'v';
+
   void _markSlotResident(int sid, int index, String key) {
     if (key.isEmpty || index < 0) return;
     _preloadCache.removeSlot(sid);
@@ -14027,6 +14042,7 @@ class _PlayerPageState extends State<PlayerPage>
         return false;
       }
       await slot.player.setVolume(0);
+      if (Platform.isIOS) await slot.selectAudio(false);
       // 磁盘缓存属性必须在 loadfile 之前落定，否则这条预载媒体用不上缓存。
       await slot.mpvCacheReady;
       if (!mounted ||
@@ -14122,7 +14138,9 @@ class _PlayerPageState extends State<PlayerPage>
         ],
         keyOf: keyOf,
         hasMedia: (i) =>
-            workPlayable(_workAt(i)) && preloadMediaPath(_workAt(i)) != null,
+            workPlayable(_workAt(i)) &&
+            _canParkMedia(_workAt(i)) &&
+            preloadMediaPath(_workAt(i)) != null,
       );
       // 池计划是槽位生命周期的唯一决策源：池外空闲槽位立即释放，
       // 不再靠 `_slotForPreload()` 的「预算满就复用」隐式回收
@@ -14281,6 +14299,7 @@ class _PlayerPageState extends State<PlayerPage>
     });
     if (canUsePreload) {
       final old = _active;
+      final parkOld = _canParkMedia(_workAt(fromIndex));
       final target = cachedSlot;
       _slotActive = _slots.indexOf(target);
       // 活动条也登记进账本：池计划只看账本判断常驻，活动槽位不入账就会
@@ -14297,10 +14316,28 @@ class _PlayerPageState extends State<PlayerPage>
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
           await old.player.pause();
-          if (mounted && !identical(old, _active)) await old.player.setVolume(0);
+          if (mounted && !identical(old, _active)) {
+            await old.player.setVolume(0);
+            if (Platform.isIOS && mounted && !identical(old, _active)) {
+              if (parkOld) {
+                await old.selectAudio(false);
+              } else {
+                await old.player.stop();
+              }
+            }
+          }
         } catch (_) {}
       }
       if (my != _openToken) return;
+      if (Platform.isIOS) {
+        try {
+          await target.selectAudio(true);
+        } catch (error) {
+          if (my == _openToken) _showFailure(classifyPlaybackError(error));
+          return;
+        }
+        if (my != _openToken) return;
+      }
       _mediaToken = my;
       // 停靠旧槽位是 `await`：那两行 pause/setVolume 期间页面可能已被 pop
       // （back 退出时 setState 会直接抛「setState() called after dispose()」）。
@@ -14340,6 +14377,10 @@ class _PlayerPageState extends State<PlayerPage>
           _openMediaUrl = cfg.mediaUrl(w['au'].toString(), lib: wl);
         }
         if (_openMediaUrl.isNotEmpty) {
+          if (Platform.isIOS) {
+            await _active.selectAudio(true);
+            if (my != _openToken) return;
+          }
           _active.mediaUrl = _openMediaUrl;
           _bindPlayer();
           await player.open(
@@ -14367,7 +14408,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (_failure != null) return;
     if (!canUsePreload) {
       // 只有成功打开的媒体可以在换槽后留作回滑缓存。
-      if (_mediaToken == my) {
+      if (_mediaToken == my && _canParkMedia(w)) {
         _markSlotResident(_active.sid, i, key);
       }
     }
@@ -15412,42 +15453,40 @@ class _PlayerPageState extends State<PlayerPage>
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
   // 旋转后 MediaQuery 会更新，按钮图标随之变化。
   Future<void> toggleOrientation() async {
-    final target = toggledMode(screenModeOf(MediaQuery.sizeOf(context)));
-    _orientationForced = true;
-    // owner 2026-12-16：手机上横屏没有「非全屏」形态——转到横屏就是进全屏，
-    // 退出全屏就是回竖屏。方向与全屏因此共用同一个状态，不各记一份。
-    if (modeWantsFullscreen(target) != fs) await toggleFs();
-    try {
-      await SystemChrome.setPreferredOrientations(orientationsFor(target));
-    } catch (_) {}
+    final target = toggledMode(screenModeOf(View.of(context).physicalSize));
+    await _requestOrientation(target);
     if (mounted) showUi();
   }
 
-  /// 手机端把「实际方向」同步到全屏状态（owner 2026-12-16）。
-  ///
-  /// 设备转成横屏 → 直接进全屏横屏；转回竖屏 → 退出全屏。用 [View] 里的
-  /// 实时尺寸判断，不读可能尚未重建的 `MediaQuery`。
+  Future<void> _requestOrientation(ScreenMode target) async {
+    _requestedOrientation = target;
+    try {
+      await SystemChrome.setPreferredOrientations(orientationsFor(target));
+    } on PlatformException {
+      _requestedOrientation = null;
+      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
+  }
+
+  // 仅实际方向变化驱动全屏。系统栏和键盘也会触发 metrics。
   void _syncFullscreenWithView() {
-    if (!mounted || _fsBusy) return;
+    if (!mounted) return;
     final view = View.maybeOf(context);
-    if (view == null) return;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final want = modeWantsFullscreen(screenModeOf(size));
-    if (want == fs) {
-      // 目标形态已达成：放开方向锁，让硬件旋转重新成为唯一权威
-      // （否则锁死的白名单会让后续旋转完全不产生度量事件）。
-      if (_orientationForced) {
-        _orientationForced = false;
-        try {
-          SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-        } catch (_) {}
-      }
+    if (view == null || view.physicalSize.isEmpty) return;
+    final mode = screenModeOf(view.physicalSize);
+    if (_requestedOrientation == mode) {
+      _requestedOrientation = null;
+      unawaited(SystemChrome.setPreferredOrientations(DeviceOrientation.values));
+    }
+    if (_lastViewMode == mode) return;
+    _lastViewMode = mode;
+    final want = modeWantsFullscreen(mode);
+    if (_fsBusy) {
+      _fsPending = want;
       return;
     }
-    // 度量回调可能发生在布局中，挪到微任务再改状态，避免 build 期间 setState。
     scheduleMicrotask(() {
-      if (!mounted || _fsBusy || want == fs) return;
-      toggleFs();
+      if (mounted && _lastViewMode == mode && want != fs) toggleFs();
     });
   }
 
@@ -15797,14 +15836,9 @@ class _PlayerPageState extends State<PlayerPage>
         showUi();
       } else {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        // 手机：横屏只能以全屏形态存在，退出全屏就得回竖屏。这里只锁到
-        // 竖屏让设备转回来，转到竖屏后由 [_syncFullscreenWithView] 解锁。
-        if (_mobileStageTap) {
-          _orientationForced = true;
-          try {
-            SystemChrome.setPreferredOrientations(
-                orientationsFor(ScreenMode.portrait));
-          } catch (_) {}
+        // 只有横屏下手动退出才需请求竖屏，自动转回竖屏不再反锁。
+        if (_mobileStageTap && _lastViewMode == ScreenMode.landscape) {
+          unawaited(_requestOrientation(ScreenMode.portrait));
         }
         hideTimer?.cancel();
         hideTimer = null;
@@ -16136,7 +16170,7 @@ class _PlayerPageState extends State<PlayerPage>
     _authorDrag?.dispose();
     _authorDrag = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
-    if (_orientationForced) {
+    if (_requestedOrientation != null) {
       try {
         SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       } catch (_) {}
@@ -16344,9 +16378,10 @@ class _PlayerPageState extends State<PlayerPage>
                   onLongPress: _showWorkMenu,
                   child: Row(children: [
                     // B2：作者级头像索引异步到位后要重新解析，否则会一直显示人形占位。
-                    ValueListenableBuilder<int>(
-                      valueListenable: authorAvatarRevision,
-                      builder: (context, _, __) {
+                    AnimatedBuilder(
+                      animation: Listenable.merge(
+                          [AuthorAvatarStore.instance, authorAvatarRevision]),
+                      builder: (context, _) {
                         final av = avatarFor(w);
                         // 0.9.291：播放页这处曾是全 App **第三份**手写头像渲染
                         // （38dp / 自算 memCacheWidth / 自己的错误占位），现在
@@ -21164,6 +21199,7 @@ class _AuthorPageState extends State<AuthorPage> {
   }
 
   Future<void> load() async {
+    final avatarScope = authorAvatarScopeKey;
     works = [];
     bio = '';
     bioAt = 0;
@@ -21222,7 +21258,9 @@ class _AuthorPageState extends State<AuthorPage> {
           uid: '${info['uid'] ?? ''}'.trim(),
           uidSrc: '${info['uidSrc'] ?? ''}'.trim(),
           bio: '${m is Map ? (m['bio'] ?? '') : ''}',
-          av: '${m is Map ? (m['av'] ?? '') : ''}',
+          av: scopedAvatarPath(
+              pickAuthorAvatar(av: '${info['av'] ?? ''}',
+                  fallback: '${m is Map ? (m['av'] ?? '') : ''}'), lib),
           avManual: boolOf(info['avManual']),
           avAt: intOf(info['avAt']),
           bioSrc: '${info['src'] ?? ''}'.trim(),
@@ -21295,9 +21333,21 @@ class _AuthorPageState extends State<AuthorPage> {
         meta = await LibMeta.load(primaryLib);
       } catch (_) {}
     }
-    fallbackAv =
-        pickFallbackAvatar(avatarCandidatesFromWorks(works.whereType<Map>())) ??
-            '';
+    final rows = works.whereType<Map>();
+    fallbackAv = rows
+        .map((w) => scopedAvatarPath('${w['av'] ?? ''}', _libOfWork(w)))
+        .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    if (fallbackAv.isEmpty) {
+      fallbackAv = rows
+          .map((w) => scopedAvatarPath(workAvatarFallbackPath(w), _libOfWork(w)))
+          .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    }
+    if (mounted && avatarScope == authorAvatarScopeKey) {
+      final key = _detailAvatarKey(widget.name);
+      final previous = _authorDetailAvatars.remove(key);
+      if (displayAv.isNotEmpty) _authorDetailAvatars[key] = displayAv;
+      if (previous != _authorDetailAvatars[key]) authorAvatarRevision.value++;
+    }
     // K3：手动名单按库拉取并缓存，刷新后重取。同样逐库独立 → 有界并发。
     final manual = <String>{};
     final manualLibs = loadLibs.toSet().toList();
@@ -21635,6 +21685,7 @@ class _AuthorPageState extends State<AuthorPage> {
                   cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
                   kAvatarImageWidth),
               httpHeaders: cfg.headersFor(srcLib.isEmpty ? null : srcLib),
+              memCacheWidth: kAvatarImageWidth,
               fit: BoxFit.contain,
               // owner 2026-11-21：同上，去掉图片中央缓冲圈
               placeholder: (_, __) => const SizedBox.shrink(),
@@ -21646,10 +21697,34 @@ class _AuthorPageState extends State<AuthorPage> {
   }
 
   // J-A3：作者信息头——展开为完整资料，收起为紧凑条（头像 + 名字 + 等级）。
-  Widget _authorHeader(BuildContext context) {
+  Widget _collapsibleHeader(BuildContext context) {
+    final expanded = _MeasuredSize(
+      onSize: (s) => _headerExpandedH = s.height,
+      child: _authorHeader(context, collapsed: false),
+    );
+    final compact = _MeasuredSize(
+      onSize: (s) => _headerCollapsedH = s.height,
+      child: _authorHeader(context, collapsed: true),
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: _headerCollapsed,
+      builder: (_, collapsed, __) => AnimatedCrossFade(
+        firstChild: expanded,
+        secondChild: compact,
+        crossFadeState: collapsed
+            ? CrossFadeState.showSecond
+            : CrossFadeState.showFirst,
+        duration: const Duration(milliseconds: 220),
+        sizeCurve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+      ),
+    );
+  }
+
+  Widget _authorHeader(BuildContext context, {required bool collapsed}) {
     final grade =
         AuthorGrade.fromStats(meta?.stats[widget.name], works: works.length);
-    if (_headerCollapsed.value) {
+    if (collapsed) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
         child: Row(children: [
@@ -21890,27 +21965,7 @@ class _AuthorPageState extends State<AuthorPage> {
       body: loading
           ? const _AuthorPageSkeleton()
           : Column(children: [
-              // J-A3：可滚动收起的作者信息头（高度动画，不回弹抖动）。
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                // 0.9.153：只重建信息栏本身（滚动回调不再 setState 整页）。
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _headerCollapsed,
-                  builder: (_, __, ___) => _MeasuredSize(
-                    onSize: (s) {
-                      // 布局阶段只记数值，不写状态；下一帧滚动判定读它。
-                      if (_headerCollapsed.value) {
-                        _headerCollapsedH = s.height;
-                      } else {
-                        _headerExpandedH = s.height;
-                      }
-                    },
-                    child: _authorHeader(context),
-                  ),
-                ),
-              ),
+              _collapsibleHeader(context),
               const Divider(height: 1),
               // owner 2026-11-24：顶级单元库作为一级筛选维度。
               // 只有该作者的作品跨越多于一个顶级单元库（媒体库）时才出现，
@@ -22079,9 +22134,10 @@ class _AuthorPageState extends State<AuthorPage> {
                   color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   child: SafeArea(
                     top: false,
+                    bottom: false,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
+                          horizontal: 8),
                       child: Row(children: [
                         // L14 第十一个出口：这条批量操作条上的两个计数（已选 /
                         // 共 N 个）每点一次卡片就重写一次，且右边的「全选 /
@@ -22098,11 +22154,17 @@ class _AuthorPageState extends State<AuthorPage> {
                             _visibleIds.isEmpty
                                 ? ''
                                 : '共 ${formatCount(_visibleIds.length)} 个',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: withTabularNumerals(const TextStyle(
                                 fontSize: 11, color: Colors.grey)),
                           ),
                         ),
                         TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed:
                                 _visibleIds.isEmpty ? null : _toggleSelectAll,
                             icon: const Icon(Icons.select_all, size: 16),
@@ -22112,6 +22174,10 @@ class _AuthorPageState extends State<AuthorPage> {
                                     : '全选',
                                 style: const TextStyle(fontSize: 12))),
                         TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed:
                                 (_batchBusy || !canBatchDelete(selectedWorks))
                                     ? null

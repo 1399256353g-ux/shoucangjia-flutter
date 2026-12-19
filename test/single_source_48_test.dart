@@ -42,13 +42,13 @@ void main() {
 
       // 全 lib/ 只有 author_avatar_view 允许直接建 CachedNetworkImage 画头像；
       // 播放页那块（头像 + 作者名那个 Row 内）不得再出现自算解码宽度。
-      final anchor = main.indexOf('valueListenable: authorAvatarRevision');
+      final anchor = main.indexOf('[AuthorAvatarStore.instance, authorAvatarRevision]', main.indexOf('class _PlayerPageState'));
       expect(anchor, greaterThan(0));
       final body = main.substring(anchor, anchor + 1600);
       expect(body.contains('AuthorAvatarView('), isTrue,
           reason: '播放页头像必须转发唯一实现');
       expect(body.contains('memCacheWidth:'), isFalse,
-          reason: '播放页不得再自算头像解码宽度（要走 avatarDecodeWidth）');
+          reason: '播放页不得再自算头像解码宽度（要与预热共用 kAvatarImageWidth）');
       expect(body.contains('ClipOval('), isFalse,
           reason: '播放页不得再自己圆形裁剪头像');
       expect(body.contains('Icons.person'), isFalse,
@@ -147,8 +147,8 @@ void main() {
 
     test('作者主页收起栏的等级词条不再手写', () {
       final main = _code('lib/main.dart');
-      // 收起栏那段：`_headerCollapsed.value` 之后到 `return Padding(` 之前。
-      final i = main.indexOf('if (_headerCollapsed.value) {');
+      // 收起栏那段：`collapsed` 之后到 `return Padding(` 之前。
+      final i = main.indexOf('if (collapsed) {', main.indexOf('Widget _authorHeader('));
       expect(i, greaterThan(0));
       final body = main.substring(i, i + 1600);
       expect(body.contains('AuthorBadgeRow(grade: grade)'), isTrue);

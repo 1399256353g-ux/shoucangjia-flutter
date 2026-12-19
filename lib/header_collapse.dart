@@ -58,11 +58,13 @@ HeaderAction headerActionFor({
     return HeaderAction.expand;
   }
 
-  // 任一端越过边界：到达端点，视为稳定态（顶部下拉 / 底部继续下推）。
-  if (collapsed && overscroll) return HeaderAction.expand;
+  // 底部越界和回弹不改变头部。回拉展开后不能沿同一方向再收起。
+  if (overscroll || pixels >= maxScrollExtent) {
+    return collapsed && pixels <= expandAt ? HeaderAction.expand : HeaderAction.none;
+  }
 
   if (!collapsed) {
-    if (pixels <= collapseAt) return HeaderAction.none;
+    if (delta < 0 || pixels <= collapseAt) return HeaderAction.none;
     // 收起会等量吃掉 maxScrollExtent，余量不足就保持展开：
     // 这是打断「收起→顶到底→展开→未到底→收起」自激的唯一位置。
     final remaining = maxScrollExtent - pixels;

@@ -5,6 +5,33 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final source = File('lib/main.dart').readAsStringSync();
 
+  test('方向到达即解锁，过渡期间保留最后一次方向变化', () {
+    final start = source.indexOf('void _syncFullscreenWithView()');
+    final body = source.substring(start, source.indexOf('\n  }', start));
+    expect(body, contains('screenModeOf(view.physicalSize)'));
+    expect(body, contains('_requestedOrientation == mode'));
+    expect(body.indexOf('DeviceOrientation.values'),
+        inInclusiveRange(0, body.indexOf('if (_fsBusy)')));
+    expect(body, contains('_fsPending = want;'));
+  });
+
+  test('iOS 邻槽只预载视频画面，活动槽交接或冷开时才选择音轨', () {
+    expect(source, contains("!Platform.isIOS || work['t'] == 'v'"));
+    expect(source, contains('_canParkMedia(_workAt(i))'));
+    expect(source, contains('_mediaToken == my && _canParkMedia(w)'));
+    expect(source, contains('await old.player.stop()'));
+    final preload = source.indexOf('await slot.selectAudio(false)');
+    expect(preload, inInclusiveRange(0, source.indexOf('await slot.player.open(')));
+    final park = source.indexOf('await old.selectAudio(false)');
+    final acquire = source.indexOf('await target.selectAudio(true)');
+    expect(park, greaterThan(0));
+    expect(acquire, greaterThan(park));
+    expect(source.substring(park, acquire), contains('my != _openToken'));
+    final cold = source.indexOf('await _active.selectAudio(true)');
+    expect(cold, greaterThan(acquire));
+    expect(source.indexOf('await player.open(', acquire), greaterThan(cold));
+  });
+
   test('旧槽位停靠结束后先确认打开序号，再提交媒体身份', () {
     final park = source.indexOf('await old.player.pause();');
     expect(park, greaterThanOrEqualTo(0));

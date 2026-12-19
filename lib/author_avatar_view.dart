@@ -30,10 +30,39 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import 'author_avatar.dart' show AvatarLetterPlaceholder;
-import 'author_grid.dart' show avatarDecodeWidth;
 import 'cover_cache.dart' show DiziCache;
 import 'lib_cover.dart' show libOfMediaPath, libFromMediaPath;
+import 'media_path.dart';
 import 'media_resize.dart' show kAvatarImageWidth, withImageWidth;
+
+/// 在合并行丢失来源之前给相对路径带上库。显式路径保持原归属。
+String scopedAvatarPath(String raw, String lib) {
+  final path = raw.trim();
+  if (path.isEmpty || lib.isEmpty || isMediaPath(path) ||
+      isApiMediaPath(path) || isAbsoluteMediaUrl(path) ||
+      isProtocolRelativeUrl(path)) return path;
+  return libMediaPrefix(lib, path);
+}
+
+/// 顶层头像可来自任意成员。没有来源标记时优先匹配文件记录。
+String mergedAvatarPath(Map card, List files, Map mine) {
+  final row = '${card['av'] ?? ''}'.trim();
+  final owner = '${card['avLib'] ?? ''}'.trim();
+  if (row.isNotEmpty && (owner.isNotEmpty || libOfMediaPath(row).isNotEmpty)) {
+    return scopedAvatarPath(row, owner);
+  }
+  String first = '';
+  for (final file in files.whereType<Map>()) {
+    final path = '${file['av'] ?? ''}'.trim();
+    if (path.isEmpty) continue;
+    final scoped = scopedAvatarPath(path, '${file['lib'] ?? ''}'.trim());
+    if (path == row) return scoped;
+    if (first.isEmpty) first = scoped;
+  }
+  final local = '${mine['av'] ?? ''}'.trim();
+  if (local.isNotEmpty) return scopedAvatarPath(local, '${mine['lib']}');
+  return first.isNotEmpty ? first : row;
+}
 
 /// 手动覆盖 + 调用方给的兜底路径 → 实际要请求的路径，以及它所属的库。
 ///
@@ -123,10 +152,8 @@ class AuthorAvatarView extends StatelessWidget {
                     withImageWidth(urlOf(src, lib: lib), kAvatarImageWidth),
                 httpHeaders: headersOf(lib),
                 fit: BoxFit.cover,
-                // 按实际显示尺寸 × 像素比解码，避免整张大图进内存。
-                memCacheWidth: avatarDecodeWidth(
-                    displaySize: size,
-                    devicePixelRatio: MediaQuery.devicePixelRatioOf(context)),
+                // 预热、不同尺寸的圆形头像与放大图共用缩图解码键。
+                memCacheWidth: kAvatarImageWidth,
                 fadeInDuration: Duration.zero,
                 placeholder: (_, __) => placeholder,
                 errorWidget: (_, __, ___) => placeholder,

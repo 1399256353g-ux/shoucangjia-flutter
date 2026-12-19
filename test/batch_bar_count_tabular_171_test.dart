@@ -42,7 +42,8 @@ void main() {
     test('「共 N 个」同样经过唯一出口', () {
       final hit = src.indexOf(r"'共 ${formatCount(_visibleIds.length)} 个'");
       expect(hit, greaterThan(0), reason: '共 N 个写法变了，测试需同步更新');
-      final tail = window(src, hit);
+      // 计数文本新增 maxLines/overflow 后，样式在 220 字窗口外；窗口放宽到 320。
+      final tail = window(src, hit, 320);
       expect(tail.contains('withTabularNumerals('), isTrue,
           reason: '共 N 个没走 withTabularNumerals');
       expect(tail.contains('fontSize: 11'), isTrue);
