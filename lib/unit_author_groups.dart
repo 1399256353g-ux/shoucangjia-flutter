@@ -25,6 +25,8 @@
 /// （客户端只挡确定性错误，避免两边规则漂移后误拦合法请求）。
 library;
 
+import 'dart:convert';
+
 import 'api_url.dart';
 import 'count_label.dart';
 import 'json_num.dart';
@@ -400,7 +402,18 @@ class UnitAuthorCard {
     this.uidSrc = '',
   });
 
-  /// 是否已经是一个多成员合并组。
+  /// 显式拆分优先。旧服务没有 uid 时，只有成员完全相同才算父子重复卡。
+  String overviewIdentity(String unitId) {
+    if (!split && uid.isNotEmpty) return 'uid:$uid';
+    if (split && groupId.isNotEmpty) return jsonEncode(['split', unitId, groupId]);
+    if (files.isNotEmpty) {
+      final members = files.map((f) => jsonEncode([f.lib, f.authorDir])).toSet().toList()
+        ..sort();
+      return jsonEncode([if (split) unitId, members]);
+    }
+    return jsonEncode([unitId, groupId, name]);
+  }
+
   bool get merged => files.length >= 2;
 
   static UnitAuthorCard? fromJson(Object? v) {

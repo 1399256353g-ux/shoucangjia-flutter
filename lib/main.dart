@@ -10738,7 +10738,16 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
   /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
   /// ——否则多库作者会在按库筛选时整片消失。
-  bool _matchesAuthor(String rowKey, AuthorFilterState f) {
+  bool _matchesAuthor(
+      MapEntry<String, Map<String, dynamic>> row, AuthorFilterState f) {
+    final q = _query.trim();
+    if (q.isNotEmpty &&
+        !authorMatchesQuery(_nameOf(row), q) &&
+        !stringsOf(row.value['_aliases']).any((s) => authorMatchesQuery(s, q))) {
+      return false;
+    }
+    if (!f.isActive) return true;
+    final rowKey = row.key;
     final name = _rowNames[rowKey] ?? rowKey;
     // 行本身的单元库：本页的行就是「一张单元库合并卡」，
     // 直接用它比「拿基础库反查单元库」更准（合并卡可能含别的单元库的库 id）。
@@ -10750,8 +10759,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final types = authorTypes[name] ?? const <String>{};
     // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
     // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
-    final row = authors.firstWhere((e) => e.key == rowKey,
-        orElse: () => const MapEntry<String, Map<String, dynamic>>('', {}));
     final works = intOf(row.value['n']);
     final grade = m?.gradeFor(name, works) ?? '';
     // 单元库维度先按行自己的单元库判一次：合并卡跨别人的库时也不会误判。
@@ -11200,6 +11207,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           if (s.isNotEmpty) usedNames.add(authorMatchKey(s));
         }
       }
+      final overviewKeys = <String, String>{};
       if (cardsByUnit.isNotEmpty) {
         for (final unitRel in cardsByUnit.keys) {
           // 单元库 id（筛选按 id 走，与 `LibMeta.units` 同一坐标）。
@@ -11213,31 +11221,41 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           for (final c in cardsByUnit[unitRel]!) {
             final name = c.name.trim();
             if (name.isEmpty) continue;
-            // owner 2026-12-05：「以后合并认uid」。
-            //
-            // 身份键＝单元库 + **uid**（服务端已按 uid 合并好卡，这里只保证
-            // 同一单元库内不会因为改名而多出一行）。没有 uid 时才回落到名字。
-            // 分隔符不在这里手写——`node_key.scopedKey` 是唯一拼装口。
-            final identity = c.uid.isNotEmpty ? c.uid : 'name:$name';
-            final key = scopedKey(unitId, identity);
+            final identity = c.overviewIdentity(unitId);
+            final key = overviewKeys.putIfAbsent(
+                identity, () => scopedKey(unitId, identity));
             final base = auMap[name];
-            final libs = [for (final f in c.files) f.lib];
+            final previous = rows[key];
+            final libs = <String>{
+              ...?rowLibs[key],
+              for (final f in c.files) f.lib,
+              if (c.files.isEmpty && base != null) ...stringsOf(base['libs']),
+            };
+            final aliases = <String>{
+              if (previous != null) ...stringsOf(previous['_aliases']),
+              name,
+              ...c.names,
+            }.toList();
+            markUsed(name, c.uid, c.names);
+            rowLibs[key] = libs.toList();
+            // 父子卡可能包含同一批作品，保留作品较多的一行，来源与别名取并集。
+            if (previous != null && intOf(previous['n']) >= c.works) {
+              previous['_aliases'] = aliases;
+              continue;
+            }
             rows[key] = <String, dynamic>{
               ...?base,
               'n': c.works,
               if (c.avatar.isNotEmpty) 'av': c.avatar,
+              '_aliases': aliases,
               if (c.bio.isNotEmpty) 'bio': c.bio,
               '_name': name,
               '_unit': unitId,
               '_uid': c.uid,
               '_uidSrc': c.uidSrc,
             };
-            rowLibs[key] = libs.isEmpty
-                ? (base == null ? const <String>[] : stringsOf(base['libs']))
-                : libs;
             rowNames[key] = name;
             rowUnits[key] = unitId;
-            markUsed(name, c.uid, c.names);
           }
         }
         // 不在任何单元库卡里的作者（孤儿基础库）：仍要列出来，按名字一行。
@@ -11265,59 +11283,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           rowNames[e.key] = e.key;
         }
       }
-
-      // owner 2026-12-09：「作者总览里每个作者都有两个」。
-      //
-      // 同一作者会同时出现在父单元库与子单元库的卡片里（服务端按单元库返回
-      // 分组，父单元库包含子树），而两张卡的键是 `scopedKey(unitId, uid)`——
-      // unitId 不同，键就不同，孤儿回填的去重也拦不住，界面上同一个人两行。
-      //
-      // 这里做最后一道收口：按 uid（没有 uid 用归一名字）去重，保留作品数
-      // 更多的那一行，其余行的来源基础库并入它。只在「相同时长内确实同一个
-      // 人」时合并，不按名字猜不同的人（有 uid 就用 uid）。
-      final deduped = <String, Map<String, dynamic>>{};
-      final dedupedLibs = <String, List<String>>{};
-      final dedupedNames = <String, String>{};
-      final dedupedUnits = <String, String>{};
-      final keyByIdentity = <String, String>{};
-      for (final e in rows.entries) {
-        final v = e.value;
-        final uid = '${v['_uid'] ?? v['uid'] ?? ''}'.trim();
-        final name = rowNames[e.key] ?? '${v['_name'] ?? e.key}';
-        final nk = authorMatchKey(name);
-        final identity = uid.isNotEmpty ? 'u:$uid' : 'n:$nk';
-        if (identity == 'n:' || nk.isEmpty) {
-          // 既没有 uid 也没有名字：保持原样，不参与合并。
-          deduped[e.key] = v;
-          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
-          dedupedNames[e.key] = name;
-          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
-          continue;
-        }
-        final prevKey = keyByIdentity[identity];
-        if (prevKey == null) {
-          keyByIdentity[identity] = e.key;
-          deduped[e.key] = v;
-          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
-          dedupedNames[e.key] = name;
-          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
-          continue;
-        }
-        // 合并：作品数取较大者（父/子单元库是包含关系，相加会重复计数），
-        // 来源基础库取并集，保证卡片词条不漏库。
-        final prev = deduped[prevKey]!;
-        final w1 = intOf(prev['n']);
-        final w2 = intOf(v['n']);
-        if (w2 > w1) prev['n'] = w2;
-        final merged = <String>{
-          ...?dedupedLibs[prevKey],
-          ...?rowLibs[e.key],
-        };
-        dedupedLibs[prevKey] = merged.toList();
-        // 名字/单元库取第一条，不覆盖已展示的那张卡。
-      }
-      final entries =
-          deduped.entries.map((e) => MapEntry(e.key, e.value)).toList();
+      final entries = rows.entries.toList();
       final sig = _dataSignature(entries, stMap, rowLibs);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
@@ -11331,13 +11297,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         authorTypes = types;
         authorLibs
           ..clear()
-          ..addAll(dedupedLibs);
+          ..addAll(rowLibs);
         _rowNames
           ..clear()
-          ..addAll(dedupedNames);
+          ..addAll(rowNames);
         _rowUnits
           ..clear()
-          ..addAll(dedupedUnits);
+          ..addAll(rowUnits);
         _sig = sig;
         _applyOrder(resetShown: !keepScroll);
         loading = false;
@@ -11382,6 +11348,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         // 显示名与身份来源：改名（uid 键不变）或 uid 从本地升成平台时，
         // 卡片文字/颜色要跟着变。
         ..write(e.value['_name'] ?? '')
+        ..write(':')
+        ..write(stringsOf(e.value['_aliases']).join(','))
         ..write(':')
         ..write(e.value['_uidSrc'] ?? '')
         ..write(':')
@@ -11509,7 +11477,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       grades: AuthorGrade.gradesDescending,
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
+      count: (f) => authors.where((e) => _matchesAuthor(e, f)).length,
     );
     if (res == null || !mounted) return;
     // owner 2026-12-12：作者页筛选「命中数变了、列表不变」——本页列表读的是
@@ -11550,15 +11518,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     // owner 2026-11-30：筛选在这里生效——`_ordered` 就是「筛选后的可见作者」，
     // 下游的分页、首字母索引、头像预热全都读它，不必各改一遍。
     final f = _filter;
-    final q = _query.trim();
-    Iterable<MapEntry<String, Map<String, dynamic>>> base =
-        f.isActive ? authors.where((e) => _matchesAuthor(e.key, f)) : authors;
-    if (q.isNotEmpty) {
-      // 匹配用**显示名**（`_nameOf`）：行键可能带单元库后缀，
-      // 拿它去比会把「同一作者的第二行」漏掉。
-      base = base.where((e) => authorMatchesQuery(_nameOf(e), q));
-    }
-    final src = base.toList(growable: false);
+    final src = authors.where((e) => _matchesAuthor(e, f)).toList(growable: false);
     _ordered = sortAuthorEntries(src,
         metric: _metric,
         works: (e) => intOf(e.value['n']),
