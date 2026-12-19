@@ -82,7 +82,9 @@ class PauseTrace {
     if (_entries.length > maxEntries) {
       _entries.removeRange(0, _entries.length - maxEntries);
     }
-    _appendFile(entry);
+    // 入队时固定目录，串行轮换，滑动线程无需等待磁盘。
+    final path = logPath;
+    _pending = _pending.then((_) => _appendFile(entry, path));
   }
 
   /// 供真机回看：最近的暂停记录（默认全部，按时间正序）。
@@ -101,18 +103,21 @@ class PauseTrace {
 
   static void clear() => _entries.clear();
 
-  static void _appendFile(PauseTraceEntry e) {
+  static Future<void> _pending = Future<void>.value();
+
+  static Future<void> flush() => _pending;
+
+  static Future<void> _appendFile(PauseTraceEntry e, String path) async {
     try {
-      final d = Directory(logDir);
-      if (!d.existsSync()) d.createSync(recursive: true);
-      final f = File(logPath);
+      final f = File(path);
+      await f.parent.create(recursive: true);
       // 单文件超过 256KB 时轮换，避免真机长期运行写爆存储。
-      if (f.existsSync() && f.lengthSync() > 256 * 1024) {
-        final old = File('$logPath.1');
-        if (old.existsSync()) old.deleteSync();
-        f.renameSync(old.path);
+      if (await f.exists() && await f.length() > 256 * 1024) {
+        final old = File('$path.1');
+        if (await old.exists()) await old.delete();
+        await f.rename(old.path);
       }
-      f.writeAsStringSync(
+      await f.writeAsString(
         '${e.timeText}\t${e.reason}\t${e.stack.replaceAll('\n', ' | ')}\n',
         mode: FileMode.append,
         flush: true,

@@ -114,7 +114,8 @@ void main() {
       PauseTrace.clear();
     });
 
-    tearDown(() {
+    tearDown(() async {
+      await PauseTrace.flush();
       PauseTrace.clear();
       PauseTrace.logDirOverride = null;
       try {
@@ -141,12 +142,16 @@ void main() {
       expect(last.map((e) => e.reason), <String>['r3', 'r4']);
     });
 
-    test('落盘到本地 pause.log（不联网）', () {
+    test('落盘到本地 pause.log（不联网）', () async {
       PauseTrace.mark('stall:retryPlay#1');
+      PauseTrace.mark('stall:reopen#2');
+      await PauseTrace.flush();
       final f = File(PauseTrace.logPath);
       expect(f.existsSync(), isTrue);
       final text = f.readAsStringSync().replaceAll('\r\n', '\n');
       expect(text, contains('stall:retryPlay#1'));
+      expect(text.indexOf('stall:reopen#2'),
+          greaterThan(text.indexOf('stall:retryPlay#1')));
     });
   });
 
