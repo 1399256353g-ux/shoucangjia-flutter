@@ -160,17 +160,16 @@ void main() {
     });
 
     test('删除类确认的不可撤销标记不会被顺手加上', () {
-      // 「删注册表项」可恢复 → 不红；「删同步源索引」不可恢复 → 红。
-      // 这是唯一一处 destructive 的语义分界，写死断言防回归。
+      // 「删注册表项」可恢复 → 不红。
+      // owner 2026-12-19：同步源整个功能已删除（含「移除同步源」确认框），
+      // 这里只剩「删注册表项可恢复、不得标 destructive」这一条分界。
       final main = _read('lib/main.dart');
-      final syncBlock = main.substring(
-          main.indexOf("title: '移除同步源'") - 200,
-          main.indexOf("title: '移除同步源'") + 400);
-      expect(syncBlock.contains('destructive: true'), isTrue);
       final libBlock = main.substring(
           main.indexOf("message: '仅从注册表移除") - 200,
           main.indexOf("message: '仅从注册表移除") + 200);
       expect(libBlock.contains('destructive'), isFalse);
+      expect(main.contains("title: '移除同步源'"), isFalse,
+          reason: '同步源功能已删除，不得复活');
     });
   });
 

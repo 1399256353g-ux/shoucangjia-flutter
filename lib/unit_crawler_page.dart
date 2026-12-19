@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'http_json.dart';
 
-import 'collection_sync_panel.dart';
 import 'home_action.dart';
 import 'interval_label.dart';
 import 'lib_names.dart';
@@ -279,19 +278,6 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                     if (widget.onOpenDeletedMonitor != null)
                       _deletedMonitorTile(),
                     const Divider(height: 28),
-                    // owner 2026-11-21：同步源选择并入每个单元库的爬虫设置。
-                    // owner 2026-12-11 只要求去掉**媒体库根**（rel 为空）那一条，
-                    // 所以作用域限定在下级单元库；0.9.659 曾把整块删掉，
-                    // 逐条开关在单元库页就再也找不到了（面板成了无人挂载的死代码）。
-                    if (widget.unit.rel.trim().isNotEmpty)
-                      CollectionSyncPanel(
-                        base: widget.base,
-                        headers: widget.headers,
-                        libId: widget.libId,
-                        unitName: widget.unit.name,
-                        unitRel: widget.unit.rel,
-                        client: widget.client,
-                      ),
                     const Divider(height: 28),
                     SwitchListTile(
                       key: const ValueKey('unit-crawler-quick'),
