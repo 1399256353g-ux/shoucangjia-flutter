@@ -80,7 +80,9 @@ void main() {
       final i = basic.indexOf('Widget _authorAvatar({');
       final body = basic.substring(i, basic.indexOf('void _prefetchAuthors()'));
       expect(body.contains('AnimatedBuilder('), isTrue);
-      expect(body.contains('animation: AuthorAvatarStore.instance'), isTrue);
+      expect(body.contains('Listenable.merge('), isTrue);
+      expect(body.contains('AuthorAvatarStore.instance'), isTrue);
+      expect(body.contains('widget.avatarRevision'), isTrue);
     });
 
     test('优先级合成只有一处：resolveAvatarSource', () {

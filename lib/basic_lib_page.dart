@@ -382,13 +382,9 @@ class BasicLibPage extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function(String lib, String id,
       {bool confirm})? onDeleteWork;
 
-  /// 作者级头像索引（跨基础库，来自 /api/authors.json 与手动设置后的同步）。
-  ///
-  /// owner 2026-12-13：「同一个作者在有的基础库直接就没有头像」。本页
-  /// 此前只读**本库** authors.json 的 `av` 与作品兜底图；某个库恰好没下发
-  /// 该作者的 av 时就只剩首字母占位，而同一作者在别的库有图。这里补一档
-  /// 跨库索引兜底（仅在本库两档都为空时使用，不改原有优先级）。
+  /// 与播放页共用手动覆盖和跨库索引，索引异步到达时通知可见卡片。
   final String Function(String name)? avatarIndexOf;
+  final Listenable? avatarRevision;
 
   const BasicLibPage({
     super.key,
@@ -408,6 +404,7 @@ class BasicLibPage extends StatefulWidget {
     this.siblingBasics = const <BasicLib>[],
     this.onDeleteWork,
     this.avatarIndexOf,
+    this.avatarRevision,
   });
 
   @override
@@ -1555,42 +1552,27 @@ class _BasicLibPageState extends State<BasicLibPage>
     return out;
   }
 
+  ({String path, String? lib}) _avatarSource(String name, String row) {
+    final local = row.trim().isEmpty ? (_authorAv[name] ?? '') : row;
+    return resolveAvatarSource(
+      manual: widget.avatarIndexOf?.call(name) ?? manualAvatarFor(name),
+      fallback: pickAuthorAvatar(av: local, fallback: _authorFallback[name] ?? ''),
+      fallbackLib: widget.basic.id,
+    );
+  }
+
   Widget _authorAvatar({
     Key? key,
     required BuildContext context,
     required String name,
     double size = kAvatarBasicAuthorSize,
-    /// 合并卡给出的头像（服务端已按「手动 > 爬虫，同级比时间」选优）。
-    ///
-    /// owner 2026-12-02：「每个地方作者卡头像也不一样」。
-    ///
-    /// 根因：合并行的 `av` 我们一直没读——渲染只查 `_authorAv[name]`，
-    /// 而那张表来自 **本库自己的** `/api/authors.json`。同一作者在 A 库和
-    /// B 库各有一张自己的头像，于是「同一张合并卡，在两个库页显示两张脸」。
-    /// 现在优先用合并卡那张（全单元库范围择优），本库值只作回落。
     String av = '',
   }) {
     // 本页不是 `main.AuthorAvatar`，手动头像的变更信号要自己接。
     return AnimatedBuilder(
-      animation: AuthorAvatarStore.instance,
+      animation: Listenable.merge([AuthorAvatarStore.instance, widget.avatarRevision]),
       builder: (c, _) {
-        // `manualAvatarOrNull`：三态——路径（生效）/ 空串（用户显式
-        // 「恢复自动」）/ null（没有记录）。本页原先只按名字查，改名后这里退回
-        // 爬虫图；现在按 uid 键也查得到，且「恢复自动」不会被旧爬虫图立刻盖回。
-        final manualRaw = manualAvatarOrNull(name);
-        final localAv = av.isNotEmpty ? av : (_authorAv[name] ?? '');
-        // 与播放页/作者卡同一条顺序：作者级索引优先，行值（合并卡/本库）
-        // 只在索引没有时兜底，最后才用本库作品缩略图。
-        final indexAv = widget.avatarIndexOf?.call(name) ?? '';
-        final auto = indexAv.isNotEmpty
-            ? indexAv
-            : (localAv.isNotEmpty ? localAv : (_authorFallback[name] ?? ''));
-        final picked = resolveAvatarSource(
-          manual: manualRaw ?? '',
-          manualCleared: manualRaw == '',
-          fallback: auto,
-          fallbackLib: widget.basic.id,
-        );
+        final picked = _avatarSource(name, av);
         return AuthorAvatarView(
           key: key,
           name: name,
@@ -1627,25 +1609,13 @@ class _BasicLibPageState extends State<BasicLibPage>
       padding: basicAuthorGridPadding(hasIndexBar: hasIndexBar),
     );
     if (n <= 0) return;
-    String avOf(Map<String, dynamic> a) {
-      // 与卡片同一条优先序：跨库作者索引 → 合并卡 av → 本库值。
-      final nm = '${a['name'] ?? a['name_raw'] ?? ''}';
-      final idx = widget.avatarIndexOf?.call(nm) ?? '';
-      if (idx.isNotEmpty) return idx;
-      final rowAv = '${a['av'] ?? ''}'.trim();
-      if (rowAv.isNotEmpty) return rowAv;
-      return _authorAv[nm] ?? '';
+    AvatarPrefetchItem itemFor(Map<String, dynamic> a) {
+      final name = '${a['name'] ?? a['name_raw'] ?? ''}';
+      final picked = _avatarSource(name, '${a['av'] ?? ''}');
+      return (path: picked.path, lib: picked.lib ?? widget.basic.id);
     }
-    String fbOf(Map<String, dynamic> a) =>
-        _authorFallback['${a['name'] ?? a['name_raw'] ?? ''}'] ?? '';
     prefetchAvatarItems(
-      [
-        for (final a in shown.take(n))
-          (
-            path: pickAuthorAvatar(av: avOf(a), fallback: fbOf(a)),
-            lib: widget.basic.id
-          ),
-      ],
+      shown.take(n).map(itemFor),
       limit: n,
       displaySize: kAvatarBasicAuthorSize,
       devicePixelRatio: mq.devicePixelRatio,

@@ -112,7 +112,6 @@ import 'library_revision.dart';
 import 'refresh_all.dart';
 import 'library_rank.dart';
 import 'rank_filter.dart';
-import 'media_priority.dart' show pickAuthorAvatarPath;
 import 'rank_metric.dart';
 import 'lib_cover.dart';
 import 'loop_link.dart';
@@ -4271,7 +4270,7 @@ class AuthorAvatar extends StatelessWidget {
     // mediaPath.isEmpty` 让「作品自带 av」把索引整段挡掉——绝大多数作品都带
     // av，于是作者级索引（`authors.json`：服务端手动头像与爬虫结果都写这里）
     // 在播放页/作品卡上几乎永远读不到。同一个作者在作者页换了头像，播放页
-    // 还是旧图。层序交给 `pickAuthorAvatarPath` 一处决定。
+    // 还是旧图。层序交给 `authorAvatarPathFor` 一处决定。
     // 与播放页/基础库页同一条来源顺序（手动 → 作者级索引 → 作品 av）。
     // 「恢复自动」的 override='' 仍按原语义交给 resolveAvatarSource。
     final picked = resolveAvatarSource(
@@ -7489,7 +7488,8 @@ class _LibraryPageState extends State<LibraryPage> {
         // owner 2026-12-03：「各处只调用这一个数据」。
         // 合并卡已经写明这个人属于哪几个基础库，直接把它带进作者页——
         // 只传 `[b.id]` 就是「只显示当前库」，看起来就是没合并。
-        avatarIndexOf: _authorAvatarOf,
+        avatarIndexOf: authorAvatarPathFor,
+        avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute<void>(
                 builder: (_) => AuthorPage(
@@ -10021,7 +10021,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
         headersOf: ([lib]) => cfg.headersFor(lib ?? b.id),
         mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
-        avatarIndexOf: _authorAvatarOf,
+        avatarIndexOf: authorAvatarPathFor,
+        avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
@@ -20869,11 +20870,11 @@ class _AuthorPageState extends State<AuthorPage> {
     // 清掉本机覆盖，避免旧的手动头像继续遮住服务端新图。
     await AuthorAvatarStore.instance.forget(widget.name, uid: platformUid);
     if (!mounted) return;
+    setAuthorAvatarIndex(widget.name, r.path);
     authorAvatarRevision.value++;
     setState(() {
       if (r.path.isNotEmpty) av = r.path;
     });
-    setAuthorAvatarIndex(widget.name, r.path);
     _toast(r.message);
   }
 
@@ -21525,13 +21526,9 @@ class _AuthorPageState extends State<AuthorPage> {
     // → 页面 av → 兜底；这里却只用了 `effectiveAv`（手动 → 页面 av），
     // 漏了作者级索引那一档——索引里是新图时，放大看到的就是旧图。
     // 改为与卡片完全同一条解析链，取到的路径与库归属直接复用。
-    final raw = manualAvatarOrNull(widget.name) ?? '';
-    final indexAv = raw.isEmpty ? _authorAvatarOf(widget.name) : '';
     final picked = resolveAvatarSource(
-      manual: raw,
-      fallback: indexAv.isNotEmpty
-          ? indexAv
-          : pickAuthorAvatarPath(own: displayAv),
+      manual: '',
+      fallback: authorAvatarPathFor(widget.name, workAv: displayAv),
       fallbackLib: primaryLib,
     );
     final src = picked.path;
@@ -21548,7 +21545,9 @@ class _AuthorPageState extends State<AuthorPage> {
           child: Center(
             child: CachedNetworkImage(
               cacheManager: DiziCache.manager,
-              imageUrl: cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
+              imageUrl: withImageWidth(
+                  cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
+                  kAvatarImageWidth),
               httpHeaders: cfg.headersFor(srcLib.isEmpty ? null : srcLib),
               fit: BoxFit.contain,
               // owner 2026-11-21：同上，去掉图片中央缓冲圈
