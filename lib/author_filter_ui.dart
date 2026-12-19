@@ -31,7 +31,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   /// 是否显示「作品类型」分节。owner 2026-12-08：「作者排行榜筛选里就不该有
   /// 作品筛选」——排行榜每行是作者，没有作品类型，勾了只会把整张榜筛空。
   bool showWorkTypes = true,
-  required int Function(AuthorFilterState) count,
+  required int Function(AuthorFilterState)? count,
 }) {
   return showModalBottomSheet<AuthorFilterState>(
     context: context,
@@ -80,7 +80,7 @@ class _AuthorFilterSheet extends StatefulWidget {
   final List<LibTreeEntry> treeRoots;
   final String mediaName;
   final bool showWorkTypes;
-  final int Function(AuthorFilterState) count;
+  final int Function(AuthorFilterState)? count;
 
   const _AuthorFilterSheet({
     required this.initial,
@@ -280,7 +280,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final maxH = MediaQuery.of(context).size.height * 0.82;
-    final matched = widget.count(f);
+    final matched = widget.count?.call(f);
 
     // P3：顶级节点作为一级筛选（在单元库之前），点它即收敛整棵子树。
     final gradeChips = [
@@ -288,8 +288,9 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
         _chip(g, f.grades.contains(g), () => f.toggleGrade(g)),
     ];
     final typeChips = [
-      for (final t in workFilterOrder)
-        _chip(workFilterLabel(t), f.types.contains(t), () => f.toggleType(t)),
+      if (widget.showWorkTypes)
+        for (final t in workFilterOrder)
+          _chip(workFilterLabel(t), f.types.contains(t), () => f.toggleType(t)),
     ];
 
     return SafeArea(
@@ -343,17 +344,6 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单
                   // 没有作品类型数据，由调用方关掉这一节。
                   if (widget.showWorkTypes) _section('作品类型', typeChips),
-                  // owner 2026-12-12：各库排行只传目录树、不传四张平表，
-                  // 原来这条提示会挂在树下面说「暂无可筛选的库信息」，
-                  // 看着像筛选坏了。树在就不该出现这句。
-                  if (widget.treeRoots.isEmpty &&
-                      widget.basics.isEmpty &&
-                      widget.bigs.isEmpty &&
-                      widget.units.isEmpty &&
-                      widget.tops.isEmpty)
-                    Text('暂无可筛选的库信息',
-                        style: TextStyle(
-                            fontSize: 12, color: cs.onSurfaceVariant)),
                 ],
               ),
             ),
@@ -369,7 +359,9 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 计数走 formatCount 唯一出口：作者数上千时裸插值会写出
                   // `命中 12345 项`，同屏作者总览页头早已是 `1.2万`；筛选
                   // 面板的读数必须与它同一口径（含服务端 -1 坏数据 → 0）。
-                  f.isActive
+                  matched == null
+                      ? '应用后按条件补充推荐'
+                      : f.isActive
                       ? '命中 ${formatCount(matched)} 项'
                       : '共 ${formatCount(matched)} 项',
                   style: withTabularNumerals(const TextStyle(fontSize: 13)),

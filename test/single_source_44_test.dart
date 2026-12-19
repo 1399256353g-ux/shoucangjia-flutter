@@ -162,11 +162,13 @@ void main() {
       expect(manualCoverUrl('/media/l/a.jpg', build: (_, __) => '  '), '');
     });
 
-    test('契约：三处手动封面读取全部转发', () {
+    test('契约：手动封面读取全部转发', () {
       final main = _code('lib/main.dart');
       final view = _code('lib/unit_library_view.dart');
-      expect(RegExp(r'manualCoverUrl\(').allMatches(main).length, 2,
-          reason: '顶级卡片与单元库卡片两处');
+      // 顶级卡直连 manualCoverUrl；单元库卡走 unitManualCoverUrl（内部同样
+      // 唯一转发到 manualCoverUrl），解析入口仍只有这一处。
+      expect(RegExp(r'manualCoverUrl\(').allMatches(main).length, 1);
+      expect(main.contains('unitManualCoverUrl('), isTrue);
       expect(RegExp(r'manualCoverUrl\(').allMatches(view).length, 1);
       // 旧写法特征：`libOfMediaPath(pick)` 紧跟 `cfg.mediaUrl(pick, lib:`。
       for (final src in <String>[main, view]) {

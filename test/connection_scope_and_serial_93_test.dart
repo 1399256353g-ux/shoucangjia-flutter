@@ -114,13 +114,13 @@ void main() {
       expect(body.contains('serverIdOf'), isTrue);
       expect(body.contains('_authorTypesForLib(l, serverId:'), isTrue);
     });
-
-    test('两个调用点都传了 serverIdOf（页面不得让缓存自己去猜）', () {
+    test('仅作者聚合读取带连接来源的类型索引，作品直接按自身类型匹配', () {
       final main = _code('lib/main.dart');
-      expect('loadAuthorTypes(ids, serverIdOf: cfg.serverIdFor)'
-          .allMatches(main).length, 1);
-      expect('loadAuthorTypes(targets, serverIdOf: cfg.serverIdFor)'
-          .allMatches(main).length, 1);
+      expect(RegExp(r'loadAuthorTypes\(\[cfg.lib\],\s*serverIdOf: cfg.serverIdFor\)')
+          .allMatches(main), hasLength(1));
+      final works = main.substring(main.indexOf('class _RecommendPageState'));
+      expect(works, isNot(contains('loadAuthorTypes(')));
+      expect(works, contains('workFilterType('));
     });
   });
 

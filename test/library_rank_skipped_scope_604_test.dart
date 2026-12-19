@@ -32,10 +32,9 @@ void main() {
       final hit = src.indexOf('int get _shownSkipped');
       expect(hit, greaterThan(0), reason: '跳过数没有按筛选重算的入口');
       final around = src.substring(hit, (hit + 700).clamp(0, src.length));
-      expect(around.contains('own.unitId == filterUnit'), isTrue,
-          reason: '单元库筛选分支丢了');
-      expect(around.contains('own.topId == filterTop'), isTrue,
-          reason: '媒体库筛选分支丢了');
+      expect(around, contains('matchesRankScope('));
+      expect(around, contains('basics: _libFilter.basics'));
+      expect(around, contains('units: _libFilter.units'));
       expect(around.contains('return skipped'), isTrue,
           reason: '无筛选时应回到全量读数');
     });
@@ -44,7 +43,7 @@ void main() {
       final hit = src.indexOf("'\${shown.length} 个库参与'");
       expect(hit, greaterThan(0), reason: '参与读数文案变了');
       final around = src.substring(hit, (hit + 700).clamp(0, src.length));
-      expect(around.contains('已跳过 \$skippedShown 个离线库'), isTrue,
+      expect(around.contains('跳过 \$skippedShown 个不可用库'), isTrue,
           reason: '跳过读数没换成筛选后的值');
       expect(around.contains('已跳过 \$skipped 个离线库'), isFalse,
           reason: '全量口径的 skipped 仍在文案里');

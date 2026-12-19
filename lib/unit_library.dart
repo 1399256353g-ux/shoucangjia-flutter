@@ -196,29 +196,24 @@ class UnitLibrary {
   ///
   /// 现在的顺序与 [subtreeManualCovers] 一致：先自己，再按树序找第一个设过
   /// 手动封面的下级单元库。**只读指针，不改任何目录**。
-  String get firstManualCover {
-    final own = node.coverUrl.trim();
-    if (own.isNotEmpty) return own;
-    for (final c in children) {
-      final hit = c.firstManualCover;
-      if (hit.isNotEmpty) return hit;
-    }
-    // owner 2026-11-28：子树里「没被设为单元库」的目录上的手动封面也要算。
-    // 这类目录不生成卡片（不建节点），所以不在 `children` 里。
-    for (final v in node.childCoverUrls.values) {
-      final u = v.trim();
-      if (u.isNotEmpty) return u;
-    }
-    return '';
-  }
+  String get firstManualCover => manualCoverSource()?.path ?? '';
 
-  /// 子树里**第一个**设过手动封面（`cover.u`）的单元库所带的节点，供调用方
-  /// 拿到它的 `serverBase` 拼绝对地址（跨连接时不能借自己的 base）。
-  UnitLibrary? get firstManualCoverUnit {
-    if (node.coverUrl.trim().isNotEmpty) return this;
-    for (final c in children) {
-      final hit = c.firstManualCoverUnit;
+  UnitLibrary? get firstManualCoverUnit => manualCoverSource()?.owner;
+
+  /// 路径和所属连接必须在同一次树遍历中选定。普通目录继承所属节点的连接。
+  ({UnitLibrary owner, String path, bool local})? manualCoverSource({
+    String? Function(UnitLibrary unit)? localOf,
+  }) {
+    final local = localOf?.call(this);
+    final own = (local ?? node.coverUrl).trim();
+    if (own.isNotEmpty) return (owner: this, path: own, local: local != null);
+    for (final child in children) {
+      final hit = child.manualCoverSource(localOf: localOf);
       if (hit != null) return hit;
+    }
+    for (final raw in node.childCoverUrls.values) {
+      final path = raw.trim();
+      if (path.isNotEmpty) return (owner: this, path: path, local: false);
     }
     return null;
   }

@@ -77,6 +77,18 @@ void main() {
       expect(q.parent, isA<ClampingScrollPhysics>());
     });
 
+    test('复用物理对象时逐次读取拖动起点，程序跳页不回拉', () {
+      double? origin = 1;
+      final physics = DiziPageScrollPhysics(dragOrigin: () => origin)
+          .applyTo(const ClampingScrollPhysics());
+      final m = _Metrics(pixels: 500, max: 1600);
+      expect(physics.createBallisticSimulation(m, 0)!.x(1), 800);
+      origin = 2;
+      expect(physics.createBallisticSimulation(m, 0)!.x(1), 400);
+      origin = null;
+      expect(physics.createBallisticSimulation(m, 0), isNull);
+    });
+
     test('越界拖动被阻尼', () {
       const physics = DiziPageScrollPhysics();
       final m = _Metrics(pixels: -30, max: 800);

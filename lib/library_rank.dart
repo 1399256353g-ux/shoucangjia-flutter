@@ -231,6 +231,11 @@ List<LibraryRankRow> buildLibraryRank({
   return rankOrder(rows, metric);
 }
 
+bool matchesRankScope(String id, String unitId, {
+  required Set<String> basics,
+  required Set<String> units,
+}) => basics.isNotEmpty ? basics.contains(id) : units.isEmpty || units.contains(unitId);
+
 /// 按筛选集合过滤榜行（库排行专用，纯函数，便于直接测试）。
 ///
 /// 判定顺序：基础库集合非空 → 只认基础库 id；否则单元库集合非空 → 认单元库 id；
@@ -243,9 +248,7 @@ List<LibraryRankRow> filterRankRows(
   if (basics.isEmpty && units.isEmpty) return [...rows];
   return [
     for (final r in rows)
-      if (basics.isNotEmpty
-          ? basics.contains(r.id)
-          : units.contains(r.unitId))
+      if (matchesRankScope(r.id, r.unitId, basics: basics, units: units))
         r,
   ];
 }

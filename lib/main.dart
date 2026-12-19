@@ -65,7 +65,6 @@ import 'media_path.dart';
 import 'media_resize.dart';
 import 'player_image.dart';
 import 'rel_path.dart';
-import 'recommend_grid.dart';
 import 'horizontal_chip_bar.dart';
 import 'cache_settings.dart';
 import 'app_settings.dart';
@@ -113,7 +112,6 @@ import 'library_revision.dart';
 import 'refresh_all.dart';
 import 'library_rank.dart';
 import 'rank_filter.dart';
-import 'media_priority.dart' show pickAuthorAvatarPath;
 import 'rank_metric.dart';
 import 'lib_cover.dart';
 import 'loop_link.dart';
@@ -250,8 +248,6 @@ Future<void> main() async {
   perf.step('watch_progress');
   // G17：载入「继续观看」，主页首帧直接显示
   await ContinueWatchingStore.ensureLoaded();
-  // owner 2026-11-29：上次的筛选设置跨重启保留。
-  await authorFilter.load();
   perf.step('continue_watching');
   // L5-C：载入本机播放量，基础库自动封面首帧即可用
   await WorkPlaysStore.ensureLoaded();
@@ -670,6 +666,7 @@ class LibMeta {
   /// 名字是这份元数据的属性（它读的就是这台服务器的 `root`），所以存在这里；
   /// 全局 `TopNodeName` 只服务「手里没有 meta」的旧页面（文件结构页）。
   final String topName;
+  final String sourceServerId;
 
   LibMeta({
     required this.basics,
@@ -679,6 +676,7 @@ class LibMeta {
     this.unitTree,
     this.units = const [],
     this.basicToUnit = const {},
+    this.sourceServerId = '',
     this.topName = '',
   });
 
@@ -1061,6 +1059,7 @@ class LibMeta {
         }
       } catch (_) {}
       final meta = LibMeta(
+          sourceServerId: source.isScoped ? source.serverId : cfg.serverIdFor(lib),
           basics: basics,
           allBasics: allBasics,
           stats: stats,
@@ -1113,13 +1112,13 @@ class LibMeta {
     return basicIdForMedia(allBasics, mediaPath);
   }
 
-  /// 按基础库 id 取词条（搜索结果直接带 `_bid`，无需按路径反查）。
-  BasicLib? basicById(String id) {
-    for (final b in [...basics, ...allBasics]) {
-      if (b.id == id) return b;
-    }
-    return null;
-  }
+  // 元数据是不可变快照。保留原先当前库优先、同号取第一条的语义。
+  late final Map<String, BasicLib> _basicIndex = {
+    for (final b in allBasics.reversed) b.id: b,
+    for (final b in basics.reversed) b.id: b,
+  };
+
+  BasicLib? basicById(String id) => _basicIndex[id];
 
   /// 一条作品/作者条目 → （基础库 id, 单元库 id），**唯一归属链**。
   ///
@@ -1317,6 +1316,7 @@ class _RelDirNode {
 List<LibTreeEntry> libTreeRootsFromBasics(
   Iterable<BasicLib> basics, {
   String rootName = '',
+  String scope = '',
 }) {
   final root = _RelDirNode();
   for (final b in basics) {
@@ -1336,7 +1336,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   List<LibTreeEntry> walk(_RelDirNode d, String prefix) => <LibTreeEntry>[
         for (final e in d.dirs.entries)
           LibTreeEntry(
-            id: 'rel:$prefix${e.key}',
+            id: 'rel:$scope$prefix${e.key}',
             name: e.key,
             children: sortedLibEntries(walk(e.value, '$prefix${e.key}/')),
           ),
@@ -1345,29 +1345,39 @@ List<LibTreeEntry> libTreeRootsFromBasics(
 
   return <LibTreeEntry>[
     LibTreeEntry(
-      id: 'media:rel',
+      id: 'media:rel$scope',
       name: rootName.trim().isEmpty ? '媒体库' : rootName,
       children: sortedLibEntries(walk(root, '')),
     ),
   ];
 }
 
-/// 结构树（`/api/nodes`）缺失时的兜底：用单元库/基础库平表拼出同形状的树。
-///
-/// owner 2026-12-13：「推荐页筛选还是没有可用的库筛选」。服务端没给出节点
-/// 信息时 `libTreeRootsOf` 返回空列表，面板里一个库都没有；这里按
-/// `units` + `basicToUnit` 还原「媒体库 → 单元库 → 基础库」，保证永远有
-/// 可勾的节点（结构树存在时仍以结构树为准）。
+/// 每条连接独立还原目录。注册库可能共享全量结构，只展示一次。
 List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
-  final all = ms.toList();
-  final out = libTreeRootsOf(all);
-  // 有真正的单元库层级（根下面还有非基础库子节点）就按结构树走。
-  if (out.any((e) => e.children.any((c) => !c.isBasic))) return out;
-  // 没有层级时，用基础库的 rel 路径还原目录树——绝不把基础库平铺成一层。
-  final basics = <BasicLib>[for (final m in all) ...m.filterBasics];
-  final rel = libTreeRootsFromBasics(basics, rootName: libMediaNameOf(all));
-  if (rel.isNotEmpty) return rel;
-  return out;
+  final groups = <String, List<LibMeta>>{};
+  for (final m in ms) {
+    groups.putIfAbsent(m.sourceServerId, () => []).add(m);
+  }
+  final result = <LibTreeEntry>[];
+  for (final group in groups.entries) {
+    final roots = <String, LibTreeEntry>{};
+    for (final root in libTreeRootsOf(group.value)) {
+      roots.putIfAbsent(root.id, () => root);
+    }
+    if (roots.values.any((r) => r.children.any((c) => !c.isBasic))) {
+      result.addAll(roots.values);
+      continue;
+    }
+    final basics = <String, BasicLib>{
+      for (final m in group.value)
+        for (final b in m.filterBasics) b.id: b,
+    };
+    final rel = libTreeRootsFromBasics(basics.values,
+        rootName: libMediaNameOf(group.value),
+        scope: group.key.isEmpty ? '' : '${group.key}/');
+    result.addAll(rel.isEmpty ? roots.values : rel);
+  }
+  return result;
 }
 
 /// 媒体库（库根）显示名：取第一份有名字的 meta。
@@ -4260,7 +4270,7 @@ class AuthorAvatar extends StatelessWidget {
     // mediaPath.isEmpty` 让「作品自带 av」把索引整段挡掉——绝大多数作品都带
     // av，于是作者级索引（`authors.json`：服务端手动头像与爬虫结果都写这里）
     // 在播放页/作品卡上几乎永远读不到。同一个作者在作者页换了头像，播放页
-    // 还是旧图。层序交给 `pickAuthorAvatarPath` 一处决定。
+    // 还是旧图。层序交给 `authorAvatarPathFor` 一处决定。
     // 与播放页/基础库页同一条来源顺序（手动 → 作者级索引 → 作品 av）。
     // 「恢复自动」的 override='' 仍按原语义交给 resolveAvatarSource。
     final picked = resolveAvatarSource(
@@ -5739,7 +5749,7 @@ class CustomizationHubPage extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.tune),
           title: const Text('播放设置'),
-          subtitle: const Text('默认倍速 · 图文间隔 · 全屏隐藏时间'),
+          subtitle: const Text('图文间隔 · 全屏控制栏 · 滑动预加载'),
           onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const PlaybackSettingsPage())),
         ),
@@ -5862,6 +5872,36 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
     });
   }
 
+  void _toggleKeys(Iterable<String> keys, bool select) {
+    final next = toggleAllHidden(_selected, keys, select: select);
+    _selected
+      ..clear()
+      ..addAll(next);
+  }
+
+  Widget _groupHeader(String lib, List<HiddenEntry> entries,
+      {bool selectable = true}) {
+    final keys = entries.map((e) => e.key);
+    final all = allHiddenSelected(_selected, keys);
+    final label = lib.isEmpty ? '未标注库' : libraryDisplayName(lib, lib);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+      child: Row(children: [
+        Expanded(
+          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall),
+        ),
+        Text('${keys.where(_selected.contains).length}/${entries.length}',
+            style: withTabularNumerals(kHintTextStyle)),
+        if (selectable)
+          TextButton(
+            onPressed: _busy ? null : () => setState(() => _toggleKeys(keys, !all)),
+            child: Text(all ? '取消本库' : '全选本库'),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<Set<String>>(
@@ -5884,11 +5924,7 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
                 TextButton(
                   key: const ValueKey('hidden-select-all'),
                   onPressed: () => setState(() {
-                    final next = toggleAllHidden(_selected, keys,
-                        select: !allSel);
-                    _selected
-                      ..clear()
-                      ..addAll(next);
+                    _toggleKeys(keys, !allSel);
                   }),
                   child: Text(allSel ? '取消全选' : '全选'),
                 ),
@@ -5901,16 +5937,7 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
                   padding: const EdgeInsets.only(bottom: 88),
                   children: [
                     for (final lib in libs) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                        child: Text(
-                          lib.isEmpty
-                              ? '未标注库'
-                              : libraryDisplayName(lib, lib),
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
+                      _groupHeader(lib, byLib[lib]!, selectable: libs.length > 1),
                       for (final r in byLib[lib]!)
                         CheckboxListTile(
                           key: ValueKey('hidden-row-${r.key}'),
@@ -7202,8 +7229,8 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
-    final manual = withCoverRev(manualCoverUrl(u.node.coverUrl,
-        build: (path, libId) => cfg.mediaUrl(path, lib: libId)));
+    final manual = withCoverRev(unitManualCoverUrl(u,
+        route: (path, libId) => cfg.mediaUrl(path, lib: libId)));
     if (manual.isNotEmpty) return manual;
     // owner 2026-11-21：单元库以前只传 firstThumb（服务端 `fc`，常指向视频），
     // 从没把「爬虫封面 cv」传进来 —— 而 cv 才是真正有图片的那条链路。
@@ -7478,7 +7505,8 @@ class _LibraryPageState extends State<LibraryPage> {
         // owner 2026-12-03：「各处只调用这一个数据」。
         // 合并卡已经写明这个人属于哪几个基础库，直接把它带进作者页——
         // 只传 `[b.id]` 就是「只显示当前库」，看起来就是没合并。
-        avatarIndexOf: _authorAvatarOf,
+        avatarIndexOf: authorAvatarPathFor,
+        avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute<void>(
                 builder: (_) => AuthorPage(
@@ -9173,12 +9201,7 @@ class RankPage extends StatefulWidget {
   State<RankPage> createState() => _RankPageState();
 }
 
-/// 两个榜单（作者排行榜、各库排行）共用的周期档。
-///
-/// owner 2026-11-27：「各个地方都要适应多媒体库管理的啊」。同一个「排行榜」
-/// 入口下的两页，切换周期的那一排 chip 不该一页有一页没有——此前只有作者榜
-/// 有周期，从排行榜点进「各库排行」后周期整排消失，同一场景两套控件。
-/// 文字只在这里写一份。
+/// 作者排行接口支持的周期。
 const Map<String, String> kRankPeriods = <String, String>{
   'week': '周榜',
   'month': '月榜',
@@ -9186,40 +9209,10 @@ const Map<String, String> kRankPeriods = <String, String>{
   'all': '总榜',
 };
 
-/// 周期 chip 的唯一构造出口：两个榜单共用。
-///
-/// 各库榜的统计（`/api/author_stats.json`）目前不随周期变化，但周期是**榜单
-/// 口径**的名字：名字下面写着「周榜」，数字就必须是周榜的，所以脚注里写明
-/// 「当前为服务端全量口径」。哪一天服务端开了周期维度，这一处直接生效。
-class RankPeriodBar extends StatelessWidget {
-  final String period;
-  final ValueChanged<String> onChanged;
-  const RankPeriodBar({super.key, required this.period, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return HorizontalChipBar(
-      children: [
-        for (final p in kRankPeriods.entries)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(p.value),
-              selected: period == p.key,
-              onSelected: (_) {
-                if (period == p.key) return;
-                onChanged(p.key);
-              },
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 class _RankPageState extends State<RankPage> {
   /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
   AuthorFilterState _filter = AuthorFilterState();
+  int _request = 0;
   String period = 'week';
   String metric = 'play';
   String sel = '';
@@ -9268,7 +9261,7 @@ class _RankPageState extends State<RankPage> {
   void initState() {
     super.initState();
     loadPageFilter('rank').then((v) {
-      if (mounted) setState(() => _filter = v);
+      if (mounted) setState(() => _filter = v.withoutWorkTypes());
     });
     sel = widget.initialLib ?? 'all';
     load();
@@ -9309,6 +9302,7 @@ class _RankPageState extends State<RankPage> {
       _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
+    final request = ++_request;
     if (mounted) {
       setState(() {
         err = null;
@@ -9331,7 +9325,7 @@ class _RankPageState extends State<RankPage> {
       throwIfHttpFailed(r.statusCode);
       final j = jsonOf(r);
       await _ensureMeta(cfg.lib);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       final list = listOf(j is Map ? j['authors'] : null);
       setState(() {
         rows = list;
@@ -9339,7 +9333,7 @@ class _RankPageState extends State<RankPage> {
       });
       _prefetchRankAvatars();
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(() {
           // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
           // 列表与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同口径）。
@@ -9435,7 +9429,7 @@ class _RankPageState extends State<RankPage> {
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) =>
           rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
@@ -9559,6 +9553,7 @@ class _RankPageState extends State<RankPage> {
                   label: Text(p.value),
                   selected: period == p.key,
                   onSelected: (_) {
+                    if (period == p.key) return;
                     setState(() {
                       period = p.key;
                       loading = true;
@@ -9628,6 +9623,7 @@ class _RankPageState extends State<RankPage> {
         // 与推荐/搜索/作者总览共用同一份 `authorFilter`，四个页面互相同步。
         AuthorFilterBar(
           filter: _filter,
+          hint: '按媒体库、作者等级筛选',
           onOpen: _openFilter,
           onClear: () {
                       final empty = AuthorFilterState();
@@ -9725,12 +9721,7 @@ class LibraryRankPage extends StatefulWidget {
 }
 
 class _LibraryRankPageState extends State<LibraryRankPage> {
-  /// 榜单周期。与作者榜共用 [kRankPeriods] 的文字。
-  ///
-  /// 此前这一页没有周期：从「排行榜」点进来，周期那排 chip 整排消失，
-  /// 同一件「看排行」的事在两个页面是两套控件。周期是**榜单口径**的名字，
-  /// 显示在哪一份数据上就必须和哪一份数据同口径。
-  String period = 'week';
+  int _request = 0;
   String metric = 'play';
   List<LibraryRankRow> rows = [];
   int skipped = 0;
@@ -9754,17 +9745,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 词条文字与网络设置页的「默认」是同一个意思。
   String defaultId = '';
 
-  /// 层级筛选（owner 2026-12-08：「还有加个不同类型库排行的筛选项」）。
-  /// 空串＝不筛；两个下拉互斥（选单元库会收敛到它所属媒体库）。
-  String filterTop = '';
-  String filterUnit = '';
-
   /// 结构树（`/api/nodes`）来源：库排行的目录树筛选要用它。
   LibMeta? _libMeta;
 
   /// 库排行的筛选：与作者/推荐/搜索同一份状态结构。
   AuthorFilterState _libFilter = AuthorFilterState();
-  String filterBasic = '';
 
   /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
   Map<String, ({String unitId, String unitName, String topId, String topName})>
@@ -9779,12 +9764,15 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   void initState() {
     super.initState();
     loadPageFilter('librank').then((v) {
-      if (mounted) setState(() => _libFilter = v);
+      if (!mounted) return;
+      setState(() => _libFilter = AuthorFilterState(
+            units: v.units, basics: v.basics));
     });
     load();
   }
 
   Future<void> load() async {
+    final request = ++_request;
     if (mounted) {
       setState(() {
         err = null;
@@ -9800,6 +9788,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       final r = await http
           .get(cfg.u(cacheBusted('/api/libraries.json')), headers: cfg.headers)
           .timeout(kTimeoutReadSlow);
+      if (!mounted || request != _request) return;
       throwIfHttpFailed(r.statusCode);
       final j = jsonMapOf(r);
       // owner 2026-12-07/08：「库排行里面空的」。
@@ -9848,6 +9837,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
           }
         },
       );
+      if (!mounted || request != _request) return;
       for (var i = 0; i < want.length; i++) {
         final st = pages[i];
         if (st == null) {
@@ -9884,7 +9874,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         loading = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(() {
           // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
           // 列表与滚动位置原地保留（与 LibraryPage 同一口径）。
@@ -9898,18 +9888,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       }
     }
   }
-
-
-  /// 换周期：行数据与周期同口径，必须重新取数（指标切换只重排，不重取）。
-  void _setPeriod(String p) {
-    if (period == p) return;
-    setState(() {
-      period = p;
-      loading = true;
-    });
-    load();
-  }
-
   /// 从 `/api/libraries.json` 算出「基础库 → 单元库 → 媒体库」。
   ///
   /// 只用路径前缀（结构事实），不看目录名文本：
@@ -9976,18 +9954,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 10 个离线库」，那 10 个可能全在别的库下。离线库不在 `rows` 里，
   /// 只能靠 `offlineIds` + `ownership` 按同一筛选条件重新计数。
   int get _shownSkipped {
-    if (filterUnit.isEmpty && filterTop.isEmpty) return skipped;
-    var n = 0;
-    for (final id in offlineIds) {
-      final own = ownership[id];
-      if (own == null) continue;
-      if (filterUnit.isNotEmpty
-          ? own.unitId == filterUnit
-          : own.topId == filterTop) {
-        n++;
-      }
-    }
-    return n;
+    if (!_libFilter.isActive) return skipped;
+    return offlineIds.where((id) => matchesRankScope(
+        id, ownership[id]?.unitId ?? '',
+        basics: _libFilter.basics, units: _libFilter.units)).length;
   }
 
   /// 打开某一行对应的**基础库**页面（作品列表）。
@@ -9995,7 +9965,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     final raw = _rawBasics[r.id];
     if (raw == null) {
       // 没有原始条目就不猜：给出明确提示，而不是跳去一个不相干的页面。
-      showToast(this, '未取到这个库的入口信息，请下拉刷新');
+      showToast(this, '未取到这个库的入口信息，请点击右上角刷新');
       return;
     }
     final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
@@ -10007,7 +9977,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
         headersOf: ([lib]) => cfg.headersFor(lib ?? b.id),
         mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
-        avatarIndexOf: _authorAvatarOf,
+        avatarIndexOf: authorAvatarPathFor,
+        avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
             MaterialPageRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
@@ -10028,24 +9999,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     ));
   }
 
-  /// 筛选：目录树样式（媒体库 → 单元库 → 基础库）。
-  ///
-  /// owner 2026-12-10：「库排行里面媒体库下拉选项那些不是媒体库啊」
-  /// 「筛选也做成目录树样式的」。
-  /// 之前把 `bigLibraries`（其实是单元库）标成了「媒体库」，层级就错了。
-  /// 现在按真实结构：媒体库＝库根，下面单元库，再下面基础库。
-  String get _mediaName {
-    final segs = _libRoot.split('/').where((e) => e.isNotEmpty).toList();
-    return segs.isEmpty ? '媒体库' : segs.last;
-  }
-
-
-
   String get _filterSummary {
     if (_libFilter.basics.isNotEmpty) {
       return '已筛选 ${_libFilter.basics.length} 个基础库';
     }
-    return '全部（$_mediaName）';
+    return '已筛选 ${_libFilter.units.length} 个单元库';
   }
 
 
@@ -10065,13 +10023,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       bigs: const [],
       units: const [],
       tops: const [],
-      treeRoots: libTreeRootsOf([if (_libMeta != null) _libMeta!]),
+      treeRoots: libTreeRootsWithFallback([if (_libMeta != null) _libMeta!]),
       mediaName: _libMeta?.topName ?? '媒体库',
-      grades: AuthorGrade.gradesDescending,
+      grades: const [],
       showWorkTypes: false,
-      count: (f) => rows
-          .where((r) => f.basics.isEmpty || f.basics.contains(r.id))
-          .length,
+      count: (f) => filterRankRows(rows, basics: f.basics, units: f.units).length,
     );
     if (res == null || !mounted) return;
     setState(() => _libFilter = res);
@@ -10092,10 +10048,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         const HomeAction(),
       ]),
       body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: RankPeriodBar(period: period, onChanged: _setPeriod),
-        ),
         HorizontalChipBar(
           children: [
             ChoiceChip(
@@ -10130,7 +10082,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         if (!loading && (err == null || rows.isNotEmpty))
           AuthorFilterBar(
             filter: _libFilter,
-            loading: false,
+            hint: '按媒体库、单元库或基础库筛选',
             onOpen: _showTreeFilter,
             onClear: () {
               final empty = AuthorFilterState();
@@ -10161,14 +10113,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             Expanded(
                 child: Text(
                     '${shown.length} 个库参与'
-                    '${skippedShown > 0 ? ' · 已跳过 $skippedShown 个离线库' : ''}'
-                    // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
-                    // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
-                    // 换个设备看同一份榜单还会怀疑数据不一致。
-                    ' · 统计来自服务端'
-                    // 周期条不再只是装饰：服务端统计目前是全量口径，就必须
-                    // 在这一行说清，不能让用户以为「周榜」的数字只算这一周。
-                    ' · ${kRankPeriods[period]}（当前为服务端全量口径）',
+                    '${skippedShown > 0 ? ' · 跳过 $skippedShown 个不可用库' : ''}'
+                    ' · 服务端累计统计',
                     // L14 第三十出口：`N 个库参与[ · 已跳过 M 个离线库]`。
                     // 拉取榜单、库上线/离线都会重写这一行：`9→10` 个库、
                     // `9→10` 个离线库位数一变，紧跟的中文起点就横挪；
@@ -10186,16 +10132,17 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
               : err != null && rows.isEmpty
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
                   : shown.isEmpty
-                      ? const Center(
-                          child: Text('暂无可参与排行的库',
-                              style:
-                                  kHintTextStyle))
+                      ? Center(child: Text(
+                          _libFilter.isActive ? '筛选范围内暂无可用统计' : '暂无可参与排行的库',
+                          style: kHintTextStyle))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                           itemCount: shown.length,
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (_, i) {
-                            final r = shown[i];
+                            final r = shown[i].withRank(i + 1);
+                            final path = [r.topName, r.unitName]
+                                .where((part) => part.isNotEmpty).join(' › ');
                             final score = metric == 'drop' ? r.drops : r.plays;
                             return ListTile(
                               contentPadding:
@@ -10214,31 +10161,41 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                                         fontWeight: FontWeight.bold,
                                         color: rankColorFor(context, i)))),
                               ),
-                              title: Row(children: [
-                                Flexible(
-                                  // 序号跟随「省略序号」设置（与卡片/标题同一出口）。
-                                  child: Text(libEntryTitle(r.id, r.name),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600)),
-                                ),
-                                if (r.isDefault)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                        color: Colors.lightBlueAccent
-                                            .withValues(alpha: 0.18),
-                                        borderRadius: BorderRadius.circular(4)),
-                                    child: const Text('默认',
-                                        style: TextStyle(
-                                            fontSize: 9,
-                                            color: Colors.lightBlueAccent)),
-                                  ),
-                              ]),
+                              title: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (path.isNotEmpty)
+                                    Text(path, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                                  Row(children: [
+                                    Flexible(
+                                      // 序号跟随「省略序号」设置（与卡片/标题同一出口）。
+                                      child: Text(libEntryTitle(r.id, r.name),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600)),
+                                    ),
+                                    if (r.isDefault)
+                                      Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                            color: Colors.lightBlueAccent
+                                                .withValues(alpha: 0.18),
+                                            borderRadius: BorderRadius.circular(4)),
+                                        child: const Text('默认',
+                                            style: TextStyle(
+                                                fontSize: 9,
+                                                color: Colors.lightBlueAccent)),
+                                      ),
+                                      ]),
+                                ],
+                              ),
                               // 类型在前、数字在后；两项顺序不随指标变
                               // （此前播放量榜是「N 播放」、水滴榜是「播放 N」，
                               // 同一个数字切一次指标就换位置）。
@@ -10671,7 +10628,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
 
   /// 作者 → 作品类型集合（筛选「作品类型」用）。
   ///
-  /// 只用于筛选，不参与排序/统计。与推荐页共用 `loadAuthorTypes`
+  /// 仅作者总览需要按作者聚合作品类型。
   /// （同一份 kinds 解析与缓存键），不做第二套判断。
   Map<String, Set<String>> authorTypes = {};
   String sort = 'plays';
@@ -10798,7 +10755,16 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
   /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
   /// ——否则多库作者会在按库筛选时整片消失。
-  bool _matchesAuthor(String rowKey, AuthorFilterState f) {
+  bool _matchesAuthor(
+      MapEntry<String, Map<String, dynamic>> row, AuthorFilterState f) {
+    final q = _query.trim();
+    if (q.isNotEmpty &&
+        !authorMatchesQuery(_nameOf(row), q) &&
+        !stringsOf(row.value['_aliases']).any((s) => authorMatchesQuery(s, q))) {
+      return false;
+    }
+    if (!f.isActive) return true;
+    final rowKey = row.key;
     final name = _rowNames[rowKey] ?? rowKey;
     // 行本身的单元库：本页的行就是「一张单元库合并卡」，
     // 直接用它比「拿基础库反查单元库」更准（合并卡可能含别的单元库的库 id）。
@@ -10810,8 +10776,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final types = authorTypes[name] ?? const <String>{};
     // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
     // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
-    final row = authors.firstWhere((e) => e.key == rowKey,
-        orElse: () => const MapEntry<String, Map<String, dynamic>>('', {}));
     final works = intOf(row.value['n']);
     final grade = m?.gradeFor(name, works) ?? '';
     // 单元库维度先按行自己的单元库判一次：合并卡跨别人的库时也不会误判。
@@ -11197,7 +11161,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       metas[cfg.lib] = meta;
-      // 作品类型：筛选「视频/图片/合集/图文」要用，与推荐页同一个加载入口。
+      // 作者按索引中的全量类型匹配。
       final types = await loadAuthorTypes([cfg.lib],
           serverIdOf: cfg.serverIdFor);
       if (!mounted) return;
@@ -11260,6 +11224,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           if (s.isNotEmpty) usedNames.add(authorMatchKey(s));
         }
       }
+      final overviewKeys = <String, String>{};
       if (cardsByUnit.isNotEmpty) {
         for (final unitRel in cardsByUnit.keys) {
           // 单元库 id（筛选按 id 走，与 `LibMeta.units` 同一坐标）。
@@ -11273,31 +11238,41 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           for (final c in cardsByUnit[unitRel]!) {
             final name = c.name.trim();
             if (name.isEmpty) continue;
-            // owner 2026-12-05：「以后合并认uid」。
-            //
-            // 身份键＝单元库 + **uid**（服务端已按 uid 合并好卡，这里只保证
-            // 同一单元库内不会因为改名而多出一行）。没有 uid 时才回落到名字。
-            // 分隔符不在这里手写——`node_key.scopedKey` 是唯一拼装口。
-            final identity = c.uid.isNotEmpty ? c.uid : 'name:$name';
-            final key = scopedKey(unitId, identity);
+            final identity = c.overviewIdentity(unitId);
+            final key = overviewKeys.putIfAbsent(
+                identity, () => scopedKey(unitId, identity));
             final base = auMap[name];
-            final libs = [for (final f in c.files) f.lib];
+            final previous = rows[key];
+            final libs = <String>{
+              ...?rowLibs[key],
+              for (final f in c.files) f.lib,
+              if (c.files.isEmpty && base != null) ...stringsOf(base['libs']),
+            };
+            final aliases = <String>{
+              if (previous != null) ...stringsOf(previous['_aliases']),
+              name,
+              ...c.names,
+            }.toList();
+            markUsed(name, c.uid, c.names);
+            rowLibs[key] = libs.toList();
+            // 父子卡可能包含同一批作品，保留作品较多的一行，来源与别名取并集。
+            if (previous != null && intOf(previous['n']) >= c.works) {
+              previous['_aliases'] = aliases;
+              continue;
+            }
             rows[key] = <String, dynamic>{
               ...?base,
               'n': c.works,
               if (c.avatar.isNotEmpty) 'av': c.avatar,
+              '_aliases': aliases,
               if (c.bio.isNotEmpty) 'bio': c.bio,
               '_name': name,
               '_unit': unitId,
               '_uid': c.uid,
               '_uidSrc': c.uidSrc,
             };
-            rowLibs[key] = libs.isEmpty
-                ? (base == null ? const <String>[] : stringsOf(base['libs']))
-                : libs;
             rowNames[key] = name;
             rowUnits[key] = unitId;
-            markUsed(name, c.uid, c.names);
           }
         }
         // 不在任何单元库卡里的作者（孤儿基础库）：仍要列出来，按名字一行。
@@ -11325,59 +11300,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           rowNames[e.key] = e.key;
         }
       }
-
-      // owner 2026-12-09：「作者总览里每个作者都有两个」。
-      //
-      // 同一作者会同时出现在父单元库与子单元库的卡片里（服务端按单元库返回
-      // 分组，父单元库包含子树），而两张卡的键是 `scopedKey(unitId, uid)`——
-      // unitId 不同，键就不同，孤儿回填的去重也拦不住，界面上同一个人两行。
-      //
-      // 这里做最后一道收口：按 uid（没有 uid 用归一名字）去重，保留作品数
-      // 更多的那一行，其余行的来源基础库并入它。只在「相同时长内确实同一个
-      // 人」时合并，不按名字猜不同的人（有 uid 就用 uid）。
-      final deduped = <String, Map<String, dynamic>>{};
-      final dedupedLibs = <String, List<String>>{};
-      final dedupedNames = <String, String>{};
-      final dedupedUnits = <String, String>{};
-      final keyByIdentity = <String, String>{};
-      for (final e in rows.entries) {
-        final v = e.value;
-        final uid = '${v['_uid'] ?? v['uid'] ?? ''}'.trim();
-        final name = rowNames[e.key] ?? '${v['_name'] ?? e.key}';
-        final nk = authorMatchKey(name);
-        final identity = uid.isNotEmpty ? 'u:$uid' : 'n:$nk';
-        if (identity == 'n:' || nk.isEmpty) {
-          // 既没有 uid 也没有名字：保持原样，不参与合并。
-          deduped[e.key] = v;
-          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
-          dedupedNames[e.key] = name;
-          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
-          continue;
-        }
-        final prevKey = keyByIdentity[identity];
-        if (prevKey == null) {
-          keyByIdentity[identity] = e.key;
-          deduped[e.key] = v;
-          dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
-          dedupedNames[e.key] = name;
-          dedupedUnits[e.key] = rowUnits[e.key] ?? '';
-          continue;
-        }
-        // 合并：作品数取较大者（父/子单元库是包含关系，相加会重复计数），
-        // 来源基础库取并集，保证卡片词条不漏库。
-        final prev = deduped[prevKey]!;
-        final w1 = intOf(prev['n']);
-        final w2 = intOf(v['n']);
-        if (w2 > w1) prev['n'] = w2;
-        final merged = <String>{
-          ...?dedupedLibs[prevKey],
-          ...?rowLibs[e.key],
-        };
-        dedupedLibs[prevKey] = merged.toList();
-        // 名字/单元库取第一条，不覆盖已展示的那张卡。
-      }
-      final entries =
-          deduped.entries.map((e) => MapEntry(e.key, e.value)).toList();
+      final entries = rows.entries.toList();
       final sig = _dataSignature(entries, stMap, rowLibs);
       if (quiet && sig == _sig) {
         // 返回作者页但统计/头像都没变化：直接结束，网格与滚动位置保持原样
@@ -11391,13 +11314,13 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         authorTypes = types;
         authorLibs
           ..clear()
-          ..addAll(dedupedLibs);
+          ..addAll(rowLibs);
         _rowNames
           ..clear()
-          ..addAll(dedupedNames);
+          ..addAll(rowNames);
         _rowUnits
           ..clear()
-          ..addAll(dedupedUnits);
+          ..addAll(rowUnits);
         _sig = sig;
         _applyOrder(resetShown: !keepScroll);
         loading = false;
@@ -11442,6 +11365,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         // 显示名与身份来源：改名（uid 键不变）或 uid 从本地升成平台时，
         // 卡片文字/颜色要跟着变。
         ..write(e.value['_name'] ?? '')
+        ..write(':')
+        ..write(stringsOf(e.value['_aliases']).join(','))
         ..write(':')
         ..write(e.value['_uidSrc'] ?? '')
         ..write(':')
@@ -11567,9 +11492,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => authors.where((e) => _matchesAuthor(e.key, f)).length,
+      count: (f) => authors.where((e) => _matchesAuthor(e, f)).length,
     );
     if (res == null || !mounted) return;
     // owner 2026-12-12：作者页筛选「命中数变了、列表不变」——本页列表读的是
@@ -11580,7 +11505,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       _applyOrder();
     });
     savePageFilter('authors', res);
-    authorFilter.apply(res);
   }
 
   /// 搜索词变化：重算可见列表并回到顶部。
@@ -11611,15 +11535,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     // owner 2026-11-30：筛选在这里生效——`_ordered` 就是「筛选后的可见作者」，
     // 下游的分页、首字母索引、头像预热全都读它，不必各改一遍。
     final f = _filter;
-    final q = _query.trim();
-    Iterable<MapEntry<String, Map<String, dynamic>>> base =
-        f.isActive ? authors.where((e) => _matchesAuthor(e.key, f)) : authors;
-    if (q.isNotEmpty) {
-      // 匹配用**显示名**（`_nameOf`）：行键可能带单元库后缀，
-      // 拿它去比会把「同一作者的第二行」漏掉。
-      base = base.where((e) => authorMatchesQuery(_nameOf(e), q));
-    }
-    final src = base.toList(growable: false);
+    final src = authors.where((e) => _matchesAuthor(e, f)).toList(growable: false);
     _ordered = sortAuthorEntries(src,
         metric: _metric,
         works: (e) => intOf(e.value['n']),
@@ -11925,10 +11841,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   // 的那一刻就被顶掉。这里不抽「筛选栏 + 摘要」的新组件：
                   // 推荐页/搜索页已有同形调用，三份合成一份是另一轮的事。
                   // owner 2026-12-13：「筛选两字后面常驻一个 6」。
-                  // 本栏原来读全局 `authorFilter`（存着上次在别处应用过的
-                  // 6 项条件），而本页列表读 `_filter`——列表没筛，按钮却
-                  // 永远显示「筛选 6」，清空也只清本页。改为栏与列表同读
-                  // `_filter`，清空时再同步共享状态。
                   AuthorFilterBar(
                     filter: _filter,
                     onOpen: _openFilter,
@@ -11939,7 +11851,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                         _applyOrder();
                       });
                       savePageFilter('authors', empty);
-                      authorFilter.clearAll();
                     },
                     summary: _filter.isActive
                         ? '${authorFilterSummary(_filter, _options)} · 命中 '
@@ -12321,7 +12232,7 @@ class _PlaybackSlot {
 
 class _PlayerPageState extends State<PlayerPage>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  late final PageController pc = PageController(initialPage: widget.start);
+  late final PageController pc = PageController(initialPage: widget.start, keepPage: false);
   // F34：解码失败时可整体切换到软件解码，槽位因此不是 final
   // M6：播放器槽位池。A 为当前播放器，其余槽位用于按滑动方向预加载，
   // 命中缓存时直接切换为活动槽位，避免切条重新打开媒体。
@@ -12364,7 +12275,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 也不把两条不同作品合并成一条）。
   int _firstFrameKey = 0;
 
-  /// 起播耗时：open() 下发 → 位置确认前进 0.5s。命中池与全新 open 都走这一条；
+  /// 起播耗时从打开到有视频尺寸且位置为正，包含池命中。
   /// 格式化与字段名统一在 `FirstFrameStat`，日志解析不再另写一份。
   void _markFirstFrame() {
     final t0 = _openStartedAt;
@@ -12425,6 +12336,7 @@ class _PlayerPageState extends State<PlayerPage>
   int _navAt = 0;
   int _lastKeyNav = 0;
   int? _pendingPage;
+  int? _completedWhilePaging;
   /// 用户暂停意图（唯一真源）。
   ///
   /// 相位机负责「实际有没有在播」，这里只记录「用户想不想播」。
@@ -12584,8 +12496,6 @@ class _PlayerPageState extends State<PlayerPage>
   String? _noticeText;
   Timer? _noticeTimer;
   int _noticeSeq = 0;
-  // J-A4：滑动切条——拖拽期间不暂停当前视频，松手落定后才真正切条。
-  int? _swipePendingIndex;
   // M2：是否由播放页主动锁定过屏幕方向（退出时需恢复系统默认）。
   bool _orientationForced = false;
   bool dragging = false;
@@ -12828,8 +12738,9 @@ class _PlayerPageState extends State<PlayerPage>
     speed = AppSettings.defaultSpeed;
     _prefsReady = _restorePlaybackPrefs();
     _ensureMetaFor(_curLib);
-    _bindPlayer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_mobileStageTap) _syncFullscreenWithView();
       focus.requestFocus();
       PerfDiagnostics.instance.endSpan(
           'page:player', <String, Object?>{'works': widget.works.length});
@@ -13007,13 +12918,73 @@ class _PlayerPageState extends State<PlayerPage>
     } catch (_) {}
   }
 
-  /// G18：监听当前活动槽位。切换预缓冲槽位时先解绑旧槽位，避免
-  /// 旧播放器迟到的 completed/position 事件干扰新作品。
-  void _bindPlayer({bool seedVideoParams = false}) {
-    for (final s in _playerSubs) {
-      s.cancel();
+  void _unbindPlayer() {
+    _completedWhilePaging = null;
+    for (final sub in _playerSubs) {
+      sub.cancel();
     }
     _playerSubs.clear();
+    subPos = null;
+    subDur = null;
+  }
+
+  Future<void> _completeCurrentMedia() async {
+    if (_mediaToken != _openToken || paused || !_appForeground) return;
+    final w = _workAt(cur);
+    _markWatched(w);
+    final picture = w['t'] != 'v';
+    switch (videoEndAction(loopOne: loopOne, autoplay: autoplay)) {
+      case VideoEndAction.replay:
+        final generation = _openToken;
+        try {
+          await player.seek(Duration.zero);
+        } catch (error) {
+          if (mounted && generation == _openToken) {
+            _showFailure(classifyPlaybackError(error));
+          }
+          return;
+        }
+        if (!mounted || generation != _openToken || paused || !_appForeground) return;
+        _requestPlayState(playing: true);
+        if (picture) setState(() => _setPicIndex(0));
+        break;
+      case VideoEndAction.nextWork:
+        next();
+        break;
+      case VideoEndAction.stop:
+        if (picture) pauseAuto();
+        break;
+    }
+  }
+
+  void _settlePage() {
+    _setPageSwiping(false);
+    final settled = pc.page?.round();
+    _pendingPage = null;
+    final completed = _completedWhilePaging;
+    _completedWhilePaging = null;
+    if (settled != null && settled != cur) {
+      open(settled);
+    } else if (completed == _openToken) {
+      // 拖回原页时补交完成事件。等滚动通知分发结束后才启动下一次翻页。
+      scheduleMicrotask(() {
+        if (mounted && completed == _openToken && !_pageSwiping &&
+            _pendingPage == null) _completeCurrentMedia();
+      });
+    }
+  }
+
+  // 播放时钟与尺寸事件顺序不固定，任一后到均可提交首帧。
+  void _observeFrame() {
+    if (_mediaToken != _openToken || _firstFrameSeen ||
+        pos <= Duration.zero || _videoDw <= 1) return;
+    _firstFrameSeen = true;
+    _feed(PlaybackEvent.progress);
+    _markFirstFrame();
+    setState(() {});
+  }
+
+  void _bindPlayer({bool seedVideoParams = false}) {
     final p = player;
     p.setPlaylistMode(PlaylistMode.none);
     // 命中预缓冲槽位时，该媒体在 open(play:false) 阶段就已经解码出首帧，
@@ -13022,40 +12993,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (seedVideoParams) _seedVideoParams(p);
     _playerSubs.add(p.stream.completed.listen((done) {
       if (!identical(p, player)) return;
-      if (!done || !mounted) return;
-      if (_mediaToken != _openToken) return;
-      final w = _workAt(cur);
-      // G10：播放完成即标记「已看完」
-      _markWatched(w);
-      if (w['t'] != 'v') {
-        // 图文：整首歌放完才切下一条；单条循环时重新播放；都不开就停下图片轮播
-        if (paused) return;
-        if (loopOne) {
-          try {
-            player.seek(Duration.zero);
-            player.play();
-            setState(() => _setPicIndex(0));
-          } catch (_) {}
-        } else if (autoplay) {
-          next();
-        } else {
-          pauseAuto();
-        }
-        return;
-      }
-      // 视频播完：单条循环就重播本条，否则按连播设置切下一条
-      switch (videoEndAction(loopOne: loopOne, autoplay: autoplay)) {
-        case VideoEndAction.replay:
-          try {
-            player.seek(Duration.zero);
-            player.play();
-          } catch (_) {}
-          break;
-        case VideoEndAction.nextWork:
-          next();
-          break;
-        case VideoEndAction.stop:
-          break;
+      if (!mounted || _mediaToken != _openToken) return;
+      if (!done) {
+        _completedWhilePaging = null;
+      } else if (_pageSwiping || _pendingPage != null) {
+        _completedWhilePaging = _openToken;
+      } else {
+        _completeCurrentMedia();
       }
     }));
     _playerSubs.add(p.stream.playing.listen((v) {
@@ -13108,15 +13052,14 @@ class _PlayerPageState extends State<PlayerPage>
       }
       // 位置流每 100ms 左右触发一次。pos 走 ValueNotifier，进度条自己
       // 订阅重绘；不再 setState 重建整页（视频层/信息区/任务栏保持不动）。
-      // owner 2026-11-20：若能遮住解码预热的黑帧，等 0.5 秒是可接受的。
-      // 采用 500ms 位置门槛 + 短淡出，兼顾「不露黑」与「不拖沓」。
-      if (!_firstFrameSeen && position.inMilliseconds >= 500) {
-        _firstFrameSeen = true;
-        _feed(PlaybackEvent.progress);
-        _markFirstFrame();
-        if (mounted) setState(() {});
-      }
+      // 当前媒体的播放时钟与有效视频尺寸都到达后才撤海报。
+      if (_mediaToken != _openToken) return;
       pos = position;
+      if (position > Duration.zero && _loadTimeout != null) {
+        _loadTimeout?.cancel();
+        _loadTimeout = null;
+      }
+      _observeFrame();
     });
     subDur = p.stream.duration.listen((d) {
       if (!identical(p, player)) return;
@@ -13173,6 +13116,7 @@ class _PlayerPageState extends State<PlayerPage>
       final info = parseVideoParams(
           dw: vp.dw, dh: vp.dh, aspect: vp.aspect, rotate: vp.rotate);
       _videoDw = info.displayWidth;
+      _observeFrame();
       // 纹理参数第一次到达 = 真正的输出尺寸有了；此时重挂一次 Video，
       // 让纹理挂到已就绪的控制器上（否则首播可能一直黑屏，重进才好）。
       if (_videoDw > 1 && !_videoGenSynced) {
@@ -13325,19 +13269,8 @@ class _PlayerPageState extends State<PlayerPage>
       if (_failure != null) return;
       if (_workAt(cur)['t'] != 'v') return;
       if (_userPaused || _pausedByBackground || !_appForeground) return;
-      // 打开/缓冲期间还不能判定「卡死」：大文件（如 3.3 GB / 25 Mbps）
-      // 首帧要等 demuxer 缓存填满，这时位置本来就还没前进。旧逻辑在这两
-      // 种状态下直接 return，等于把唯一的起播观察点扔掉了 —— 真卡住时
-      // 反而没有任何复查，页面就停在封面。改成用同一个 _stallTimer 继续
-      // 观察，不新增第二个守卫。
-      if (_opening || _buffering) {
-        _scheduleStartupCheck(
-            limit: max,
-            bufferBase: bufferBase,
-            fillWaits: fillWaits,
-            warmWaits: warmWaits);
-        return;
-      }
+      // 缓冲标记本身没有进度含义，交给下面同一份缓存增量预算判断。
+      if (_opening) return;
       var atMs = pos.inMilliseconds;
       var hasMedia = dur.inMilliseconds > 0 || pos.inMilliseconds > 0;
       var bufferMs = 0;
@@ -13394,10 +13327,11 @@ class _PlayerPageState extends State<PlayerPage>
         case StartupSignal.stalled:
           break;
       }
-      PauseTrace.mark('stuck:startup id=${_watchIdFor(_workAt(cur))} '
+      PauseTrace.mark('stuck:startup page=$cur '
           'userPaused=$_userPaused hasMedia=$hasMedia buffer=$bufferMs '
           'cover=${bufferMs - atMs} fill=$fillWaits warm=$warmWaits '
           'attempts=$_stallAttempts');
+      // 无时长且无进度时仍由打开超时负责，不能静默丢失最后的观察点。
       _applyStallRecovery(
         stallRecoveryAction(
           userPaused: _userPaused,
@@ -13431,14 +13365,20 @@ class _PlayerPageState extends State<PlayerPage>
         PauseTrace.mark('stall:retryPlay#$_stallAttempts');
         _feed(PlaybackEvent.play);
         if (paused) setState(() => _pausedIntent = false);
+        final generation = _openToken;
+        final recovering = player;
+        bool current() => mounted && generation == _openToken &&
+            !paused && _appForeground && _failure == null;
         try {
-          final at = pos.inMilliseconds > 800 ? pos : player.state.position;
-          if (at.inMilliseconds > 800) await player.seek(at);
-          await player.setRate(speed);
-          await player.play();
+          final at = pos.inMilliseconds > 800 ? pos : recovering.state.position;
+          if (at.inMilliseconds > 800) await recovering.seek(at);
+          if (!current()) return;
+          await recovering.setRate(speed);
+          if (!current()) return;
+          await recovering.play();
         } catch (_) {}
         // 补 play 后复查：仍然不动就继续计数，直到给出失败态。
-        if (mounted) _scheduleStartupCheck(limit: _stallCheckMax);
+        if (current()) _scheduleStartupCheck(limit: _stallCheckMax);
         return;
       case StallRecoveryAction.reopen:
         _stallAttempts++;
@@ -13506,7 +13446,8 @@ class _PlayerPageState extends State<PlayerPage>
         return;
       }
       // Windows 切回前台后音视频时钟偶发漂移：按已记录位置重新对齐并恢复速率
-      if (_workAt(cur)['t'] == 'v' && !paused) {
+      if (Platform.isWindows && !_opening && _mediaToken == _openToken &&
+          _workAt(cur)['t'] == 'v' && !paused) {
         try {
           player.seek(pos);
           player.setRate(speed);
@@ -13522,6 +13463,8 @@ class _PlayerPageState extends State<PlayerPage>
   void _pauseForBackground({String reason = 'unknown'}) {
     // G10：切后台/最小化前落盘，避免异常退出丢进度
     _saveWatchProgress(force: true);
+    _cancelVideoPrefetch();
+    _cancelPreload();
     if (widget.works.isEmpty || _failure != null) return;
     // 用户自己暂停的保持原状，回前台不自动播放
     if (paused) return;
@@ -13545,13 +13488,10 @@ class _PlayerPageState extends State<PlayerPage>
     final isV = _workAt(cur)['t'] == 'v';
     _feed(PlaybackEvent.play);
     setState(() => _pausedIntent = false);
-    try {
-      if (isV) {
-        if (pos > Duration.zero) player.seek(pos);
-        player.setRate(speed);
-      }
-      player.play();
-    } catch (_) {}
+    if (_opening) return;
+    _requestPlayState(playing: true);
+    _schedulePreload();
+    _scheduleVideoPrefetch();
     if (!isV && !manualPic) startAuto();
   }
 
@@ -13560,6 +13500,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// G10：把当前视频的播放位置写入本地记录（强制写，用于切条/退出/切后台）。
   void _saveWatchProgress({bool force = false}) {
+    if (_opening) return;
     if (widget.works.isEmpty || cur < 0 || cur >= widget.works.length) return;
     final w = _workAt(cur);
     if (w['t'] != 'v' || dur.inMilliseconds <= 0) return;
@@ -13647,6 +13588,12 @@ class _PlayerPageState extends State<PlayerPage>
   // G12：展示失败提示并停止转圈；重试时整条媒体重新打开。
   void _showFailure(PlaybackFailure raw) {
     if (!mounted) return;
+    ++_openToken;
+    _opening = false;
+    _mediaToken = -1;
+    _unbindPlayer();
+    _stallTimer?.cancel();
+    _blackGuard?.cancel();
     _loadTimeout?.cancel();
     _loadTimeout = null;
     _cancelVideoPrefetch();
@@ -13711,35 +13658,30 @@ class _PlayerPageState extends State<PlayerPage>
     // 不走 _cancelPreload（否则非活动槽位会被释放两次）。
     _invalidatePreload();
     final old = List<_PlaybackSlot>.from(_slots);
-    _cancelPreload();
+    final generation = ++_openToken;
+    _mediaToken = -1;
+    _loadTimeout?.cancel();
+    _blackGuard?.cancel();
+    _preloadCache.clear();
     _preloadBusy.clear();
     _stallTimer?.cancel();
     _stallAttempts = 0;
-    for (final s in _playerSubs) {
-      s.cancel();
-    }
-    _playerSubs.clear();
+    _unbindPlayer();
     _slots
       ..clear()
       ..add(_PlaybackSlot('a', mode: _decodeMode));
     _slotSeq = 1;
     _slotActive = 0;
     _videoGen++;
-    _bindPlayer();
+    _opening = true;
     for (final s in old) {
       try {
         await s.player.dispose();
       } catch (_) {}
     }
     PerfDiagnostics.instance.slotsReleased(old.length);
-    if (!mounted) return;
-    // 软解重试＝重开一条媒体：相位回到 opening，由后续 mediaReady/play 推进。
-    _feed(PlaybackEvent.open);
-    setState(() {
-      _failure = null;
-      _pausedIntent = false;
-    });
-    await open(cur);
+    if (!mounted || generation != _openToken) return;
+    await open(cur, saveProgress: false);
   }
 
   void _retryPlayback() {
@@ -14122,7 +14064,9 @@ class _PlayerPageState extends State<PlayerPage>
       _stallAttempts = 0;
       _videoAspect = null;
     }
-    _userPaused = false;
+    final keepUserPause = !switching && _userPaused && _failure == null;
+    _userPaused = keepUserPause;
+    _unbindPlayer();
     // 切条前先把上一条的进度落盘
     if (saveProgress) _saveWatchProgress(force: true);
     // 线③：切条/重开时立刻取消上一轮的相邻视频预取
@@ -14142,31 +14086,16 @@ class _PlayerPageState extends State<PlayerPage>
       _slowBufferTimer?.cancel();
       _preloadTimer?.cancel();
       _preloadTimer = null;
-      final my = ++_openToken;
+      ++_openToken;
       _opening = false;
-      final programmatic = _pendingPage == i;
-      _pendingPage = null;
       _mediaToken = -1;
       _pausedByBackground = false;
       PauseTrace.mark('open:stop-current(broken)');
       _preloadCache.removeSlot(_active.sid);
-      try {
-        await player.stop();
-      } catch (_) {}
-      if (!mounted || my != _openToken) return;
       // 不可播放条目：没有媒体、也没有等待中的起播，相位必须明确落到
       // 「暂停」，不能留着上一条的 playing/opening。
       _feed(PlaybackEvent.open);
       _feed(PlaybackEvent.pause);
-      // 页面位置与播放索引必须是同一个数：两者不一致时，重建后的翻页物理
-      // 会以新索引为起点，把页面从中间位置拉回上一页（iOS 上表现为
-      // 「刚开始播就卡住、又回到上一条」）。
-      if (!programmatic && pc.hasClients) {
-        final page = pc.page;
-        if (page != null && (page - i.toDouble()).abs() > 0.01) {
-          pc.jumpToPage(i);
-        }
-      }
       setState(() {
         cur = i;
         _setPicIndex(0);
@@ -14176,6 +14105,9 @@ class _PlayerPageState extends State<PlayerPage>
         pos = Duration.zero;
         dur = Duration.zero;
       });
+      try {
+        await player.stop();
+      } catch (_) {}
       return;
     }
     final key = preloadKeyFor(w, wl);
@@ -14188,14 +14120,12 @@ class _PlayerPageState extends State<PlayerPage>
     final my = ++_openToken;
     // 换条时作废尚未执行的播放/暂停意图，避免上一条的暂停落到新视频上
     _playCmdDesired = null;
-    _pausedByBackground = false;
+    _pausedByBackground = !_appForeground && !keepUserPause;
     autoTimer?.cancel();
     _loadTimeout?.cancel();
     _preloadTimer?.cancel();
     _preloadTimer = null;
     manualPic = false;
-    final programmatic = _pendingPage == i;
-    _pendingPage = null;
     _mediaToken = -1;
     _blackGuard?.cancel();
     _blackRebuilt = false;
@@ -14219,19 +14149,12 @@ class _PlayerPageState extends State<PlayerPage>
     // `loading = !canUsePreload`（命中时为 false）长期冲突，自检会被这条
     // 假告警持续污染，之后真正的暂停/起播异常就淹没了。
     _feed(canUsePreload ? PlaybackEvent.mediaReady : PlaybackEvent.open);
-    // 同上：让 PageView 的实际位置与播放索引对齐（只在不是程序化翻页时）。
-    if (!programmatic && pc.hasClients) {
-      final page = pc.page;
-      if (page != null && (page - i.toDouble()).abs() > 0.01) {
-        pc.jumpToPage(i);
-      }
-    }
     setState(() {
       cur = i;
       _setPicIndex(0);
       captionOpen = false;
       // 缓存命中 → mediaReady → 相位 ready，不再转圈；未命中 → opening 仍在转圈。
-      _pausedIntent = false;
+      _pausedIntent = _pausedByBackground || keepUserPause;
       // P2 §11：新页进度归零，绝不用上一条的进度渲染进度条。
       pos = Duration.zero;
       dur = Duration.zero;
@@ -14308,13 +14231,17 @@ class _PlayerPageState extends State<PlayerPage>
       try {
         if (w['t'] == 'v') {
           _openMediaUrl = cfg.mediaUrl(workMediaPaths(w).first, lib: wl);
-          await player.open(Media(_openMediaUrl, httpHeaders: cfg.headersFor(wl)));
         } else if ((w['au'] ?? '').toString().isNotEmpty) {
           _openMediaUrl = cfg.mediaUrl(w['au'].toString(), lib: wl);
-          await player.open(Media(_openMediaUrl, httpHeaders: cfg.headersFor(wl)));
         }
-        if ((w['t'] == 'v' || (w['au'] ?? '').toString().isNotEmpty) &&
-            my == _openToken) {
+        if (_openMediaUrl.isNotEmpty) {
+          _active.mediaUrl = _openMediaUrl;
+          _bindPlayer();
+          await player.open(
+            Media(_openMediaUrl, httpHeaders: cfg.headersFor(wl)),
+            play: false,
+          );
+          if (my != _openToken) return;
           _mediaToken = my;
         }
       } catch (e) {
@@ -14339,12 +14266,16 @@ class _PlayerPageState extends State<PlayerPage>
         _markSlotResident(_active.sid, i, key);
       }
     }
-    _loadTimeout?.cancel();
-    _loadTimeout = null;
-    // I3：等首帧/时长就绪再起播，避免解码器刚启动就推进造成画面抽搐。
-    // 预缓冲命中的媒体通常立刻有 duration，这里只是兜底，最多等 ~0.5s。
+    if (_mediaToken != my || dur > Duration.zero) {
+      _loadTimeout?.cancel();
+      _loadTimeout = null;
+    }
+    // 只有续播定位需要等待媒体时间轴，普通起播不等待轮询。
+    final resumeAt = w['t'] == 'v'
+        ? resumeMs(WatchProgressStore.of(wl, _watchIdFor(w)))
+        : 0;
     for (var attempt = 0;
-        _mediaToken == my && attempt < firstFrameAttempts;
+        resumeAt > 0 && _mediaToken == my && attempt < firstFrameAttempts;
         attempt++) {
       var known = Duration.zero;
       try {
@@ -14376,8 +14307,8 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // G10：同一作品再次打开时从上次位置续播（已看完则从头）
     if (w['t'] == 'v') {
-      final at = resumeMs(WatchProgressStore.of(wl, _watchIdFor(w)));
-      if (at > 0) {
+      final at = resumeAt;
+      if (at > 0 || (canUsePreload && player.state.position > Duration.zero)) {
         try {
           await player.seek(Duration(milliseconds: at));
           if (mounted && my == _openToken) {
@@ -14389,10 +14320,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // 媒体已就绪，恢复采信播放器事件；此后一切以用户意图 paused 为准
     _opening = false;
-    if (shouldAutoPlay(paused: paused, opening: _opening)) {
+    if (_mediaToken == my && shouldAutoPlay(paused: paused, opening: _opening)) {
       try {
         await player.play();
-      } catch (_) {}
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
       if (my != _openToken) return;
       // open 后再确认一次速率，避免个别 Windows 解码器在起播时重置为 1x
       try {
@@ -14443,15 +14377,23 @@ class _PlayerPageState extends State<PlayerPage>
       // 只有真要起播时才推进到 playing。后台打开的作品按设计要求保持
       // 暂停等回前台，此时喂 play 会让相位说「正在播放」而界面停在暂停，
       // 自检随即报假告警。
-      final keepsPaused = paused && (w['t'] == 'v' || _pausedByBackground);
-      _feed(keepsPaused ? PlaybackEvent.pause : PlaybackEvent.play);
-      setState(() {
-        // 若打开过程中被切到后台，保持暂停，等回前台再恢复
-        if (w['t'] != 'v' && !_pausedByBackground) _pausedIntent = false;
-      });
+      _feed(paused ? PlaybackEvent.pause : PlaybackEvent.play);
+      setState(() {});
+    }
+    // 淡入前暂停时也要恢复目标音量，后续直接播放不会沿用零音量。
+    if (fadeIn && paused && my == _openToken) {
+      _fadeTimer?.cancel();
+      try {
+        await player.setVolume(volume);
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
+      if (my != _openToken) return;
     }
     // 后台打开的作品不启动图文轮播，等回前台再按用户状态恢复
     if (w['t'] != 'v' && !paused) startAuto();
+    if (!_appForeground) return;
     // G18：起播稳定后再预缓冲下一条，避免和当前条抢带宽
     _schedulePreload();
     // 线③：同时轻量预热相邻视频头部（HTTP Range，不占播放器）
@@ -14600,6 +14542,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   // 连点/连按方向键时直接跳页，避免动画未结束把后续按键吃掉
   void _step(int delta, {bool instant = false}) {
+    if (_pageSwiping) return;
     final base = _pendingPage ?? cur;
     // 乱序模式：按随机序列前后走；否则按原顺序并跳过数据异常的作品。
     final target = (shuffle && base == cur)
@@ -14622,9 +14565,12 @@ class _PlayerPageState extends State<PlayerPage>
           if (!mounted) return;
           if (ok && widget.works.length > base + 1) {
             setState(() {});
-            if (requestToken == _openToken && (_pendingPage ?? cur) == base) {
-              _step(delta, instant: instant);
-            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && requestToken == _openToken &&
+                  (_pendingPage ?? cur) == base) {
+                _step(delta, instant: instant);
+              }
+            });
           }
         }).catchError((_) {
           _fetchingMore = false;
@@ -15413,6 +15359,8 @@ class _PlayerPageState extends State<PlayerPage>
   int _playCmdToken = -1;
 
   void _requestPlayState({required bool playing}) {
+    // 打开阶段由 open 根据最终意图起播。无音轨图文只使用轮播。
+    if (_opening || _mediaToken != _openToken) return;
     _playCmdDesired = playing;
     _playCmdToken = _openToken;
     if (_playCmdBusy) return;
@@ -15424,13 +15372,20 @@ class _PlayerPageState extends State<PlayerPage>
           if (want == null) break;
           _playCmdDesired = null;
           // 换过条：这条命令属于上一条，丢弃
-          if (_playCmdToken != _openToken) continue;
+          final generation = _playCmdToken;
+          if (generation != _openToken) continue;
+          final target = player;
           try {
             if (want) {
-              await player.setRate(speed);
-              await player.play();
+              await target.setRate(speed);
+              if (generation != _openToken || paused || !_appForeground) continue;
+              await target.play();
+              if (mounted && generation == _openToken && !paused &&
+                  _workAt(cur)['t'] == 'v') {
+                _scheduleStartupCheck();
+              }
             } else {
-              await player.pause();
+              await target.pause();
             }
           } catch (_) {}
         }
@@ -16092,12 +16047,7 @@ class _PlayerPageState extends State<PlayerPage>
         } catch (_) {}
       }
     }
-    subPos?.cancel();
-    subDur?.cancel();
-    for (final s in _playerSubs) {
-      s.cancel();
-    }
-    _playerSubs.clear();
+    _unbindPlayer();
     for (final s in _slots) {
       // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
       try {
@@ -16517,6 +16467,8 @@ class _PlayerPageState extends State<PlayerPage>
               child: Video(
                   key: ValueKey('video-${_active.tag}-$_videoGen'),
                   controller: vc,
+                  pauseUponEnteringBackgroundMode: false,
+                  resumeUponEnteringForegroundMode: false,
                   fit: BoxFit.fill,
                   controls: NoVideoControls),
             ),
@@ -18326,20 +18278,19 @@ class _PlayerPageState extends State<PlayerPage>
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (n) {
                     if (n.depth != 0) return false;
-                    if (n is ScrollStartNotification && n.dragDetails != null) {
+                    if ((n is ScrollStartNotification && n.dragDetails != null) ||
+                        (n is ScrollUpdateNotification && n.dragDetails != null &&
+                            !_pageSwiping)) {
                       _pendingPage = null;
                       _setPageSwiping(true);
                     } else if (n is ScrollEndNotification) {
-                      _setPageSwiping(false);
-                      // J-A4：拖动/回弹结束后才切条，拖拽过程中旧视频继续播放。
-                      final pending = _swipePendingIndex;
-                      _swipePendingIndex = null;
-                      if (pending != null && pending != cur) open(pending);
+                      _settlePage();
                     }
                     return false;
                   },
                   child: PageView.builder(
                     controller: pc,
+                    pageSnapping: false,
                     // Windows 桌面端由 onWheel 统一翻页；关闭 PageView 自带滚动，
                     // 否则一次滚轮会同时触发原生滚动和手动翻页，跳过多个作品。
                     // G14：图片缩放/捏合期间也禁止翻页，避免缩放时误切作品。
@@ -18351,7 +18302,7 @@ class _PlayerPageState extends State<PlayerPage>
                         ? const NeverScrollableScrollPhysics()
                         : DiziPageScrollPhysics(
                             parent: const ClampingScrollPhysics(),
-                            fromPage: cur.toDouble()),
+                            dragOrigin: () => _pageSwiping ? cur.toDouble() : null),
                     // I2：移动端抖音式手感——越界阻尼 + 松手快速吸附（三端一致无回弹）
                     dragStartBehavior: DragStartBehavior.down,
                     scrollDirection: Axis.vertical,
@@ -18359,16 +18310,6 @@ class _PlayerPageState extends State<PlayerPage>
                     // 稳定性优先：不提前挂载邻页，避免同时存在多个解码器导致 OOM 闪退。
                     allowImplicitScrolling: false,
                     itemCount: widget.works.length,
-                    onPageChanged: (i) {
-                      // J-A4：手势滑动中只记下标，等 ScrollEnd 确认后再切；
-                      // 键盘/按钮的程序化翻页（不在滑动中）保持立即切换。
-                      if (_pageSwiping) {
-                        _swipePendingIndex = i;
-                      } else {
-                        // 跳过坏条目或乱序跨页时，中间页不能打断目标动画。
-                        if (_pendingPage == null || _pendingPage == i) open(i);
-                      }
-                    },
                     itemBuilder: (_, i) {
                       final it = _workAt(i);
                       if (!workPlayable(it)) return _brokenWorkView(it);
@@ -18992,7 +18933,6 @@ class _RecommendPageState extends State<RecommendPage> {
   /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
   AuthorFilterState _filter = AuthorFilterState();
   List works = [];
-  List<Map<String, dynamic>> libs = [];
   final Map<String, LibMeta> metas = {};
   bool loading = true;
   String? err;
@@ -19005,40 +18945,60 @@ class _RecommendPageState extends State<RecommendPage> {
   String? warn;
   int batch = 0;
   // A2：无限续播状态。失败静默；空结果/连续重复则停止继续请求。
-  bool _loadingMore = false;
+  Future<void>? _fill;
+  Future<void>? _metadata;
   bool _moreExhausted = false;
   int _moreSeq = 0;
   final Set<int> _usedSeeds = {};
-  // J11：推荐页支持作者筛选（与总览/排行/搜索共享状态）
-  LibMeta? meta;
-  Map<String, Set<String>> authorTypes = {};
   bool typesLoading = false;
   final Map<String, int> _authorCount = {};
 
   @override
   void initState() {
     super.initState();
-    loadPageFilter('recommend').then((v) {
-      if (!mounted) return;
-      setState(() => _filter = v);
-      if (!loading && v.isActive) unawaited(_fillVisibleToCap());
-    });
+    hiddenWorks.addListener(_hiddenChanged);
+    unawaited(_restoreAndLoad());
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:recommend');
     });
-    load(refresh: false);
   }
 
   @override
   void dispose() {
+    hiddenWorks.removeListener(_hiddenChanged);
     super.dispose();
   }
 
+  Future<void> _restoreAndLoad() async {
+    final saved = await loadPageFilter('recommend');
+    if (!mounted) return;
+    _filter = saved;
+    await load(refresh: false);
+  }
+
+  void _hiddenChanged() {
+    setState(() {});
+    unawaited(_fillVisibleToCap());
+  }
+
+  void _applyFilter(AuthorFilterState next) {
+    setState(() {
+      _filter = next;
+      ++batch;
+      _fill = null;
+      loading = false;
+      warn = null;
+      _moreExhausted = false;
+    });
+    unawaited(savePageFilter('recommend', next));
+    unawaited(_fillVisibleToCap());
+  }
 
   Future<void> load({required bool refresh}) async {
     if (refresh && loading) return;
     if (refresh) batch++;
+    final requestBatch = batch;
     final seed = DateTime.now().millisecondsSinceEpoch ~/ 1000 + batch * 7919;
     setState(() {
       loading = true;
@@ -19047,33 +19007,15 @@ class _RecommendPageState extends State<RecommendPage> {
     });
     _moreExhausted = false;
     _moreSeq = 0;
-    _loadingMore = false;
+    _fill = null;
     _usedSeeds
       ..clear()
       ..add(seed);
     try {
-      // 推荐改为跨全部已注册库：每个库取一批，按库轮转合并，
-      // 避免默认库（抖音收藏）独占整个页面。
-      if (libs.isEmpty) {
-        try {
-          final lr = await http
-              .get(cfg.u('/api/libraries'), headers: cfg.headers)
-              .timeout(kTimeoutReadSlow);
-          if (lr.statusCode == 200) {
-            final lj = jsonOf(lr);
-            if (lj is Map && lj['libraries'] is List) {
-              libs = librariesWithDisplayNames(mapsOf(lj['libraries'])
-                  .where((e) => '${e['id'] ?? ''}'.isNotEmpty)
-                  .toList());
-            }
-          }
-        } catch (_) {}
-      }
-      // 0.9.8：推荐改为全部基础库池（服务端 lib=all，约 1.1 万作品，60s 缓存）。
-      // 每条作品带 `_lib`（所属基础库），播放/词条按基础库路由。
-      // 有范围筛选时先多取（筛完仍要够数量），无筛选按设置数量取。
+      final metadata = _ensureMetadata();
       final merged = await _fetchPage(seed, _fetchCount);
-      if (!mounted) return;
+      if (_filter.isActive) await metadata;
+      if (!mounted || requestBatch != batch) return;
       setState(() {
         works = mergeRecommendPages(const [], merged);
         _authorCount.clear();
@@ -19085,12 +19027,9 @@ class _RecommendPageState extends State<RecommendPage> {
         }
         loading = false;
       });
-      _loadMeta();
-      // 筛选激活且可见条数不足上限时，自动续拉到满（否则用户看到的是
-      // 「筛完只剩 20 条」，还得手动滑到底才会再拉）。
-      if (_filter.isActive) unawaited(_fillVisibleToCap());
+      unawaited(_fillVisibleToCap());
     } catch (e) {
-      if (mounted) {
+      if (mounted && requestBatch == batch) {
         setState(() {
           // 手里还有上次推荐：只挂 warn 横幅，不清 works、不置 err，
           // 卡片与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
@@ -19105,68 +19044,83 @@ class _RecommendPageState extends State<RecommendPage> {
     }
   }
 
-  /// 本次请求数量：筛选时多取（筛完仍要够数），否则用设置值（0/空 = 40）。
+  /// 有筛选时扩大候选池，展示上限仍由用户设置决定。
   int get _fetchCount =>
       _filter.isActive ? 600 : RecommendCountSettings.value;
 
   Future<List<Map<String, dynamic>>> _fetchPage(int seed, int n) async {
-    // 推荐池是 `lib=all`（激活连接），鉴权也必须取激活连接那份。
+    final routes = <String, String>{
+      for (final id in _filter.basics) cfg.baseFor(id): id,
+    };
+    if (routes.isEmpty) routes[cfg.base] = cfg.lib;
+    final pages = await mapConcurrent<String, List<Map<String, dynamic>>>(
+        routes.values.toList(), 4, (lib) async {
+      final base = _filter.basics.isEmpty ? cfg.base : cfg.baseFor(lib);
+      if (base == cfg.base) return _activePage(seed, n);
+      final path = '/api/recommend?n=$n&seed=$seed';
+      final r = await http
+          .get(Uri.parse(libApiUrl(base, path, 'all')), headers: cfg.headersFor(lib))
+          .timeout(kTimeoutReadHeavy);
+      return _decodePage(r, n, base);
+    });
+    return [for (final page in pages) ...page];
+  }
+
+  Future<List<Map<String, dynamic>>> _activePage(int seed, int n) async {
+    final base = cfg.base;
     final scope = cfg.aggregate('/api/recommend?n=$n&seed=$seed');
     final r = await http
         .get(scope.uri, headers: scope.headers)
         .timeout(kTimeoutReadHeavy);
+    return _decodePage(r, n, base);
+  }
+
+  List<Map<String, dynamic>> _decodePage(http.Response r, int n, String base) {
     throwIfHttpFailed(r.statusCode);
     final j = jsonOf(r);
     final out = <Map<String, dynamic>>[];
     for (final w in listOf(j is Map ? j['works'] : null)) {
       if (w is! Map) continue;
       final m = Map<String, dynamic>.from(w);
-      out.add(withWorkLib(m, workLibOf(m, fallback: cfg.lib)));
+      final bid = '${m['_bid'] ?? ''}'.trim();
+      final lib = workLibOf(m, fallback: bid.isEmpty ? cfg.lib : bid);
+      // 避免把其他连接的同号作品交给错误的媒体路由。
+      if (cfg.baseFor(lib) != base) continue;
+      out.add(withWorkLib(m, lib));
       if (out.length >= n) break;
     }
     return out;
   }
 
-  /// A2：列表到底后换新 seed 拉一批并追加（按 id 去重，保持原顺序）。
-  ///
-  /// [target] 是播放器手里的列表实例（可能不是 [works]），追加后播放器
-  /// 可以直接继续连播。失败静默返回 false，不打断播放。
-  /// 推荐上限：设置值，且不少于一屏能铺满的数量（否则首屏就空了）。
-  int _capOf(Size size) {
-    final fill = recommendVisibleCount(size);
-    final want = RecommendCountSettings.value;
-    return want > fill ? want : fill;
-  }
+  int get _cap => RecommendCountSettings.value;
 
-  /// 可见条数不足上限时连续续拉，直到够数或服务端没货。
-  ///
-  /// 只在筛选激活时调用：未筛选时首屏一批就够铺满，滚动时按需续拉即可。
-  Future<void> _fillVisibleToCap() async {
-    final cap = _capOf(MediaQuery.sizeOf(context));
-    var guard = 0;
-    while (mounted && !_moreExhausted && _visibleWorks.length < cap) {
-      if (guard++ >= 20) break;
-      final ok = await _loadMore();
-      if (!ok) break;
+  Future<void> _ensureMetadata() =>
+      _metadata ??= _loadMeta().whenComplete(() {
+        _metadata = null;
+      });
+
+  Future<void> _fillVisibleToCap() {
+    if (loading || _moreExhausted || _visibleWorks.length >= _cap) {
+      return Future<void>.value();
     }
+    final generation = batch;
+    return _fill ??= _collect(generation).whenComplete(() {
+      if (mounted && generation == batch) setState(() => _fill = null);
+    });
   }
 
   Future<bool> _loadMore({List? target}) async {
     if (!mounted || loading) return false;
-    final requestBatch = batch;
-    final size = MediaQuery.sizeOf(context);
-    final visible = _visibleWorks;
-    // 网格可能已在后台补齐。先同步播放器缺少的可见作品，再判断上限。
-    if (target != null && _appendVisible(target, visible, size)) return true;
-    if (_loadingMore || _moreExhausted) return false;
-    // owner 2026-12-15：「筛选后拉不满 80 个」——上限此前比的是**拉到的
-    // 原始条数**（80），其中被筛掉的其他库作品也占名额，剩下的可见条数
-    // 自然到不了 80。改为比**筛选后的可见条数**：不够就继续拉下一批。
-    if (visible.length >= _capOf(size)) {
-      return false;
-    }
-    _loadingMore = true;
-    try {
+    final generation = batch;
+    if (target != null && _appendVisible(target, _visibleWorks)) return true;
+    await _fillVisibleToCap();
+    if (!mounted || generation != batch || target == null) return false;
+    return _appendVisible(target, _visibleWorks);
+  }
+
+  Future<void> _collect(int requestBatch) async {
+    // 沿用原有批次预算，网格与播放器等待同一次补齐。
+    for (var pageIndex = 0; pageIndex < 20; pageIndex++) {
       final n = _fetchCount;
       for (var attempt = 0; attempt < 3; attempt++) {
         final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -19177,15 +19131,22 @@ class _RecommendPageState extends State<RecommendPage> {
         try {
           page = await _fetchPage(seed, n);
         } catch (_) {
-          return false; // 失败静默：保留现有列表，下次滚动可再试
+          if (mounted && requestBatch == batch) {
+            setState(() => warn = '暂时无法补充推荐，请下拉刷新或换一批');
+          }
+          return;
         }
-        if (!mounted || requestBatch != batch) return false;
+        if (!mounted || requestBatch != batch) return;
         if (page.isEmpty) {
           _moreExhausted = true;
-          return false;
+          return;
         }
         final merged = mergeRecommendPages(works, page);
-        if (merged.length == works.length) continue; // 整批重复，换 seed 重试
+        if (merged.length == works.length) {
+          if (attempt < 2) continue;
+          _moreExhausted = true;
+          return;
+        }
         setState(() {
           works = merged;
           _authorCount.clear();
@@ -19196,26 +19157,14 @@ class _RecommendPageState extends State<RecommendPage> {
             _authorCount[a] = (_authorCount[a] ?? 0) + 1;
           }
         });
-        if (target == null) return true;
-        return _appendVisible(target, _visibleWorks, size);
+        break;
       }
-      _moreExhausted = true;
-      return false;
-    } finally {
-      if (requestBatch == batch) _loadingMore = false;
+      if (_visibleWorks.length >= _cap) return;
     }
   }
 
   Future<void> _loadMeta() async {
     typesLoading = true;
-    // owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
-    //
-    // 这里此前只扫 `cfg.lib` 一份元数据（注释说服务端按基础库索引、
-    // 扫一遍就够——那只对同一台服务器的库成立）。接上第二条连接后，
-    // 筛选面板的选项读 `metas.values`，第二个库永远不出现。
-    // 现在按**全部已注册库**装载；`ids` 仍用于类型索引（服务端按基础库
-    // 逐个索引，全部 id 都传也正确）。
-    // 遍历**全部在线连接**各自的注册表：第二个库常挂在另一条连接上，
     // 只问当前连接会漏掉它（与作者总览同一处缺陷、同一种修法）。
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
@@ -19264,28 +19213,15 @@ class _RecommendPageState extends State<RecommendPage> {
         }
       }
     }
-    // 去重但保持顺序（供类型索引与筛选共用）。
-    final ids = <String>[];
-    for (final j in jobs) {
-      if (!ids.contains(j.lib)) ids.add(j.lib);
-    }
-    LibMeta? m;
     for (final job in jobs) {
-      if (metas.containsKey(job.lib)) {
-        m ??= metas[job.lib];
-        continue;
-      }
+      final key = '${job.source.serverId}|${job.lib}';
+      if (metas.containsKey(key)) continue;
       try {
-        final loaded = await LibMeta.load(job.lib, source: job.source);
-        metas[job.lib] = loaded;
-        m ??= loaded;
+        metas[key] = await LibMeta.load(job.lib, source: job.source);
       } catch (_) {}
     }
-    final types = await loadAuthorTypes(ids, serverIdOf: cfg.serverIdFor);
     if (!mounted) return;
     setState(() {
-      meta = m;
-      authorTypes = types;
       typesLoading = false;
     });
   }
@@ -19299,10 +19235,10 @@ class _RecommendPageState extends State<RecommendPage> {
 
   bool _matches(dynamic raw, AuthorFilterState f) {
     if (raw is! Map) return false;
-    final w = Map<String, dynamic>.from(raw);
+    final w = raw is Map<String, dynamic> ? raw : Map<String, dynamic>.from(raw);
     final av = '${w['av'] ?? ''}';
     final a = '${w['a'] ?? ''}';
-    final type = workFilterType(w);
+    final type = f.types.isEmpty ? 'other' : workFilterType(w);
     // owner 2026-12-12：「筛选图片，视频图片都出来了」。
     // 作品列表必须按**这条作品自己的类型**过滤；用作者聚合类型会把
     // 「有图片的作者」的全部视频也带出来。
@@ -19312,30 +19248,16 @@ class _RecommendPageState extends State<RecommendPage> {
     // 选中别的库就一条也命不中，看起来就是「树里的库没用」。
     // 这里按作品自己的 `_lib` 取对应 meta；`_lib` 缺失（Windows 旧缓存/
     // 跨连接聚合）时按作品的基础库 id 反查持有它的 meta，最后才回落页面 meta。
-    var m = metas[workLibTag(w)];
-    if (m == null) {
-      final bid = '${w['_bid'] ?? ''}'.trim();
-      if (bid.isNotEmpty) {
-        for (final mm in metas.values) {
-          if (mm.basicById(bid) != null) {
-            m = mm;
-            break;
-          }
-        }
-      }
-    }
+    final tag = workLibTag(w);
+    final server = cfg.serverIdFor(tag);
     final bid = '${w['_bid'] ?? ''}'.trim();
-    // 媒体路径 `/media/<基础库 id>/...` 的库段就是这条作品所属的基础库。
     final pathLib = libOfMediaPath(av);
-    if (m == null && pathLib.isNotEmpty) {
-      for (final mm in metas.values) {
-        if (mm.basicById(pathLib) != null) {
-          m = mm;
-          break;
-        }
-      }
-    }
-    m ??= meta;
+    final candidates = metas.values.where(
+        (m) => server.isEmpty || m.sourceServerId == server);
+    final m = metas['$server|$tag'] ??
+        candidates.where((m) => m.basicById(bid) != null ||
+            m.basicById(tag) != null || m.basicById(pathLib) != null).firstOrNull ??
+        candidates.firstOrNull;
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
     final own = m?.ownershipOf(bid: bid, libTag: workLibTag(w), mediaPath: av) ??
         (basic: '', unit: '');
@@ -19352,46 +19274,30 @@ class _RecommendPageState extends State<RecommendPage> {
           : (pathLib.isNotEmpty ? pathLib : workLibTag(w));
     }
     final unit = own.unit;
-    var grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
-    if (grade.isEmpty) {
-      for (final mm in metas.values) {
+    var grade = f.grades.isEmpty ? '' : (m?.gradeFor(a, _authorCount[a] ?? 0) ?? '');
+    if (f.grades.isNotEmpty && grade.isEmpty) {
+      for (final mm in candidates) {
         if (mm.stats.containsKey(a)) {
           grade = mm.gradeFor(a, _authorCount[a] ?? 0);
           break;
         }
       }
     }
-    if (f.matches(
+    return f.matches(
       basicId: basic,
       bigId: m?.bigIdFor(av) ?? '',
       unitId: unit,
       topId: unit.isEmpty ? '' : (m?.topIdFor(unit) ?? ''),
       grade: grade,
       workTypes: types,
-    )) {
-      return true;
-    }
-    // 基础库兜底：选中单元库/媒体库时，树会把子树里的基础库 id 一并带进
-    // `f.basics`，所以只要作品的基础库对上就能命中（不依赖单元库归属）。
-    if (basic.isNotEmpty && f.basics.contains(basic)) {
-      return f.matches(
-        basicId: basic,
-        bigId: '',
-        unitId: '',
-        topId: '',
-        grade: grade,
-        workTypes: types,
-      );
-    }
-    return false;
+    );
   }
 
-  /// 统一筛选后的可见作品；筛选未激活时原样返回。
-  List get _visibleWorks => applyAuthorFilter(
-        works,
-        _filter,
-        (w, f) => _matches(w, f),
-      );
+  List _visibleFor(AuthorFilterState f) => filterWorksHidden(
+      applyAuthorFilter(works, f, _matches),
+      libOf: (w) => workLibOf(w, fallback: cfg.lib));
+
+  List get _visibleWorks => _visibleFor(_filter);
 
   /// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
   ///
@@ -19428,9 +19334,7 @@ class _RecommendPageState extends State<RecommendPage> {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
     // 树里就没有媒体库节点。改为按全部已装载 meta 建树，没装载先装载。
-    if (metas.isEmpty) {
-      await _loadMeta();
-    }
+    if (metas.isEmpty || typesLoading) await _ensureMetadata();
     if (!mounted) return;
     // 汇总一次，四个维度与摘要共用（getter 每次调用都会重新汇总并排序）。
     final opts = _options;
@@ -19440,6 +19344,7 @@ class _RecommendPageState extends State<RecommendPage> {
     var roots = libTreeRootsWithFallback(metas.values);
     if (roots.isEmpty) {
       roots = await _fallbackBasicTree();
+      if (!mounted) return;
     }
     final res = await showAuthorFilterSheet(
       context: context,
@@ -19448,43 +19353,30 @@ class _RecommendPageState extends State<RecommendPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
-      // 0.9.419：这里此前写死 `const {}`，于是面板里每个单元库/基础库
-      // 都落进「未归属媒体库」——按媒体库分组等于没做。推荐页手里的 meta
-      // 本来就带整棵单元库树（`units` + `unitTree`），直接用它的归属表。
-      unitTopOf: meta?.unitToTopOf ?? const {},
-      basicUnitOf: meta?.basicToUnit ?? const {},
+      unitTopOf: unitToTopOfOf(metas.values),
+      basicUnitOf: basicToUnitOf(metas.values),
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
       treeRoots: roots,
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => works.where((w) => _matches(w, f)).length,
+      // 本批候选不代表全库，应用后才按所选连接补齐。
+      count: null,
     );
     if (res == null || !mounted) return;
-    setState(() => _filter = res);
-    savePageFilter('recommend', res);
-    // 换筛选后把可见条数补到上限（不够就继续拉下一批）。
-    unawaited(_fillVisibleToCap());
+    _applyFilter(res);
   }
 
-  bool _appendVisible(List target, List visible, Size size) {
+  bool _appendVisible(List target, List visible) {
     final seen = target.toSet();
-    final cap = _capOf(size);
+    final cap = _cap;
     final before = target.length;
-    final candidates = filterWorksHidden(_displayWorks(visible, size),
-        libOf: (w) => workLibOf(w, fallback: cfg.lib));
-    for (final w in candidates) {
+    for (final w in visible) {
       if (target.length >= cap) break;
       if (seen.add(w)) target.add(w);
     }
     return target.length > before;
   }
 
-  /// 列表和续播共用筛选后的数量上限。
-  List _displayWorks(List visible, Size size) {
-    final cap = _capOf(size);
-    if (visible.length <= cap) return visible;
-    return visible.take(cap).toList();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -19524,45 +19416,35 @@ class _RecommendPageState extends State<RecommendPage> {
                     filter: _filter,
                     loading: typesLoading,
                     onOpen: _openFilter,
-                    onClear: () {
-                      final empty = AuthorFilterState();
-                      setState(() => _filter = empty);
-                      savePageFilter('recommend', empty);
-                    },
+                    onClear: () => _applyFilter(AuthorFilterState()),
                     summary: _filter.isActive
                         ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
                         : null,
                   ),
                   // owner 2026-12-13：到上限就停，提示下拉刷新换一批。
-                  if (visible.length >= _capOf(MediaQuery.sizeOf(context)))
+                  if (visible.length >= _cap)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          '已达推荐上限（${_capOf(MediaQuery.sizeOf(context))} 个）· 下拉刷新换一批',
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.grey),
+                          '已达推荐上限（$_cap 个）· 下拉刷新换一批',
+                          style: TextStyle(fontSize: 11,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant),
                         ),
                       ),
                     ),
                   Expanded(
-                    child: works.isEmpty
-                        ? const Center(
-                            child: Text('暂无推荐',
-                                style: TextStyle(color: Colors.grey)))
-                        : visible.isEmpty
-                            ? const Center(
-                                child: Text('没有符合筛选条件的作品',
-                                    style: TextStyle(color: Colors.grey)))
-                            : RefreshIndicator(
+                    child: visible.isEmpty
+                        ? (_fill != null || loading)
+                            ? const LoadingView()
+                            : Center(child: Text(_filter.isActive
+                                ? '本批暂无符合条件的作品，请调整筛选或换一批'
+                                : '暂无推荐'))
+                        : RefreshIndicator(
                                 onRefresh: () => load(refresh: true),
-                                // 与作者页/基础库页/搜索页共用同一个作品卡组件；
-                                // 首屏数量：默认铺满一屏（最少 40），设置更大时按设置；
-                                // 滚到末尾后自动换 seed 续一批（A2 无限续播）。
                                 child: WorkGrid(
-                                  works: _displayWorks(
-                                      visible, MediaQuery.sizeOf(context)),
+                                  works: visible.take(_cap).toList(),
                                   lib: cfg.lib,
                                   onEndReached: () => _loadMore(),
                                   onNeedMoreWorks: (list) =>
@@ -19611,10 +19493,6 @@ class _SearchPageState extends State<SearchPage> {
   // 0.9.23：并行拉取进度（已载入 / 共几个基础库）
   int _loadedBasics = 0;
   int _totalBasics = 0;
-  // J11：搜索页同样支持作者筛选（与总览/排行/推荐共享同一份状态）
-  Map<String, Set<String>> authorTypes = {};
-  bool typesLoading = false;
-  String _typesForSel = '';
 
   @override
   void initState() {
@@ -19746,7 +19624,6 @@ class _SearchPageState extends State<SearchPage> {
       loading = false;
       _loadedBasics = _totalBasics;
     });
-    _ensureTypes();
   }
 
   /// 分页拉取一个基础库的全部作品（搜索用）。失败返回已取到的部分。
@@ -19832,28 +19709,7 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Future<void> _ensureTypes() async {
-    if (typesLoading) return;
-    if (_typesForSel == sel && authorTypes.isNotEmpty) return;
-    final targets = sel == 'all'
-        ? libs.map((e) => '${e['id']}').toList()
-        : [sel.isEmpty ? cfg.lib : sel];
-    if (targets.isEmpty) return;
-    setState(() => typesLoading = true);
-    // 每条库各自属于哪台连接：类型索引缓存与 kinds 都是按 (库, 连接) 存，
-    // 两台服务器各有 `lib-1` 时不能共用一份（同 `LibMeta` 的缓存键规则）。
-    final map = await loadAuthorTypes(targets, serverIdOf: cfg.serverIdFor);
-    if (!mounted) return;
-    setState(() {
-      authorTypes = map;
-      _typesForSel = sel;
-      typesLoading = false;
-    });
-  }
-
   Future<void> _openFilter() async {
-    await _ensureTypes();
-    if (!mounted) return;
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
@@ -19865,7 +19721,7 @@ class _SearchPageState extends State<SearchPage> {
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
       grades: AuthorGrade.gradesDescending,
-      treeRoots: libTreeRootsOf(metas.values),
+      treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) => all.where((e) => _matchesFilter(e, f)).length,
     );
@@ -19934,7 +19790,6 @@ class _SearchPageState extends State<SearchPage> {
         ),
         AuthorFilterBar(
           filter: _filter,
-          loading: typesLoading,
           onOpen: _openFilter,
           onClear: () {
                       final empty = AuthorFilterState();
@@ -20967,11 +20822,11 @@ class _AuthorPageState extends State<AuthorPage> {
     // 清掉本机覆盖，避免旧的手动头像继续遮住服务端新图。
     await AuthorAvatarStore.instance.forget(widget.name, uid: platformUid);
     if (!mounted) return;
+    setAuthorAvatarIndex(widget.name, r.path);
     authorAvatarRevision.value++;
     setState(() {
       if (r.path.isNotEmpty) av = r.path;
     });
-    setAuthorAvatarIndex(widget.name, r.path);
     _toast(r.message);
   }
 
@@ -21623,13 +21478,9 @@ class _AuthorPageState extends State<AuthorPage> {
     // → 页面 av → 兜底；这里却只用了 `effectiveAv`（手动 → 页面 av），
     // 漏了作者级索引那一档——索引里是新图时，放大看到的就是旧图。
     // 改为与卡片完全同一条解析链，取到的路径与库归属直接复用。
-    final raw = manualAvatarOrNull(widget.name) ?? '';
-    final indexAv = raw.isEmpty ? _authorAvatarOf(widget.name) : '';
     final picked = resolveAvatarSource(
-      manual: raw,
-      fallback: indexAv.isNotEmpty
-          ? indexAv
-          : pickAuthorAvatarPath(own: displayAv),
+      manual: '',
+      fallback: authorAvatarPathFor(widget.name, workAv: displayAv),
       fallbackLib: primaryLib,
     );
     final src = picked.path;
@@ -21646,7 +21497,9 @@ class _AuthorPageState extends State<AuthorPage> {
           child: Center(
             child: CachedNetworkImage(
               cacheManager: DiziCache.manager,
-              imageUrl: cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
+              imageUrl: withImageWidth(
+                  cfg.mediaUrl(src, lib: srcLib.isEmpty ? null : srcLib),
+                  kAvatarImageWidth),
               httpHeaders: cfg.headersFor(srcLib.isEmpty ? null : srcLib),
               fit: BoxFit.contain,
               // owner 2026-11-21：同上，去掉图片中央缓冲圈

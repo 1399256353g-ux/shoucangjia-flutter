@@ -20,19 +20,21 @@ void main() {
     expect(start, greaterThan(0));
     final body = main.substring(start, start + 1200);
     expect(body.contains('resolveAvatarSource('), isTrue);
-    expect(body.contains('_authorAvatarOf(widget.name)'), isTrue);
+    expect(body.contains('authorAvatarPathFor(widget.name, workAv: displayAv)'), isTrue);
+    expect(body.contains('kAvatarImageWidth'), isTrue);
     expect(body.contains('final src = effectiveAv;'), isFalse,
         reason: '只读 effectiveAv 会漏掉作者级索引，放大看到旧图');
   });
 
   test('基础库页用跨库作者索引兜底（本库两档为空时）', () {
     final b = _code('lib/basic_lib_page.dart');
-    expect(b.contains('avatarIndexOf'), isTrue);
+    expect(b.contains('widget.avatarRevision'), isTrue);
+    expect(b.contains('manualCleared: manualRaw'), isFalse);
     expect(b.contains('widget.avatarIndexOf?.call(name)'), isTrue);
     // 注入点必须在 main 的两个 BasicLibPage 构造处都接上。
     expect(
         main
-            .split('avatarIndexOf: _authorAvatarOf,')
+            .split('avatarIndexOf: authorAvatarPathFor,')
             .length -
             1,
         2);

@@ -45,14 +45,20 @@ void main() {
       final hit = src.indexOf('void _applyOrder(');
       expect(hit, greaterThan(0));
       final body = src.substring(hit, hit + 1600);
-      expect(body.contains('_query'), isTrue);
-      expect(body.contains('authorMatchesQuery('), isTrue,
+      // 搜索条件收在唯一判定 `_matchesAuthor` 里，_applyOrder 只消费它。
+      expect(body.contains('_matchesAuthor('), isTrue);
+      final mh = src.indexOf('bool _matchesAuthor(');
+      expect(mh, greaterThan(0));
+      final mb = src.substring(mh, mh + 1200);
+      expect(mb.contains('_query'), isTrue);
+      expect(mb.contains('authorMatchesQuery('), isTrue,
           reason: '匹配只能走 author_index 的唯一实现');
     });
 
     test('本页不得再写一套简单匹配（大小写/全角由唯一出口处理）', () {
-      final hit = src.indexOf('void _applyOrder(');
-      final body = src.substring(hit, hit + 1600);
+      final mh = src.indexOf('bool _matchesAuthor(');
+      expect(mh, greaterThan(0));
+      final body = src.substring(mh, mh + 1200);
       expect(body.contains('toLowerCase()'), isFalse);
       expect(body.contains('.contains('), isFalse,
           reason: '自己 contains 会绕开全角折叠与 @ 剥离');

@@ -31,7 +31,7 @@ void main() {
       'class AuthorGridCard');
 
   test('失败分支：有上次结果只挂 warn，不清列表', () {
-    final catchBlock = _body(page, '} catch (e) {', 'void _setPeriod');
+    final catchBlock = _body(page, '} catch (e) {', '_ownershipOf');
     expect(catchBlock.contains('if (rows.isNotEmpty)'), isTrue,
         reason: '失败时必须先区分「手里还有没有榜单」');
     expect(catchBlock.contains('（显示的是上次结果）'), isTrue,

@@ -156,7 +156,7 @@ void main() {
       final main = codeOf('lib/main.dart');
       expect(main.contains('统计来自本机'), isFalse);
       expect(main.contains('为本机统计'), isFalse);
-      expect(main.contains('统计来自服务端'), isTrue);
+      expect(main.contains('播放/访问/水滴来自服务端'), isTrue);
       expect(main.contains('来自服务端'), isTrue);
     });
   });

@@ -26,9 +26,12 @@ const String kFolderUnlockedPrefsKey = 'folder_unlocked_v1';
 /// 星标单元库 id 列表（保持标记顺序）。
 const String kStarredLibsPrefsKey = 'lib_tree_stars_v1';
 
+const String kCoverDirectoryKey = 'cover_directory_v1';
+
 /// 全部本机 UI 偏好键（新增键必须同时加进这里）。
 const List<String> kLocalPrefKeys = <String>[
   kHiddenWorksPrefsKey,
   kFolderUnlockedPrefsKey,
   kStarredLibsPrefsKey,
+  kCoverDirectoryKey,
 ];

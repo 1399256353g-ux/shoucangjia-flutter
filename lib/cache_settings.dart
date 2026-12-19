@@ -2,6 +2,9 @@
 //
 // 显示当前缓存目录/占用，允许调整上限（128–2048 MB）、自动清理开关与
 // 保留天数，并提供「立即清空」（二次确认，清完提示释放字节数）。
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/material.dart';
 
 import 'count_label.dart';
@@ -36,6 +39,21 @@ class _CacheSettingsPageState extends State<CacheSettingsPage> {
       usage = u;
       loading = false;
     });
+  }
+
+  Future<void> _chooseDirectory({bool reset = false}) async {
+    try {
+      final parent = reset ? null : await getDirectoryPath();
+      if (!mounted || (!reset && parent == null)) return;
+      await DiziCache.chooseWindowsRoot(parent);
+      if (!mounted) return;
+      setState(() {});
+      showToast(this, '缓存位置已保存，重启后生效');
+    } on FormatException {
+      if (mounted) showToast(this, '请选择系统盘和现有缓存目录以外的本地文件夹', bad: true);
+    } on FileSystemException {
+      if (mounted) showToast(this, '无法保存缓存位置，请检查磁盘和写入权限', bad: true);
+    }
   }
 
   Future<void> _clear() async {
@@ -79,6 +97,20 @@ class _CacheSettingsPageState extends State<CacheSettingsPage> {
           subtitle: SelectableText(dir,
               style: const TextStyle(fontSize: 12)),
         ),
+        if (Platform.isWindows)
+          ListTile(
+            leading: const Icon(Icons.drive_file_move_outline),
+            title: const Text('更改缓存位置'),
+            subtitle: Text(DiziCache.nextRoot == DiziCache.rootDir
+                ? '将在所选文件夹中新建专用目录，重启后生效，旧缓存保留'
+                : '下次启动尝试使用 ${DiziCache.nextRoot}，旧缓存保留'),
+            onTap: _chooseDirectory,
+            trailing: DiziCache.nextRoot == kWindowsCacheDir
+                ? null
+                : TextButton(
+                    onPressed: () => _chooseDirectory(reset: true),
+                    child: const Text('恢复默认')),
+          ),
         ListTile(
           leading: const Icon(Icons.data_usage),
           title: const Text('当前占用'),

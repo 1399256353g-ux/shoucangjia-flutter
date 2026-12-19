@@ -89,16 +89,22 @@ class DiziPageScrollPhysics extends ScrollPhysics {
   const DiziPageScrollPhysics({
     super.parent,
     this.fromPage = 0,
+    this.dragOrigin,
   });
 
   /// Q：拖动开始时的整页位置（播放器当前索引），用于方向与阈值判定。
   final double fromPage;
+
+  /// ScrollPosition 可跨重建复用物理对象，松手时读取本次拖动起点。
+  /// 非手势跳转没有起点，不再按单页阈值拉回。
+  final double? Function()? dragOrigin;
 
   @override
   DiziPageScrollPhysics applyTo(ScrollPhysics? ancestor) {
     return DiziPageScrollPhysics(
       parent: buildParent(ancestor),
       fromPage: fromPage,
+      dragOrigin: dragOrigin,
     );
   }
 
@@ -122,9 +128,11 @@ class DiziPageScrollPhysics extends ScrollPhysics {
     if (position.viewportDimension <= 0) return null;
     final page = _page(position);
     final maxPage = position.maxScrollExtent / position.viewportDimension;
+    final origin = dragOrigin == null ? fromPage : dragOrigin!();
+    if (origin == null) return super.createBallisticSimulation(position, velocity);
     final target = pageSwipeTarget(
       page: page,
-      fromPage: fromPage,
+      fromPage: origin,
       velocity: velocity,
       maxPage: maxPage < 0 ? 0 : maxPage,
     );

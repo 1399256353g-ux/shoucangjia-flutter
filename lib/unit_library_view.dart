@@ -274,6 +274,24 @@ String hostLabelOf(String serverBase) {
     return raw;
   }
 }
+/// 本机明确恢复自动时，跳过该节点的旧指针，继续查找下级。
+String unitManualCoverUrl(UnitLibrary unit, {
+  String Function(String path, String? libId)? route,
+  bool ignoreSelf = false,
+}) {
+  final hit = unit.manualCoverSource(
+    localOf: (u) => ignoreSelf && identical(u, unit) ? '' : UnitCoverStore.rawOf(
+        UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)),
+  );
+  if (hit == null) return '';
+  if (hit.local) return hit.path;
+  final source = hit.owner.node.serverBase.trim();
+  final base = source.isEmpty ? unit.node.serverBase.trim() : source;
+  return manualCoverUrl(hit.path, build: (path, libId) => base.isEmpty
+      ? (route?.call(path, libId) ?? '')
+      : '${baseForJoin(base)}$path');
+}
+
 
 /// 单元库封面 URL（优先级高 → 低）：
 ///  1. 调用方解析好的 [customUrl]（主页/单元库页的完整封面链）；
@@ -299,24 +317,8 @@ String unitCoverUrl(
   // 0.9.35：owner 手动设的单元库封面（服务端 `cover.u`）。
   // 解析（trim / 确认媒体路径 / 取库段）只有 `lib_cover.manualCoverUrl` 一处；
   // 本函数只负责拿所在连接拼绝对地址。
-  if (!ignoreManual) {
-    // owner 2026-11-26：自动封面必须能取到**下级单元库**设过的手动封面。
-    //
-    // 此前这里只看 `unit.node.coverUrl`（自己），所以「下级设了手动封面、
-    // 上级选自动」时上级显示一张无关作品图或空白。现在先自己、再按树序
-    // 找第一个设过手动封面的下级；跨连接时用该节点自己的 base 拼地址。
-    final owner = unit.firstManualCoverUnit;
-    if (owner != null) {
-      final base = owner.node.serverBase.trim().isNotEmpty
-          ? owner.node.serverBase.trim()
-          : unit.node.serverBase.trim();
-      if (base.isNotEmpty) {
-        final manual = manualCoverUrl(owner.node.coverUrl,
-            build: (path, _) => '${baseForJoin(base)}$path');
-        if (manual.isNotEmpty) return manual;
-      }
-    }
-  }
+  final manual = unitManualCoverUrl(unit, ignoreSelf: ignoreManual);
+  if (manual.isNotEmpty) return manual;
   final top = topPlayedInUnit(unit);
   // owner 2026-12-08：「卡片封面改手动后，上级卡片如果正好自动取的是该改动
   // 下级卡片的封面则不更新，还是原先的自动封面」。
@@ -326,18 +328,15 @@ String unitCoverUrl(
   // 是因为它已落盘，只是自动链没去查。
   // 现在：自动链选中的那个基础库若有手动封面（本机意见优先，其次服务端
   // `_cover/` 版本），上级就用它——正是「上级正好取的是那个下级」的情形。
-  if (!ignoreManual) {
-    final tb = top?.basic;
-    if (tb != null) {
-      final local = UnitCoverStore.rawOf(
-          UnitCoverStore.basicKey(tb.id, serverId: tb.serverId));
-      if (local != null) {
-        // 空串＝该基础库被显式设成「恢复自动」，不覆盖上级的自动链。
-        if (local.isNotEmpty) return local;
-      } else if (tb.coverVersion.trim().isNotEmpty) {
-        final url = basicCoverUrl(tb);
-        if (url.isNotEmpty) return url;
-      }
+  final tb = top?.basic;
+  if (tb != null) {
+    final local = UnitCoverStore.rawOf(
+        UnitCoverStore.basicKey(tb.id, serverId: tb.serverId));
+    if (local != null) {
+      if (local.isNotEmpty) return local;
+    } else if (tb.coverVersion.trim().isNotEmpty) {
+      final url = basicCoverUrl(tb);
+      if (url.isNotEmpty) return url;
     }
   }
   final hit = resolveUnitCover(

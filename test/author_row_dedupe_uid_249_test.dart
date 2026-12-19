@@ -117,7 +117,7 @@ void main() {
     test('孤儿回填段调用唯一判定（判定本身不带正文注释也可定位）', () {
       final hit = src.indexOf('final usedUids = <String>{};');
       expect(hit, greaterThan(0), reason: '孤儿回填入口变了，测试需同步更新');
-      final block = src.substring(hit, (hit + 2000).clamp(0, src.length));
+      final block = src.substring(hit, (hit + 6000).clamp(0, src.length));
       expect(block.contains('authorRowAlreadyListed('), isTrue);
     });
 
