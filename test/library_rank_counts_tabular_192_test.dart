@@ -59,13 +59,11 @@ void main() {
       expect(out.color, Colors.grey);
     });
 
-    test('文案一字未动', () {
+    test('参与数、不可用库与累计口径准确', () {
       final around = window(src, hit);
-      expect(around.contains('个库参与'), isTrue);
-      expect(around.contains('已跳过 \$skippedShown 个离线库'), isTrue);
-      expect(around.contains('统计来自服务端'), isTrue);
-      expect(around.contains('（当前为服务端全量口径）'), isTrue,
-          reason: '文案被改动了，本批只允许改字体特性');
+      expect(around, contains('个库参与'));
+      expect(around, contains('个不可用库'));
+      expect(around, contains('服务端累计统计'));
     });
 
     test('本行不得再手写 fontFeatures（只走唯一出口）', () {

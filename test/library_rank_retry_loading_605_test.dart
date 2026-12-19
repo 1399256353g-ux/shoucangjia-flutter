@@ -65,7 +65,7 @@ void main() {
 
   test('成功分支沿用同一处 setState 收尾（rows/skipped/loading）', () {
     final loadStart = body.indexOf('Future<void> load() async {');
-    final loadEnd = body.indexOf('void _setPeriod(', loadStart);
+    final loadEnd = body.indexOf('List<LibraryRankRow> get _filteredRows', loadStart);
     expect(loadEnd, greaterThan(loadStart));
     final load = body.substring(loadStart, loadEnd);
     expect(load.contains('rows = ranked'), isTrue);

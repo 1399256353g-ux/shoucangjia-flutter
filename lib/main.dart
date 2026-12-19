@@ -9184,12 +9184,7 @@ class RankPage extends StatefulWidget {
   State<RankPage> createState() => _RankPageState();
 }
 
-/// 两个榜单（作者排行榜、各库排行）共用的周期档。
-///
-/// owner 2026-11-27：「各个地方都要适应多媒体库管理的啊」。同一个「排行榜」
-/// 入口下的两页，切换周期的那一排 chip 不该一页有一页没有——此前只有作者榜
-/// 有周期，从排行榜点进「各库排行」后周期整排消失，同一场景两套控件。
-/// 文字只在这里写一份。
+/// 作者排行接口支持的周期。
 const Map<String, String> kRankPeriods = <String, String>{
   'week': '周榜',
   'month': '月榜',
@@ -9197,40 +9192,10 @@ const Map<String, String> kRankPeriods = <String, String>{
   'all': '总榜',
 };
 
-/// 周期 chip 的唯一构造出口：两个榜单共用。
-///
-/// 各库榜的统计（`/api/author_stats.json`）目前不随周期变化，但周期是**榜单
-/// 口径**的名字：名字下面写着「周榜」，数字就必须是周榜的，所以脚注里写明
-/// 「当前为服务端全量口径」。哪一天服务端开了周期维度，这一处直接生效。
-class RankPeriodBar extends StatelessWidget {
-  final String period;
-  final ValueChanged<String> onChanged;
-  const RankPeriodBar({super.key, required this.period, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return HorizontalChipBar(
-      children: [
-        for (final p in kRankPeriods.entries)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(p.value),
-              selected: period == p.key,
-              onSelected: (_) {
-                if (period == p.key) return;
-                onChanged(p.key);
-              },
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 class _RankPageState extends State<RankPage> {
   /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
   AuthorFilterState _filter = AuthorFilterState();
+  int _request = 0;
   String period = 'week';
   String metric = 'play';
   String sel = '';
@@ -9320,6 +9285,7 @@ class _RankPageState extends State<RankPage> {
       _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
+    final request = ++_request;
     if (mounted) {
       setState(() {
         err = null;
@@ -9342,7 +9308,7 @@ class _RankPageState extends State<RankPage> {
       throwIfHttpFailed(r.statusCode);
       final j = jsonOf(r);
       await _ensureMeta(cfg.lib);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       final list = listOf(j is Map ? j['authors'] : null);
       setState(() {
         rows = list;
@@ -9350,7 +9316,7 @@ class _RankPageState extends State<RankPage> {
       });
       _prefetchRankAvatars();
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(() {
           // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
           // 列表与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同口径）。
@@ -9570,6 +9536,7 @@ class _RankPageState extends State<RankPage> {
                   label: Text(p.value),
                   selected: period == p.key,
                   onSelected: (_) {
+                    if (period == p.key) return;
                     setState(() {
                       period = p.key;
                       loading = true;
@@ -9737,12 +9704,7 @@ class LibraryRankPage extends StatefulWidget {
 }
 
 class _LibraryRankPageState extends State<LibraryRankPage> {
-  /// 榜单周期。与作者榜共用 [kRankPeriods] 的文字。
-  ///
-  /// 此前这一页没有周期：从「排行榜」点进来，周期那排 chip 整排消失，
-  /// 同一件「看排行」的事在两个页面是两套控件。周期是**榜单口径**的名字，
-  /// 显示在哪一份数据上就必须和哪一份数据同口径。
-  String period = 'week';
+  int _request = 0;
   String metric = 'play';
   List<LibraryRankRow> rows = [];
   int skipped = 0;
@@ -9766,17 +9728,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 词条文字与网络设置页的「默认」是同一个意思。
   String defaultId = '';
 
-  /// 层级筛选（owner 2026-12-08：「还有加个不同类型库排行的筛选项」）。
-  /// 空串＝不筛；两个下拉互斥（选单元库会收敛到它所属媒体库）。
-  String filterTop = '';
-  String filterUnit = '';
-
   /// 结构树（`/api/nodes`）来源：库排行的目录树筛选要用它。
   LibMeta? _libMeta;
 
   /// 库排行的筛选：与作者/推荐/搜索同一份状态结构。
   AuthorFilterState _libFilter = AuthorFilterState();
-  String filterBasic = '';
 
   /// 基础库 id → 归属（媒体库/单元库）。`load()` 按 `path` 前缀算出。
   Map<String, ({String unitId, String unitName, String topId, String topName})>
@@ -9799,6 +9755,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   }
 
   Future<void> load() async {
+    final request = ++_request;
     if (mounted) {
       setState(() {
         err = null;
@@ -9814,6 +9771,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       final r = await http
           .get(cfg.u(cacheBusted('/api/libraries.json')), headers: cfg.headers)
           .timeout(kTimeoutReadSlow);
+      if (!mounted || request != _request) return;
       throwIfHttpFailed(r.statusCode);
       final j = jsonMapOf(r);
       // owner 2026-12-07/08：「库排行里面空的」。
@@ -9862,6 +9820,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
           }
         },
       );
+      if (!mounted || request != _request) return;
       for (var i = 0; i < want.length; i++) {
         final st = pages[i];
         if (st == null) {
@@ -9898,7 +9857,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         loading = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(() {
           // 手里还有上次榜单：只挂 warn 横幅，不清 rows、不置 err，
           // 列表与滚动位置原地保留（与 LibraryPage 同一口径）。
@@ -9912,18 +9871,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       }
     }
   }
-
-
-  /// 换周期：行数据与周期同口径，必须重新取数（指标切换只重排，不重取）。
-  void _setPeriod(String p) {
-    if (period == p) return;
-    setState(() {
-      period = p;
-      loading = true;
-    });
-    load();
-  }
-
   /// 从 `/api/libraries.json` 算出「基础库 → 单元库 → 媒体库」。
   ///
   /// 只用路径前缀（结构事实），不看目录名文本：
@@ -9990,18 +9937,10 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
   /// 10 个离线库」，那 10 个可能全在别的库下。离线库不在 `rows` 里，
   /// 只能靠 `offlineIds` + `ownership` 按同一筛选条件重新计数。
   int get _shownSkipped {
-    if (filterUnit.isEmpty && filterTop.isEmpty) return skipped;
-    var n = 0;
-    for (final id in offlineIds) {
-      final own = ownership[id];
-      if (own == null) continue;
-      if (filterUnit.isNotEmpty
-          ? own.unitId == filterUnit
-          : own.topId == filterTop) {
-        n++;
-      }
-    }
-    return n;
+    if (!_libFilter.isActive) return skipped;
+    return offlineIds.where((id) => matchesRankScope(
+        id, ownership[id]?.unitId ?? '',
+        basics: _libFilter.basics, units: _libFilter.units)).length;
   }
 
   /// 打开某一行对应的**基础库**页面（作品列表）。
@@ -10009,7 +9948,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     final raw = _rawBasics[r.id];
     if (raw == null) {
       // 没有原始条目就不猜：给出明确提示，而不是跳去一个不相干的页面。
-      showToast(this, '未取到这个库的入口信息，请下拉刷新');
+      showToast(this, '未取到这个库的入口信息，请点击右上角刷新');
       return;
     }
     final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
@@ -10043,24 +9982,11 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     ));
   }
 
-  /// 筛选：目录树样式（媒体库 → 单元库 → 基础库）。
-  ///
-  /// owner 2026-12-10：「库排行里面媒体库下拉选项那些不是媒体库啊」
-  /// 「筛选也做成目录树样式的」。
-  /// 之前把 `bigLibraries`（其实是单元库）标成了「媒体库」，层级就错了。
-  /// 现在按真实结构：媒体库＝库根，下面单元库，再下面基础库。
-  String get _mediaName {
-    final segs = _libRoot.split('/').where((e) => e.isNotEmpty).toList();
-    return segs.isEmpty ? '媒体库' : segs.last;
-  }
-
-
-
   String get _filterSummary {
     if (_libFilter.basics.isNotEmpty) {
       return '已筛选 ${_libFilter.basics.length} 个基础库';
     }
-    return '全部（$_mediaName）';
+    return '已筛选 ${_libFilter.units.length} 个单元库';
   }
 
 
@@ -10105,10 +10031,6 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         const HomeAction(),
       ]),
       body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: RankPeriodBar(period: period, onChanged: _setPeriod),
-        ),
         HorizontalChipBar(
           children: [
             ChoiceChip(
@@ -10174,14 +10096,8 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
             Expanded(
                 child: Text(
                     '${shown.length} 个库参与'
-                    '${skippedShown > 0 ? ' · 已跳过 $skippedShown 个离线库' : ''}'
-                    // 数字来自服务端 `/api/author_stats.json`，不是这台设备。
-                    // 写「本机」会让用户以为统计只算当前手机/电脑上的播放，
-                    // 换个设备看同一份榜单还会怀疑数据不一致。
-                    ' · 统计来自服务端'
-                    // 周期条不再只是装饰：服务端统计目前是全量口径，就必须
-                    // 在这一行说清，不能让用户以为「周榜」的数字只算这一周。
-                    ' · ${kRankPeriods[period]}（当前为服务端全量口径）',
+                    '${skippedShown > 0 ? ' · 跳过 $skippedShown 个不可用库' : ''}'
+                    ' · 服务端累计统计',
                     // L14 第三十出口：`N 个库参与[ · 已跳过 M 个离线库]`。
                     // 拉取榜单、库上线/离线都会重写这一行：`9→10` 个库、
                     // `9→10` 个离线库位数一变，紧跟的中文起点就横挪；
@@ -10199,16 +10115,17 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
               : err != null && rows.isEmpty
                   ? LoadErrorView.loadFailed(err!, onRetry: load)
                   : shown.isEmpty
-                      ? const Center(
-                          child: Text('暂无可参与排行的库',
-                              style:
-                                  kHintTextStyle))
+                      ? Center(child: Text(
+                          _libFilter.isActive ? '筛选范围内暂无可用统计' : '暂无可参与排行的库',
+                          style: kHintTextStyle))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                           itemCount: shown.length,
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (_, i) {
-                            final r = shown[i];
+                            final r = shown[i].withRank(i + 1);
+                            final path = [r.topName, r.unitName]
+                                .where((part) => part.isNotEmpty).join(' › ');
                             final score = metric == 'drop' ? r.drops : r.plays;
                             return ListTile(
                               contentPadding:
@@ -10227,31 +10144,41 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                                         fontWeight: FontWeight.bold,
                                         color: rankColorFor(context, i)))),
                               ),
-                              title: Row(children: [
-                                Flexible(
-                                  // 序号跟随「省略序号」设置（与卡片/标题同一出口）。
-                                  child: Text(libEntryTitle(r.id, r.name),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600)),
-                                ),
-                                if (r.isDefault)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                        color: Colors.lightBlueAccent
-                                            .withValues(alpha: 0.18),
-                                        borderRadius: BorderRadius.circular(4)),
-                                    child: const Text('默认',
-                                        style: TextStyle(
-                                            fontSize: 9,
-                                            color: Colors.lightBlueAccent)),
-                                  ),
-                              ]),
+                              title: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (path.isNotEmpty)
+                                    Text(path, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                                  Row(children: [
+                                    Flexible(
+                                      // 序号跟随「省略序号」设置（与卡片/标题同一出口）。
+                                      child: Text(libEntryTitle(r.id, r.name),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600)),
+                                    ),
+                                    if (r.isDefault)
+                                      Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                            color: Colors.lightBlueAccent
+                                                .withValues(alpha: 0.18),
+                                            borderRadius: BorderRadius.circular(4)),
+                                        child: const Text('默认',
+                                            style: TextStyle(
+                                                fontSize: 9,
+                                                color: Colors.lightBlueAccent)),
+                                      ),
+                                      ]),
+                                ],
+                              ),
                               // 类型在前、数字在后；两项顺序不随指标变
                               // （此前播放量榜是「N 播放」、水滴榜是「播放 N」，
                               // 同一个数字切一次指标就换位置）。
