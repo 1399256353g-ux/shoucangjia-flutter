@@ -22115,9 +22115,10 @@ class _AuthorPageState extends State<AuthorPage> {
                   color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   child: SafeArea(
                     top: false,
+                    bottom: false,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
+                          horizontal: 8),
                       child: Row(children: [
                         // L14 第十一个出口：这条批量操作条上的两个计数（已选 /
                         // 共 N 个）每点一次卡片就重写一次，且右边的「全选 /
@@ -22134,11 +22135,17 @@ class _AuthorPageState extends State<AuthorPage> {
                             _visibleIds.isEmpty
                                 ? ''
                                 : '共 ${formatCount(_visibleIds.length)} 个',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: withTabularNumerals(const TextStyle(
                                 fontSize: 11, color: Colors.grey)),
                           ),
                         ),
                         TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed:
                                 _visibleIds.isEmpty ? null : _toggleSelectAll,
                             icon: const Icon(Icons.select_all, size: 16),
@@ -22148,6 +22155,10 @@ class _AuthorPageState extends State<AuthorPage> {
                                     : '全选',
                                 style: const TextStyle(fontSize: 12))),
                         TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed:
                                 (_batchBusy || !canBatchDelete(selectedWorks))
                                     ? null

@@ -1699,12 +1699,17 @@ class _BasicLibPageState extends State<BasicLibPage>
     final Set<String> selNow = manageAuthors ? selectedAuthors : selectedIds;
     final allSel = visibleIds.isNotEmpty && visibleIds.every(selNow.contains);
     final cs = Theme.of(context).colorScheme;
+    final buttonStyle = TextButton.styleFrom(
+      minimumSize: const Size(48, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+    );
     return Material(
       color: cs.surfaceContainerHighest,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Row(children: [
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-dim-works'),
             // 维度由标签页决定（见 `manageAuthors`），这里只切页 + 清掉
             // 另一维的选中集合；切页后管理条与卡片自动同维。
@@ -1721,6 +1726,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                         manageAuthors ? FontWeight.normal : FontWeight.bold)),
           ),
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-dim-authors'),
             onPressed: manageAuthors
                 ? null
@@ -1741,10 +1747,13 @@ class _BasicLibPageState extends State<BasicLibPage>
           const SizedBox(width: 6),
           Expanded(
             child: Text('共 ${formatCount(totalNow)} 个',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: withTabularNumerals(
                     const TextStyle(fontSize: 11, color: Colors.grey))),
           ),
           TextButton(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-select-all'),
             onPressed: () => setState(() {
               // 两个维度同一件事：可见集合全选 / 全不选。
@@ -1758,6 +1767,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                 style: const TextStyle(fontSize: 12)),
           ),
           TextButton.icon(
+            style: buttonStyle,
             key: const ValueKey('basic-manage-delete'),
             onPressed: (batchBusy || n == 0) ? null : _deleteSelected,
             icon: const Icon(Icons.delete_outline, size: 16, color: kStatusBad),
