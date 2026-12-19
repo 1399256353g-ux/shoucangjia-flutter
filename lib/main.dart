@@ -65,7 +65,6 @@ import 'media_path.dart';
 import 'media_resize.dart';
 import 'player_image.dart';
 import 'rel_path.dart';
-import 'recommend_grid.dart';
 import 'horizontal_chip_bar.dart';
 import 'cache_settings.dart';
 import 'app_settings.dart';
@@ -1114,13 +1113,13 @@ class LibMeta {
     return basicIdForMedia(allBasics, mediaPath);
   }
 
-  /// 按基础库 id 取词条（搜索结果直接带 `_bid`，无需按路径反查）。
-  BasicLib? basicById(String id) {
-    for (final b in [...basics, ...allBasics]) {
-      if (b.id == id) return b;
-    }
-    return null;
-  }
+  // 元数据是不可变快照。保留原先当前库优先、同号取第一条的语义。
+  late final Map<String, BasicLib> _basicIndex = {
+    for (final b in allBasics.reversed) b.id: b,
+    for (final b in basics.reversed) b.id: b,
+  };
+
+  BasicLib? basicById(String id) => _basicIndex[id];
 
   /// 一条作品/作者条目 → （基础库 id, 单元库 id），**唯一归属链**。
   ///
@@ -18981,7 +18980,6 @@ class _RecommendPageState extends State<RecommendPage> {
   /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
   AuthorFilterState _filter = AuthorFilterState();
   List works = [];
-  List<Map<String, dynamic>> libs = [];
   final Map<String, LibMeta> metas = {};
   bool loading = true;
   String? err;
@@ -18994,39 +18992,60 @@ class _RecommendPageState extends State<RecommendPage> {
   String? warn;
   int batch = 0;
   // A2：无限续播状态。失败静默；空结果/连续重复则停止继续请求。
-  bool _loadingMore = false;
+  Future<void>? _fill;
+  Future<void>? _metadata;
   bool _moreExhausted = false;
   int _moreSeq = 0;
   final Set<int> _usedSeeds = {};
-  // J11：推荐页支持作者筛选（与总览/排行/搜索共享状态）
-  LibMeta? meta;
   bool typesLoading = false;
   final Map<String, int> _authorCount = {};
 
   @override
   void initState() {
     super.initState();
-    loadPageFilter('recommend').then((v) {
-      if (!mounted) return;
-      setState(() => _filter = v);
-      if (!loading && v.isActive) unawaited(_fillVisibleToCap());
-    });
+    hiddenWorks.addListener(_hiddenChanged);
+    unawaited(_restoreAndLoad());
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:recommend');
     });
-    load(refresh: false);
   }
 
   @override
   void dispose() {
+    hiddenWorks.removeListener(_hiddenChanged);
     super.dispose();
   }
 
+  Future<void> _restoreAndLoad() async {
+    final saved = await loadPageFilter('recommend');
+    if (!mounted) return;
+    _filter = saved;
+    await load(refresh: false);
+  }
+
+  void _hiddenChanged() {
+    setState(() {});
+    unawaited(_fillVisibleToCap());
+  }
+
+  void _applyFilter(AuthorFilterState next) {
+    setState(() {
+      _filter = next;
+      ++batch;
+      _fill = null;
+      loading = false;
+      warn = null;
+      _moreExhausted = false;
+    });
+    unawaited(savePageFilter('recommend', next));
+    unawaited(_fillVisibleToCap());
+  }
 
   Future<void> load({required bool refresh}) async {
     if (refresh && loading) return;
     if (refresh) batch++;
+    final requestBatch = batch;
     final seed = DateTime.now().millisecondsSinceEpoch ~/ 1000 + batch * 7919;
     setState(() {
       loading = true;
@@ -19035,33 +19054,15 @@ class _RecommendPageState extends State<RecommendPage> {
     });
     _moreExhausted = false;
     _moreSeq = 0;
-    _loadingMore = false;
+    _fill = null;
     _usedSeeds
       ..clear()
       ..add(seed);
     try {
-      // 推荐改为跨全部已注册库：每个库取一批，按库轮转合并，
-      // 避免默认库（抖音收藏）独占整个页面。
-      if (libs.isEmpty) {
-        try {
-          final lr = await http
-              .get(cfg.u('/api/libraries'), headers: cfg.headers)
-              .timeout(kTimeoutReadSlow);
-          if (lr.statusCode == 200) {
-            final lj = jsonOf(lr);
-            if (lj is Map && lj['libraries'] is List) {
-              libs = librariesWithDisplayNames(mapsOf(lj['libraries'])
-                  .where((e) => '${e['id'] ?? ''}'.isNotEmpty)
-                  .toList());
-            }
-          }
-        } catch (_) {}
-      }
-      // 0.9.8：推荐改为全部基础库池（服务端 lib=all，约 1.1 万作品，60s 缓存）。
-      // 每条作品带 `_lib`（所属基础库），播放/词条按基础库路由。
-      // 有范围筛选时先多取（筛完仍要够数量），无筛选按设置数量取。
+      final metadata = _ensureMetadata();
       final merged = await _fetchPage(seed, _fetchCount);
-      if (!mounted) return;
+      if (_filter.isActive) await metadata;
+      if (!mounted || requestBatch != batch) return;
       setState(() {
         works = mergeRecommendPages(const [], merged);
         _authorCount.clear();
@@ -19073,12 +19074,9 @@ class _RecommendPageState extends State<RecommendPage> {
         }
         loading = false;
       });
-      _loadMeta();
-      // 筛选激活且可见条数不足上限时，自动续拉到满（否则用户看到的是
-      // 「筛完只剩 20 条」，还得手动滑到底才会再拉）。
-      if (_filter.isActive) unawaited(_fillVisibleToCap());
+      unawaited(_fillVisibleToCap());
     } catch (e) {
-      if (mounted) {
+      if (mounted && requestBatch == batch) {
         setState(() {
           // 手里还有上次推荐：只挂 warn 横幅，不清 works、不置 err，
           // 卡片与滚动位置原地保留（与 LibraryPage / LibraryRankPage 同一口径）。
@@ -19093,68 +19091,83 @@ class _RecommendPageState extends State<RecommendPage> {
     }
   }
 
-  /// 本次请求数量：筛选时多取（筛完仍要够数），否则用设置值（0/空 = 40）。
+  /// 有筛选时扩大候选池，展示上限仍由用户设置决定。
   int get _fetchCount =>
       _filter.isActive ? 600 : RecommendCountSettings.value;
 
   Future<List<Map<String, dynamic>>> _fetchPage(int seed, int n) async {
-    // 推荐池是 `lib=all`（激活连接），鉴权也必须取激活连接那份。
+    final routes = <String, String>{
+      for (final id in _filter.basics) cfg.baseFor(id): id,
+    };
+    if (routes.isEmpty) routes[cfg.base] = cfg.lib;
+    final pages = await mapConcurrent<String, List<Map<String, dynamic>>>(
+        routes.values.toList(), 4, (lib) async {
+      final base = _filter.basics.isEmpty ? cfg.base : cfg.baseFor(lib);
+      if (base == cfg.base) return _activePage(seed, n);
+      final path = '/api/recommend?n=$n&seed=$seed';
+      final r = await http
+          .get(Uri.parse(libApiUrl(base, path, 'all')), headers: cfg.headersFor(lib))
+          .timeout(kTimeoutReadHeavy);
+      return _decodePage(r, n, base);
+    });
+    return [for (final page in pages) ...page];
+  }
+
+  Future<List<Map<String, dynamic>>> _activePage(int seed, int n) async {
+    final base = cfg.base;
     final scope = cfg.aggregate('/api/recommend?n=$n&seed=$seed');
     final r = await http
         .get(scope.uri, headers: scope.headers)
         .timeout(kTimeoutReadHeavy);
+    return _decodePage(r, n, base);
+  }
+
+  List<Map<String, dynamic>> _decodePage(http.Response r, int n, String base) {
     throwIfHttpFailed(r.statusCode);
     final j = jsonOf(r);
     final out = <Map<String, dynamic>>[];
     for (final w in listOf(j is Map ? j['works'] : null)) {
       if (w is! Map) continue;
       final m = Map<String, dynamic>.from(w);
-      out.add(withWorkLib(m, workLibOf(m, fallback: cfg.lib)));
+      final bid = '${m['_bid'] ?? ''}'.trim();
+      final lib = workLibOf(m, fallback: bid.isEmpty ? cfg.lib : bid);
+      // 避免把其他连接的同号作品交给错误的媒体路由。
+      if (cfg.baseFor(lib) != base) continue;
+      out.add(withWorkLib(m, lib));
       if (out.length >= n) break;
     }
     return out;
   }
 
-  /// A2：列表到底后换新 seed 拉一批并追加（按 id 去重，保持原顺序）。
-  ///
-  /// [target] 是播放器手里的列表实例（可能不是 [works]），追加后播放器
-  /// 可以直接继续连播。失败静默返回 false，不打断播放。
-  /// 推荐上限：设置值，且不少于一屏能铺满的数量（否则首屏就空了）。
-  int _capOf(Size size) {
-    final fill = recommendVisibleCount(size);
-    final want = RecommendCountSettings.value;
-    return want > fill ? want : fill;
-  }
+  int get _cap => RecommendCountSettings.value;
 
-  /// 可见条数不足上限时连续续拉，直到够数或服务端没货。
-  ///
-  /// 只在筛选激活时调用：未筛选时首屏一批就够铺满，滚动时按需续拉即可。
-  Future<void> _fillVisibleToCap() async {
-    final cap = _capOf(MediaQuery.sizeOf(context));
-    var guard = 0;
-    while (mounted && !_moreExhausted && _visibleWorks.length < cap) {
-      if (guard++ >= 20) break;
-      final ok = await _loadMore();
-      if (!ok) break;
+  Future<void> _ensureMetadata() =>
+      _metadata ??= _loadMeta().whenComplete(() {
+        _metadata = null;
+      });
+
+  Future<void> _fillVisibleToCap() {
+    if (loading || _moreExhausted || _visibleWorks.length >= _cap) {
+      return Future<void>.value();
     }
+    final generation = batch;
+    return _fill ??= _collect(generation).whenComplete(() {
+      if (mounted && generation == batch) setState(() => _fill = null);
+    });
   }
 
   Future<bool> _loadMore({List? target}) async {
     if (!mounted || loading) return false;
-    final requestBatch = batch;
-    final size = MediaQuery.sizeOf(context);
-    final visible = _visibleWorks;
-    // 网格可能已在后台补齐。先同步播放器缺少的可见作品，再判断上限。
-    if (target != null && _appendVisible(target, visible, size)) return true;
-    if (_loadingMore || _moreExhausted) return false;
-    // owner 2026-12-15：「筛选后拉不满 80 个」——上限此前比的是**拉到的
-    // 原始条数**（80），其中被筛掉的其他库作品也占名额，剩下的可见条数
-    // 自然到不了 80。改为比**筛选后的可见条数**：不够就继续拉下一批。
-    if (visible.length >= _capOf(size)) {
-      return false;
-    }
-    _loadingMore = true;
-    try {
+    final generation = batch;
+    if (target != null && _appendVisible(target, _visibleWorks)) return true;
+    await _fillVisibleToCap();
+    if (!mounted || generation != batch || target == null) return false;
+    return _appendVisible(target, _visibleWorks);
+  }
+
+  Future<void> _collect(int requestBatch) async {
+    // 沿用原有批次预算，网格与播放器等待同一次补齐。
+    for (var pageIndex = 0; pageIndex < 20; pageIndex++) {
       final n = _fetchCount;
       for (var attempt = 0; attempt < 3; attempt++) {
         final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -19165,15 +19178,22 @@ class _RecommendPageState extends State<RecommendPage> {
         try {
           page = await _fetchPage(seed, n);
         } catch (_) {
-          return false; // 失败静默：保留现有列表，下次滚动可再试
+          if (mounted && requestBatch == batch) {
+            setState(() => warn = '暂时无法补充推荐，请下拉刷新或换一批');
+          }
+          return;
         }
-        if (!mounted || requestBatch != batch) return false;
+        if (!mounted || requestBatch != batch) return;
         if (page.isEmpty) {
           _moreExhausted = true;
-          return false;
+          return;
         }
         final merged = mergeRecommendPages(works, page);
-        if (merged.length == works.length) continue; // 整批重复，换 seed 重试
+        if (merged.length == works.length) {
+          if (attempt < 2) continue;
+          _moreExhausted = true;
+          return;
+        }
         setState(() {
           works = merged;
           _authorCount.clear();
@@ -19184,26 +19204,14 @@ class _RecommendPageState extends State<RecommendPage> {
             _authorCount[a] = (_authorCount[a] ?? 0) + 1;
           }
         });
-        if (target == null) return true;
-        return _appendVisible(target, _visibleWorks, size);
+        break;
       }
-      _moreExhausted = true;
-      return false;
-    } finally {
-      if (requestBatch == batch) _loadingMore = false;
+      if (_visibleWorks.length >= _cap) return;
     }
   }
 
   Future<void> _loadMeta() async {
     typesLoading = true;
-    // owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
-    //
-    // 这里此前只扫 `cfg.lib` 一份元数据（注释说服务端按基础库索引、
-    // 扫一遍就够——那只对同一台服务器的库成立）。接上第二条连接后，
-    // 筛选面板的选项读 `metas.values`，第二个库永远不出现。
-    // 现在按**全部已注册库**装载；`ids` 仍用于类型索引（服务端按基础库
-    // 逐个索引，全部 id 都传也正确）。
-    // 遍历**全部在线连接**各自的注册表：第二个库常挂在另一条连接上，
     // 只问当前连接会漏掉它（与作者总览同一处缺陷、同一种修法）。
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
@@ -19252,21 +19260,15 @@ class _RecommendPageState extends State<RecommendPage> {
         }
       }
     }
-    LibMeta? m;
     for (final job in jobs) {
-      if (metas.containsKey(job.lib)) {
-        m ??= metas[job.lib];
-        continue;
-      }
+      final key = '${job.source.serverId}|${job.lib}';
+      if (metas.containsKey(key)) continue;
       try {
-        final loaded = await LibMeta.load(job.lib, source: job.source);
-        metas[job.lib] = loaded;
-        m ??= loaded;
+        metas[key] = await LibMeta.load(job.lib, source: job.source);
       } catch (_) {}
     }
     if (!mounted) return;
     setState(() {
-      meta = m;
       typesLoading = false;
     });
   }
@@ -19280,10 +19282,10 @@ class _RecommendPageState extends State<RecommendPage> {
 
   bool _matches(dynamic raw, AuthorFilterState f) {
     if (raw is! Map) return false;
-    final w = Map<String, dynamic>.from(raw);
+    final w = raw is Map<String, dynamic> ? raw : Map<String, dynamic>.from(raw);
     final av = '${w['av'] ?? ''}';
     final a = '${w['a'] ?? ''}';
-    final type = workFilterType(w);
+    final type = f.types.isEmpty ? 'other' : workFilterType(w);
     // owner 2026-12-12：「筛选图片，视频图片都出来了」。
     // 作品列表必须按**这条作品自己的类型**过滤；用作者聚合类型会把
     // 「有图片的作者」的全部视频也带出来。
@@ -19293,30 +19295,16 @@ class _RecommendPageState extends State<RecommendPage> {
     // 选中别的库就一条也命不中，看起来就是「树里的库没用」。
     // 这里按作品自己的 `_lib` 取对应 meta；`_lib` 缺失（Windows 旧缓存/
     // 跨连接聚合）时按作品的基础库 id 反查持有它的 meta，最后才回落页面 meta。
-    var m = metas[workLibTag(w)];
-    if (m == null) {
-      final bid = '${w['_bid'] ?? ''}'.trim();
-      if (bid.isNotEmpty) {
-        for (final mm in metas.values) {
-          if (mm.basicById(bid) != null) {
-            m = mm;
-            break;
-          }
-        }
-      }
-    }
+    final tag = workLibTag(w);
+    final server = cfg.serverIdFor(tag);
     final bid = '${w['_bid'] ?? ''}'.trim();
-    // 媒体路径 `/media/<基础库 id>/...` 的库段就是这条作品所属的基础库。
     final pathLib = libOfMediaPath(av);
-    if (m == null && pathLib.isNotEmpty) {
-      for (final mm in metas.values) {
-        if (mm.basicById(pathLib) != null) {
-          m = mm;
-          break;
-        }
-      }
-    }
-    m ??= meta;
+    final candidates = metas.values.where(
+        (m) => server.isEmpty || m.sourceServerId == server);
+    final m = metas['$server|$tag'] ??
+        candidates.where((m) => m.basicById(bid) != null ||
+            m.basicById(tag) != null || m.basicById(pathLib) != null).firstOrNull ??
+        candidates.firstOrNull;
     // 归属链只有 `LibMeta.ownershipOf` 一处（基础库 → 单元库）。
     final own = m?.ownershipOf(bid: bid, libTag: workLibTag(w), mediaPath: av) ??
         (basic: '', unit: '');
@@ -19333,46 +19321,30 @@ class _RecommendPageState extends State<RecommendPage> {
           : (pathLib.isNotEmpty ? pathLib : workLibTag(w));
     }
     final unit = own.unit;
-    var grade = m?.gradeFor(a, _authorCount[a] ?? 0) ?? '';
-    if (grade.isEmpty) {
-      for (final mm in metas.values) {
+    var grade = f.grades.isEmpty ? '' : (m?.gradeFor(a, _authorCount[a] ?? 0) ?? '');
+    if (f.grades.isNotEmpty && grade.isEmpty) {
+      for (final mm in candidates) {
         if (mm.stats.containsKey(a)) {
           grade = mm.gradeFor(a, _authorCount[a] ?? 0);
           break;
         }
       }
     }
-    if (f.matches(
+    return f.matches(
       basicId: basic,
       bigId: m?.bigIdFor(av) ?? '',
       unitId: unit,
       topId: unit.isEmpty ? '' : (m?.topIdFor(unit) ?? ''),
       grade: grade,
       workTypes: types,
-    )) {
-      return true;
-    }
-    // 基础库兜底：选中单元库/媒体库时，树会把子树里的基础库 id 一并带进
-    // `f.basics`，所以只要作品的基础库对上就能命中（不依赖单元库归属）。
-    if (basic.isNotEmpty && f.basics.contains(basic)) {
-      return f.matches(
-        basicId: basic,
-        bigId: '',
-        unitId: '',
-        topId: '',
-        grade: grade,
-        workTypes: types,
-      );
-    }
-    return false;
+    );
   }
 
-  /// 统一筛选后的可见作品；筛选未激活时原样返回。
-  List get _visibleWorks => applyAuthorFilter(
-        works,
-        _filter,
-        (w, f) => _matches(w, f),
-      );
+  List _visibleFor(AuthorFilterState f) => filterWorksHidden(
+      applyAuthorFilter(works, f, _matches),
+      libOf: (w) => workLibOf(w, fallback: cfg.lib));
+
+  List get _visibleWorks => _visibleFor(_filter);
 
   /// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
   ///
@@ -19409,9 +19381,7 @@ class _RecommendPageState extends State<RecommendPage> {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
     // 树里就没有媒体库节点。改为按全部已装载 meta 建树，没装载先装载。
-    if (metas.isEmpty) {
-      await _loadMeta();
-    }
+    if (metas.isEmpty || typesLoading) await _ensureMetadata();
     if (!mounted) return;
     // 汇总一次，四个维度与摘要共用（getter 每次调用都会重新汇总并排序）。
     final opts = _options;
@@ -19421,6 +19391,7 @@ class _RecommendPageState extends State<RecommendPage> {
     var roots = libTreeRootsWithFallback(metas.values);
     if (roots.isEmpty) {
       roots = await _fallbackBasicTree();
+      if (!mounted) return;
     }
     final res = await showAuthorFilterSheet(
       context: context,
@@ -19429,43 +19400,30 @@ class _RecommendPageState extends State<RecommendPage> {
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
-      // 0.9.419：这里此前写死 `const {}`，于是面板里每个单元库/基础库
-      // 都落进「未归属媒体库」——按媒体库分组等于没做。推荐页手里的 meta
-      // 本来就带整棵单元库树（`units` + `unitTree`），直接用它的归属表。
-      unitTopOf: meta?.unitToTopOf ?? const {},
-      basicUnitOf: meta?.basicToUnit ?? const {},
+      unitTopOf: unitToTopOfOf(metas.values),
+      basicUnitOf: basicToUnitOf(metas.values),
       // 等级清单只从 `AuthorGrade` 取：面板、摘要、配置三处共用一份定义。
       grades: AuthorGrade.gradesDescending,
       treeRoots: roots,
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => works.where((w) => _matches(w, f)).length,
+      // 本批候选不代表全库，应用后才按所选连接补齐。
+      count: null,
     );
     if (res == null || !mounted) return;
-    setState(() => _filter = res);
-    savePageFilter('recommend', res);
-    // 换筛选后把可见条数补到上限（不够就继续拉下一批）。
-    unawaited(_fillVisibleToCap());
+    _applyFilter(res);
   }
 
-  bool _appendVisible(List target, List visible, Size size) {
+  bool _appendVisible(List target, List visible) {
     final seen = target.toSet();
-    final cap = _capOf(size);
+    final cap = _cap;
     final before = target.length;
-    final candidates = filterWorksHidden(_displayWorks(visible, size),
-        libOf: (w) => workLibOf(w, fallback: cfg.lib));
-    for (final w in candidates) {
+    for (final w in visible) {
       if (target.length >= cap) break;
       if (seen.add(w)) target.add(w);
     }
     return target.length > before;
   }
 
-  /// 列表和续播共用筛选后的数量上限。
-  List _displayWorks(List visible, Size size) {
-    final cap = _capOf(size);
-    if (visible.length <= cap) return visible;
-    return visible.take(cap).toList();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -19505,45 +19463,35 @@ class _RecommendPageState extends State<RecommendPage> {
                     filter: _filter,
                     loading: typesLoading,
                     onOpen: _openFilter,
-                    onClear: () {
-                      final empty = AuthorFilterState();
-                      setState(() => _filter = empty);
-                      savePageFilter('recommend', empty);
-                    },
+                    onClear: () => _applyFilter(AuthorFilterState()),
                     summary: _filter.isActive
                         ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
                         : null,
                   ),
                   // owner 2026-12-13：到上限就停，提示下拉刷新换一批。
-                  if (visible.length >= _capOf(MediaQuery.sizeOf(context)))
+                  if (visible.length >= _cap)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          '已达推荐上限（${_capOf(MediaQuery.sizeOf(context))} 个）· 下拉刷新换一批',
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.grey),
+                          '已达推荐上限（$_cap 个）· 下拉刷新换一批',
+                          style: TextStyle(fontSize: 11,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant),
                         ),
                       ),
                     ),
                   Expanded(
-                    child: works.isEmpty
-                        ? const Center(
-                            child: Text('暂无推荐',
-                                style: TextStyle(color: Colors.grey)))
-                        : visible.isEmpty
-                            ? const Center(
-                                child: Text('没有符合筛选条件的作品',
-                                    style: TextStyle(color: Colors.grey)))
-                            : RefreshIndicator(
+                    child: visible.isEmpty
+                        ? (_fill != null || loading)
+                            ? const LoadingView()
+                            : Center(child: Text(_filter.isActive
+                                ? '本批暂无符合条件的作品，请调整筛选或换一批'
+                                : '暂无推荐'))
+                        : RefreshIndicator(
                                 onRefresh: () => load(refresh: true),
-                                // 与作者页/基础库页/搜索页共用同一个作品卡组件；
-                                // 首屏数量：默认铺满一屏（最少 40），设置更大时按设置；
-                                // 滚到末尾后自动换 seed 续一批（A2 无限续播）。
                                 child: WorkGrid(
-                                  works: _displayWorks(
-                                      visible, MediaQuery.sizeOf(context)),
+                                  works: visible.take(_cap).toList(),
                                   lib: cfg.lib,
                                   onEndReached: () => _loadMore(),
                                   onNeedMoreWorks: (list) =>

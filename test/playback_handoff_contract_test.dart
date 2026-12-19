@@ -29,7 +29,10 @@ void main() {
     expect(start, greaterThanOrEqualTo(0));
     final end = source.indexOf('Future<void> _loadMeta()', start);
     final body = source.substring(start, end);
-    expect(body, contains('_appendVisible(target, _visibleWorks, size)'));
+    expect(body, contains('_appendVisible(target, _visibleWorks)'));
+    expect(body, contains('await _fillVisibleToCap()'));
+    expect(source, contains('List _visibleFor(AuthorFilterState f) => filterWorksHidden('));
+    expect(source, contains('works: visible.take(_cap).toList()'));
     expect(body, isNot(contains('target.addAll(appended)')));
     final check = body.indexOf('requestBatch != batch');
     expect(check, greaterThan(body.indexOf('await _fetchPage')));
