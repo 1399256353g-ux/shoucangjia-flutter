@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/basic_lib.dart';
 import 'package:shoucangjia/unit_library.dart';
+import 'package:shoucangjia/unit_cover_store.dart';
+import 'package:shoucangjia/unit_library_view.dart';
 
 /// owner 2026-11-28：
 /// > 「看起来自动取下级单元库封面只能取到下级的自动封面，下级改成手动后
@@ -34,6 +36,16 @@ void main() {
       'A/B/C': '/media/x/_cover/c2.jpg',
     });
     expect(top.firstManualCover, '/media/x/_cover/c2.jpg');
+  });
+
+  test('普通子目录与本地改图使用同一来源，恢复自动仍可取下级', () {
+    addTearDown(UnitCoverStore.reset);
+    final child = unit('A/B', kids: const {'A/B/C': '/media/x/1.jpg'});
+    final parent = unit('A', children: [child]);
+    expect(parent.firstManualCoverUnit, same(child));
+    expect(unitManualCoverUrl(parent, route: (path, lib) => path), '/media/x/1.jpg');
+    UnitCoverStore.set(UnitCoverStore.unitKey('A/B'), 'local-2');
+    expect(unitCoverUrl(parent, ignoreManual: true), 'local-2');
   });
 
   test('自己没有、子节点与别名都没有 → 空串（不编造）', () {

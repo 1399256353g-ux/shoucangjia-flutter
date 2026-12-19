@@ -7229,8 +7229,8 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
-    final manual = withCoverRev(manualCoverUrl(u.node.coverUrl,
-        build: (path, libId) => cfg.mediaUrl(path, lib: libId)));
+    final manual = withCoverRev(unitManualCoverUrl(u,
+        route: (path, libId) => cfg.mediaUrl(path, lib: libId)));
     if (manual.isNotEmpty) return manual;
     // owner 2026-11-21：单元库以前只传 firstThumb（服务端 `fc`，常指向视频），
     // 从没把「爬虫封面 cv」传进来 —— 而 cv 才是真正有图片的那条链路。
