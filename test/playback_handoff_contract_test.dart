@@ -13,6 +13,23 @@ void main() {
     expect(source.substring(park, commit), contains('if (my != _openToken) return;'));
   });
 
+  test('停止旧媒体前断开订阅，冷开以暂停模式交给本页决定起播', () {
+    final start = source.indexOf('Future<void> open(int i,');
+    final body = source.substring(start, source.indexOf('Future<void> _refreshDrop', start));
+    expect(body.indexOf('_unbindPlayer();'), inInclusiveRange(0, body.indexOf('await player.stop()')));
+    expect(body, contains('play: false,'));
+    expect(body, contains('_mediaToken == my && shouldAutoPlay'));
+    expect(body, isNot(contains('jumpToPage(')));
+    expect(source, contains('pageSnapping: false'));
+    expect(source, contains('final settled = pc.page?.round()'));
+  });
+
+  test('延迟播放不会在调速后改用另一个活动槽位', () {
+    final start = source.indexOf('await target.setRate(speed);');
+    final end = source.indexOf('await target.play();', start);
+    expect(source.substring(start, end), contains('generation != _openToken'));
+  });
+
   test('预载交接只执行仍然有效的一轮', () {
     expect(source, contains('_queuedPreloadGen = _preloadGen;'));
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));

@@ -5749,7 +5749,7 @@ class CustomizationHubPage extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.tune),
           title: const Text('播放设置'),
-          subtitle: const Text('默认倍速 · 图文间隔 · 全屏隐藏时间'),
+          subtitle: const Text('图文间隔 · 全屏控制栏 · 滑动预加载'),
           onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const PlaybackSettingsPage())),
         ),
@@ -12328,7 +12328,7 @@ class _PlaybackSlot {
 
 class _PlayerPageState extends State<PlayerPage>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  late final PageController pc = PageController(initialPage: widget.start);
+  late final PageController pc = PageController(initialPage: widget.start, keepPage: false);
   // F34：解码失败时可整体切换到软件解码，槽位因此不是 final
   // M6：播放器槽位池。A 为当前播放器，其余槽位用于按滑动方向预加载，
   // 命中缓存时直接切换为活动槽位，避免切条重新打开媒体。
@@ -12833,8 +12833,9 @@ class _PlayerPageState extends State<PlayerPage>
     speed = AppSettings.defaultSpeed;
     _prefsReady = _restorePlaybackPrefs();
     _ensureMetaFor(_curLib);
-    _bindPlayer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_mobileStageTap) _syncFullscreenWithView();
       focus.requestFocus();
       PerfDiagnostics.instance.endSpan(
           'page:player', <String, Object?>{'works': widget.works.length});
@@ -13012,13 +13013,26 @@ class _PlayerPageState extends State<PlayerPage>
     } catch (_) {}
   }
 
-  /// G18：监听当前活动槽位。切换预缓冲槽位时先解绑旧槽位，避免
-  /// 旧播放器迟到的 completed/position 事件干扰新作品。
-  void _bindPlayer({bool seedVideoParams = false}) {
-    for (final s in _playerSubs) {
-      s.cancel();
+  void _unbindPlayer() {
+    for (final sub in _playerSubs) {
+      sub.cancel();
     }
     _playerSubs.clear();
+    subPos = null;
+    subDur = null;
+  }
+
+  // 播放时钟与尺寸事件顺序不固定，任一后到均可提交首帧。
+  void _observeFrame() {
+    if (_mediaToken != _openToken || _firstFrameSeen ||
+        pos <= Duration.zero || _videoDw <= 1) return;
+    _firstFrameSeen = true;
+    _feed(PlaybackEvent.progress);
+    _markFirstFrame();
+    setState(() {});
+  }
+
+  void _bindPlayer({bool seedVideoParams = false}) {
     final p = player;
     p.setPlaylistMode(PlaylistMode.none);
     // 命中预缓冲槽位时，该媒体在 open(play:false) 阶段就已经解码出首帧，
@@ -13116,13 +13130,12 @@ class _PlayerPageState extends State<PlayerPage>
       // 订阅重绘；不再 setState 重建整页（视频层/信息区/任务栏保持不动）。
       // 当前媒体的播放时钟与有效视频尺寸都到达后才撤海报。
       if (_mediaToken != _openToken) return;
-      if (!_firstFrameSeen && position > Duration.zero && _videoDw > 1) {
-        _firstFrameSeen = true;
-        _feed(PlaybackEvent.progress);
-        _markFirstFrame();
-        if (mounted) setState(() {});
-      }
       pos = position;
+      if (position > Duration.zero && _loadTimeout != null) {
+        _loadTimeout?.cancel();
+        _loadTimeout = null;
+      }
+      _observeFrame();
     });
     subDur = p.stream.duration.listen((d) {
       if (!identical(p, player)) return;
@@ -13179,6 +13192,7 @@ class _PlayerPageState extends State<PlayerPage>
       final info = parseVideoParams(
           dw: vp.dw, dh: vp.dh, aspect: vp.aspect, rotate: vp.rotate);
       _videoDw = info.displayWidth;
+      _observeFrame();
       // 纹理参数第一次到达 = 真正的输出尺寸有了；此时重挂一次 Video，
       // 让纹理挂到已就绪的控制器上（否则首播可能一直黑屏，重进才好）。
       if (_videoDw > 1 && !_videoGenSynced) {
@@ -13331,19 +13345,8 @@ class _PlayerPageState extends State<PlayerPage>
       if (_failure != null) return;
       if (_workAt(cur)['t'] != 'v') return;
       if (_userPaused || _pausedByBackground || !_appForeground) return;
-      // 打开/缓冲期间还不能判定「卡死」：大文件（如 3.3 GB / 25 Mbps）
-      // 首帧要等 demuxer 缓存填满，这时位置本来就还没前进。旧逻辑在这两
-      // 种状态下直接 return，等于把唯一的起播观察点扔掉了 —— 真卡住时
-      // 反而没有任何复查，页面就停在封面。改成用同一个 _stallTimer 继续
-      // 观察，不新增第二个守卫。
-      if (_opening || _buffering) {
-        _scheduleStartupCheck(
-            limit: max,
-            bufferBase: bufferBase,
-            fillWaits: fillWaits,
-            warmWaits: warmWaits);
-        return;
-      }
+      // 缓冲标记本身没有进度含义，交给下面同一份缓存增量预算判断。
+      if (_opening) return;
       var atMs = pos.inMilliseconds;
       var hasMedia = dur.inMilliseconds > 0 || pos.inMilliseconds > 0;
       var bufferMs = 0;
@@ -13400,10 +13403,11 @@ class _PlayerPageState extends State<PlayerPage>
         case StartupSignal.stalled:
           break;
       }
-      PauseTrace.mark('stuck:startup id=${_watchIdFor(_workAt(cur))} '
+      PauseTrace.mark('stuck:startup page=$cur '
           'userPaused=$_userPaused hasMedia=$hasMedia buffer=$bufferMs '
           'cover=${bufferMs - atMs} fill=$fillWaits warm=$warmWaits '
           'attempts=$_stallAttempts');
+      // 无时长且无进度时仍由打开超时负责，不能静默丢失最后的观察点。
       _applyStallRecovery(
         stallRecoveryAction(
           userPaused: _userPaused,
@@ -13535,6 +13539,8 @@ class _PlayerPageState extends State<PlayerPage>
   void _pauseForBackground({String reason = 'unknown'}) {
     // G10：切后台/最小化前落盘，避免异常退出丢进度
     _saveWatchProgress(force: true);
+    _cancelVideoPrefetch();
+    _cancelPreload();
     if (widget.works.isEmpty || _failure != null) return;
     // 用户自己暂停的保持原状，回前台不自动播放
     if (paused) return;
@@ -13559,13 +13565,9 @@ class _PlayerPageState extends State<PlayerPage>
     _feed(PlaybackEvent.play);
     setState(() => _pausedIntent = false);
     if (_opening) return;
-    try {
-      if (isV) {
-        if (pos > Duration.zero) player.seek(pos);
-        player.setRate(speed);
-      }
-      player.play();
-    } catch (_) {}
+    _requestPlayState(playing: true);
+    _schedulePreload();
+    _scheduleVideoPrefetch();
     if (!isV && !manualPic) startAuto();
   }
 
@@ -13574,6 +13576,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// G10：把当前视频的播放位置写入本地记录（强制写，用于切条/退出/切后台）。
   void _saveWatchProgress({bool force = false}) {
+    if (_opening) return;
     if (widget.works.isEmpty || cur < 0 || cur >= widget.works.length) return;
     final w = _workAt(cur);
     if (w['t'] != 'v' || dur.inMilliseconds <= 0) return;
@@ -13661,6 +13664,12 @@ class _PlayerPageState extends State<PlayerPage>
   // G12：展示失败提示并停止转圈；重试时整条媒体重新打开。
   void _showFailure(PlaybackFailure raw) {
     if (!mounted) return;
+    ++_openToken;
+    _opening = false;
+    _mediaToken = -1;
+    _unbindPlayer();
+    _stallTimer?.cancel();
+    _blackGuard?.cancel();
     _loadTimeout?.cancel();
     _loadTimeout = null;
     _cancelVideoPrefetch();
@@ -13733,17 +13742,14 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadBusy.clear();
     _stallTimer?.cancel();
     _stallAttempts = 0;
-    for (final s in _playerSubs) {
-      s.cancel();
-    }
-    _playerSubs.clear();
+    _unbindPlayer();
     _slots
       ..clear()
       ..add(_PlaybackSlot('a', mode: _decodeMode));
     _slotSeq = 1;
     _slotActive = 0;
     _videoGen++;
-    _bindPlayer();
+    _opening = true;
     for (final s in old) {
       try {
         await s.player.dispose();
@@ -13751,12 +13757,7 @@ class _PlayerPageState extends State<PlayerPage>
     }
     PerfDiagnostics.instance.slotsReleased(old.length);
     if (!mounted || generation != _openToken) return;
-    _feed(PlaybackEvent.open);
-    setState(() {
-      _failure = null;
-      _pausedIntent = false;
-    });
-    await open(cur);
+    await open(cur, saveProgress: false);
   }
 
   void _retryPlayback() {
@@ -14139,7 +14140,9 @@ class _PlayerPageState extends State<PlayerPage>
       _stallAttempts = 0;
       _videoAspect = null;
     }
-    _userPaused = false;
+    final keepUserPause = !switching && _userPaused && _failure == null;
+    _userPaused = keepUserPause;
+    _unbindPlayer();
     // 切条前先把上一条的进度落盘
     if (saveProgress) _saveWatchProgress(force: true);
     // 线③：切条/重开时立刻取消上一轮的相邻视频预取
@@ -14193,7 +14196,7 @@ class _PlayerPageState extends State<PlayerPage>
     final my = ++_openToken;
     // 换条时作废尚未执行的播放/暂停意图，避免上一条的暂停落到新视频上
     _playCmdDesired = null;
-    _pausedByBackground = !_appForeground;
+    _pausedByBackground = !_appForeground && !keepUserPause;
     autoTimer?.cancel();
     _loadTimeout?.cancel();
     _preloadTimer?.cancel();
@@ -14227,7 +14230,7 @@ class _PlayerPageState extends State<PlayerPage>
       _setPicIndex(0);
       captionOpen = false;
       // 缓存命中 → mediaReady → 相位 ready，不再转圈；未命中 → opening 仍在转圈。
-      _pausedIntent = _pausedByBackground;
+      _pausedIntent = _pausedByBackground || keepUserPause;
       // P2 §11：新页进度归零，绝不用上一条的进度渲染进度条。
       pos = Duration.zero;
       dur = Duration.zero;
@@ -14309,6 +14312,7 @@ class _PlayerPageState extends State<PlayerPage>
         }
         if (_openMediaUrl.isNotEmpty) {
           _active.mediaUrl = _openMediaUrl;
+          _bindPlayer();
           await player.open(
             Media(_openMediaUrl, httpHeaders: cfg.headersFor(wl)),
             play: false,
@@ -14338,12 +14342,16 @@ class _PlayerPageState extends State<PlayerPage>
         _markSlotResident(_active.sid, i, key);
       }
     }
-    _loadTimeout?.cancel();
-    _loadTimeout = null;
-    // I3：等首帧/时长就绪再起播，避免解码器刚启动就推进造成画面抽搐。
-    // 预缓冲命中的媒体通常立刻有 duration，这里只是兜底，最多等 ~0.5s。
+    if (_mediaToken != my || dur > Duration.zero) {
+      _loadTimeout?.cancel();
+      _loadTimeout = null;
+    }
+    // 只有续播定位需要等待媒体时间轴，普通起播不等待轮询。
+    final resumeAt = w['t'] == 'v'
+        ? resumeMs(WatchProgressStore.of(wl, _watchIdFor(w)))
+        : 0;
     for (var attempt = 0;
-        _mediaToken == my && attempt < firstFrameAttempts;
+        resumeAt > 0 && _mediaToken == my && attempt < firstFrameAttempts;
         attempt++) {
       var known = Duration.zero;
       try {
@@ -14375,8 +14383,8 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // G10：同一作品再次打开时从上次位置续播（已看完则从头）
     if (w['t'] == 'v') {
-      final at = resumeMs(WatchProgressStore.of(wl, _watchIdFor(w)));
-      if (at > 0) {
+      final at = resumeAt;
+      if (at > 0 || (canUsePreload && player.state.position > Duration.zero)) {
         try {
           await player.seek(Duration(milliseconds: at));
           if (mounted && my == _openToken) {
@@ -14388,10 +14396,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // 媒体已就绪，恢复采信播放器事件；此后一切以用户意图 paused 为准
     _opening = false;
-    if (shouldAutoPlay(paused: paused, opening: _opening)) {
+    if (_mediaToken == my && shouldAutoPlay(paused: paused, opening: _opening)) {
       try {
         await player.play();
-      } catch (_) {}
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
       if (my != _openToken) return;
       // open 后再确认一次速率，避免个别 Windows 解码器在起播时重置为 1x
       try {
@@ -14445,8 +14456,20 @@ class _PlayerPageState extends State<PlayerPage>
       _feed(paused ? PlaybackEvent.pause : PlaybackEvent.play);
       setState(() {});
     }
+    // 淡入前暂停时也要恢复目标音量，后续直接播放不会沿用零音量。
+    if (fadeIn && paused && my == _openToken) {
+      _fadeTimer?.cancel();
+      try {
+        await player.setVolume(volume);
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
+      if (my != _openToken) return;
+    }
     // 后台打开的作品不启动图文轮播，等回前台再按用户状态恢复
     if (w['t'] != 'v' && !paused) startAuto();
+    if (!_appForeground) return;
     // G18：起播稳定后再预缓冲下一条，避免和当前条抢带宽
     _schedulePreload();
     // 线③：同时轻量预热相邻视频头部（HTTP Range，不占播放器）
@@ -14618,9 +14641,12 @@ class _PlayerPageState extends State<PlayerPage>
           if (!mounted) return;
           if (ok && widget.works.length > base + 1) {
             setState(() {});
-            if (requestToken == _openToken && (_pendingPage ?? cur) == base) {
-              _step(delta, instant: instant);
-            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && requestToken == _openToken &&
+                  (_pendingPage ?? cur) == base) {
+                _step(delta, instant: instant);
+              }
+            });
           }
         }).catchError((_) {
           _fetchingMore = false;
@@ -15409,6 +15435,8 @@ class _PlayerPageState extends State<PlayerPage>
   int _playCmdToken = -1;
 
   void _requestPlayState({required bool playing}) {
+    // 打开阶段由 open 根据最终意图起播。无音轨图文只使用轮播。
+    if (_opening || _mediaToken != _openToken) return;
     _playCmdDesired = playing;
     _playCmdToken = _openToken;
     if (_playCmdBusy) return;
@@ -15420,13 +15448,20 @@ class _PlayerPageState extends State<PlayerPage>
           if (want == null) break;
           _playCmdDesired = null;
           // 换过条：这条命令属于上一条，丢弃
-          if (_playCmdToken != _openToken) continue;
+          final generation = _playCmdToken;
+          if (generation != _openToken) continue;
+          final target = player;
           try {
             if (want) {
-              await player.setRate(speed);
-              await player.play();
+              await target.setRate(speed);
+              if (generation != _openToken || paused || !_appForeground) continue;
+              await target.play();
+              if (mounted && generation == _openToken && !paused &&
+                  _workAt(cur)['t'] == 'v') {
+                _scheduleStartupCheck();
+              }
             } else {
-              await player.pause();
+              await target.pause();
             }
           } catch (_) {}
         }
@@ -16088,12 +16123,7 @@ class _PlayerPageState extends State<PlayerPage>
         } catch (_) {}
       }
     }
-    subPos?.cancel();
-    subDur?.cancel();
-    for (final s in _playerSubs) {
-      s.cancel();
-    }
-    _playerSubs.clear();
+    _unbindPlayer();
     for (final s in _slots) {
       // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
       try {
