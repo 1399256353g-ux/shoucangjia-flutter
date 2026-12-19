@@ -4,7 +4,7 @@
 // 即 `C:\Users\<用户>\AppData\Local\Temp`，长期播放会把 C 盘写满。
 //
 // 规则（owner 2026-11-16）：
-//  - Windows 固定落 `E:\Dizi\cache\covers`；其它平台落临时目录下的 `dizi_covers`。
+//  - Windows 默认使用专用目录，可选择其他本地非系统盘目录。
 //  - 默认上限 512 MB，可选 128/256/512/1024/2048；超限按「最久未使用」淘汰。
 //  - 启动清理一次（过期 + 超容量）；运行中每 30 分钟或累计新增 64 MB 再清理；
 //    退到后台/退出前再清理一次（不阻塞退出）。
@@ -22,6 +22,7 @@ import 'package:path_provider/path_provider.dart';
 import 'byte_size.dart';
 import 'json_num.dart';
 import 'media_resize.dart';
+import 'pref_keys.dart';
 import 'prefs_json.dart';
 
 // `formatBytes` 的唯一定义在 `byte_size.dart`（第十二批收口）；
@@ -30,6 +31,18 @@ export 'byte_size.dart' show formatBytes;
 
 /// Windows 缓存根目录（E 盘；严禁 C 盘）。
 const String kWindowsCacheDir = r'E:\Dizi\cache\covers';
+
+final _windowsPath = p.Context(style: p.Style.windows);
+
+bool validCacheParent(String path) =>
+    RegExp(r'^[a-bd-z]:\\', caseSensitive: false).hasMatch(path) &&
+    !path.substring(2).contains(':') &&
+    _windowsPath.equals(_windowsPath.normalize(path), path) &&
+    !path.split(r'\').any((s) => s == '..' || s == '.');
+
+bool managedCachePath(String path) => validCacheParent(path) &&
+    RegExp(r'^DiziCovers-[a-zA-Z0-9_-]+$')
+        .hasMatch(_windowsPath.basename(path));
 
 /// 超容量淘汰顺序（**唯一定义**）：最久未使用（mtime 最早）的排在前面。
 ///
@@ -216,9 +229,44 @@ class DiziCache {
       Platform.isWindows ? kWindowsCacheDir : p.join(
           Directory.systemTemp.path, 'dizi_covers');
 
-  /// 解析缓存根目录：Windows 固定 E 盘；其它平台临时目录/App 缓存目录。
+  static String nextRoot = kWindowsCacheDir;
+
+  /// 仅接收已存在的父目录，绝不将用户目录本身交给递归清理。
+  static Future<void> chooseWindowsRoot(String? parent) async {
+    var next = kWindowsCacheDir;
+    if (parent != null) {
+      if (!validCacheParent(parent)) throw const FormatException();
+      final canonical = await Directory(parent).resolveSymbolicLinks();
+      if (!validCacheParent(canonical) ||
+          p.equals(canonical, kWindowsCacheDir) ||
+          p.isWithin(kWindowsCacheDir, canonical) ||
+          p.split(canonical).any((s) => s.startsWith('DiziCovers-'))) {
+        throw const FormatException();
+      }
+      final dir = await Directory(canonical).createTemp('DiziCovers-');
+      next = dir.path;
+      if (!managedCachePath(next)) throw const FormatException();
+    }
+    await savePrefString(kCoverDirectoryKey, next);
+    if (await readPrefString(kCoverDirectoryKey) != next) {
+      throw const FileSystemException('无法保存目录');
+    }
+    nextRoot = next;
+  }
+
   static Future<String> resolveRoot() async {
-    if (Platform.isWindows) return kWindowsCacheDir;
+    if (Platform.isWindows) {
+      final saved = await readPrefString(kCoverDirectoryKey) ?? '';
+      nextRoot = managedCachePath(saved) ? saved : kWindowsCacheDir;
+      if (nextRoot == kWindowsCacheDir) return nextRoot;
+      try {
+        final actual = await Directory(nextRoot).resolveSymbolicLinks();
+        if (managedCachePath(actual) && p.equals(actual, nextRoot)) return actual;
+      } on FileSystemException {
+        // 可移动磁盘离线时保留位置偏好，本次使用默认目录。
+      }
+      return kWindowsCacheDir;
+    }
     try {
       final d = await getTemporaryDirectory();
       return p.join(d.path, 'dizi_covers');
@@ -227,7 +275,7 @@ class DiziCache {
     }
   }
 
-  /// 启动初始化：读设置 → 建目录/管理器 → 清旧临时缓存 → 首次清理 → 定时器。
+  /// 启动初始化：读设置 → 建目录/管理器 → 首次清理 → 定时器。
   ///
   /// [sweepOnStart] 为 false 时跳过首次全目录清理（仍启动定时器），
   /// 供 App 冷启动使用：清理遍历每个缓存文件做一次 stat，移动端缓存
@@ -236,7 +284,6 @@ class DiziCache {
     await _loadPrefs();
     rootDir = await resolveRoot();
     _manager = _build();
-    await _cleanLegacyTempDirs();
     if (sweepOnStart) await sweep();
     _timer?.cancel();
     _timer = Timer.periodic(
@@ -279,21 +326,6 @@ class DiziCache {
     await savePrefBool(prefAutoClean, autoClean);
   }
 
-  /// 删除旧版本默认落到 `%TEMP%` 的缓存目录（只这两个，不碰其它临时文件）。
-  static Future<void> _cleanLegacyTempDirs() async {
-    if (!Platform.isWindows) return;
-    final temp = Platform.environment['TEMP'];
-    if (temp == null || temp.isEmpty) return;
-    for (final name in const ['libCachedImageData', 'dizi_covers']) {
-      final path = p.join(temp, name);
-      if (rootDir.isNotEmpty && p.equals(path, rootDir)) continue;
-      try {
-        final d = Directory(path);
-        if (await d.exists()) await d.delete(recursive: true);
-      } catch (_) {}
-    }
-  }
-
   static void _noteBytes(int bytes) {
     _unsweptBytes += bytes;
     if (_unsweptBytes >= sweepTriggerBytes) {
@@ -304,6 +336,7 @@ class DiziCache {
 
   /// 统计缓存目录占用（字节 + 文件数）。
   static Future<CacheUsage> measure() async {
+    if (rootDir.isEmpty) return CacheUsage.empty;
     final dir = Directory(rootDir);
     if (!await dir.exists()) return CacheUsage.empty;
     var bytes = 0;
@@ -387,6 +420,7 @@ class DiziCache {
 
   /// 立即清空（设置页按钮）。返回释放字节数。
   static Future<int> clearAll() async {
+    if (rootDir.isEmpty) return 0;
     final before = await measure();
     try {
       await manager.emptyCache();

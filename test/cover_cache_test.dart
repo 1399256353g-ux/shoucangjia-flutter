@@ -26,7 +26,23 @@ void main() {
     expect(DiziCache.objectLimit, 8192);
   });
 
-  test('Windows 缓存目录固定在 E 盘', () {
+  test('仅允许本地非系统盘的专用子目录作为缓存根', () {
+    expect(validCacheParent(r'E:\work\dizi'), isTrue);
+    expect(managedCachePath(r'E:\work\dizi'), isFalse);
+    expect(managedCachePath(r'E:\work\dizi\DiziCovers-ab12'), isTrue);
+    expect(validCacheParent(r'c:\temp'), isFalse);
+    expect(validCacheParent(r'\\server\share'), isFalse);
+    expect(validCacheParent(r'E:\temp\..\other'), isFalse);
+    expect(validCacheParent(''), isFalse);
+  });
+
+  test('未初始化时清空缓存不访问工作目录', () async {
+    DiziCache.rootDir = '';
+    expect(await DiziCache.clearAll(), 0);
+    expect((await DiziCache.measure()).files, 0);
+  });
+
+  test('Windows 默认缓存目录在 E 盘', () {
     expect(kWindowsCacheDir.startsWith(r'E:\'), isTrue);
     expect(kWindowsCacheDir.toLowerCase().contains('c:'), isFalse);
   });
