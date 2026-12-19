@@ -27,13 +27,20 @@ import 'work_key.dart';
 final ValueNotifier<Set<String>> hiddenWorks =
     ValueNotifier<Set<String>>(const <String>{});
 
-bool _loaded = false;
+Future<void>? _load;
+Future<void> _write = Future<void>.value();
+
+Future<void> _saveHidden() {
+  final snapshot = hiddenWorks.value.toList();
+  return _write = _write.then(
+      (_) => savePrefStringList(kHiddenWorksPrefsKey, snapshot));
+}
 
 /// 从本机偏好载入一次（幂等）。读不到等于空集合，与 `readPrefStringList`
 /// 同一条口径。
-Future<void> ensureHiddenWorksLoaded() async {
-  if (_loaded) return;
-  _loaded = true;
+Future<void> ensureHiddenWorksLoaded() => _load ??= _readHidden();
+
+Future<void> _readHidden() async {
   final list = await readPrefStringList(kHiddenWorksPrefsKey);
   hiddenWorks.value = list.toSet();
 }
@@ -52,7 +59,7 @@ Future<void> hideWork({required String lib, required String id}) async {
   await ensureHiddenWorksLoaded();
   if (hiddenWorks.value.contains(key)) return;
   hiddenWorks.value = <String>{...hiddenWorks.value, key};
-  await savePrefStringList(kHiddenWorksPrefsKey, hiddenWorks.value.toList());
+  await _saveHidden();
 }
 
 /// 恢复（撤销隐藏）指定的作品键，返回真正被移除的条数。
@@ -75,15 +82,16 @@ Future<int> restoreHiddenWorks(Iterable<String> keys) async {
   final removed = hiddenWorks.value.length - kept.length;
   if (removed == 0) return 0;
   hiddenWorks.value = kept;
-  await savePrefStringList(kHiddenWorksPrefsKey, kept.toList());
+  await _saveHidden();
   return removed;
 }
 
 /// 清空全部隐藏记录，返回清掉的条数。
 Future<int> clearHiddenWorksStore() async {
+  await ensureHiddenWorksLoaded();
   final n = hiddenWorks.value.length;
   hiddenWorks.value = const <String>{};
-  await savePrefStringList(kHiddenWorksPrefsKey, const <String>[]);
+  await _saveHidden();
   return n;
 }
 
@@ -111,7 +119,7 @@ List<dynamic> filterWorksHidden(
 /// 测试用：清空内存态并允许重新载入。
 @visibleForTesting
 void resetHiddenWorksForTest({Set<String> items = const <String>{}}) {
-  _loaded = true;
+  _load = Future<void>.value();
   hiddenWorks.value = items;
 }
 

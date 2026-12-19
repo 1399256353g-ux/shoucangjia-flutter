@@ -5872,6 +5872,36 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
     });
   }
 
+  void _toggleKeys(Iterable<String> keys, bool select) {
+    final next = toggleAllHidden(_selected, keys, select: select);
+    _selected
+      ..clear()
+      ..addAll(next);
+  }
+
+  Widget _groupHeader(String lib, List<HiddenEntry> entries,
+      {bool selectable = true}) {
+    final keys = entries.map((e) => e.key);
+    final all = allHiddenSelected(_selected, keys);
+    final label = lib.isEmpty ? '未标注库' : libraryDisplayName(lib, lib);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+      child: Row(children: [
+        Expanded(
+          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall),
+        ),
+        Text('${keys.where(_selected.contains).length}/${entries.length}',
+            style: withTabularNumerals(kHintTextStyle)),
+        if (selectable)
+          TextButton(
+            onPressed: _busy ? null : () => setState(() => _toggleKeys(keys, !all)),
+            child: Text(all ? '取消本库' : '全选本库'),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<Set<String>>(
@@ -5894,11 +5924,7 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
                 TextButton(
                   key: const ValueKey('hidden-select-all'),
                   onPressed: () => setState(() {
-                    final next = toggleAllHidden(_selected, keys,
-                        select: !allSel);
-                    _selected
-                      ..clear()
-                      ..addAll(next);
+                    _toggleKeys(keys, !allSel);
                   }),
                   child: Text(allSel ? '取消全选' : '全选'),
                 ),
@@ -5911,16 +5937,7 @@ class _HiddenWorksPageState extends State<HiddenWorksPage> {
                   padding: const EdgeInsets.only(bottom: 88),
                   children: [
                     for (final lib in libs) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                        child: Text(
-                          lib.isEmpty
-                              ? '未标注库'
-                              : libraryDisplayName(lib, lib),
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
+                      _groupHeader(lib, byLib[lib]!, selectable: libs.length > 1),
                       for (final r in byLib[lib]!)
                         CheckboxListTile(
                           key: ValueKey('hidden-row-${r.key}'),
