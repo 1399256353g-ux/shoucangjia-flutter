@@ -12336,6 +12336,7 @@ class _PlayerPageState extends State<PlayerPage>
   int _navAt = 0;
   int _lastKeyNav = 0;
   int? _pendingPage;
+  int? _completedWhilePaging;
   /// 用户暂停意图（唯一真源）。
   ///
   /// 相位机负责「实际有没有在播」，这里只记录「用户想不想播」。
@@ -12918,12 +12919,59 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   void _unbindPlayer() {
+    _completedWhilePaging = null;
     for (final sub in _playerSubs) {
       sub.cancel();
     }
     _playerSubs.clear();
     subPos = null;
     subDur = null;
+  }
+
+  Future<void> _completeCurrentMedia() async {
+    if (_mediaToken != _openToken || paused || !_appForeground) return;
+    final w = _workAt(cur);
+    _markWatched(w);
+    final picture = w['t'] != 'v';
+    switch (videoEndAction(loopOne: loopOne, autoplay: autoplay)) {
+      case VideoEndAction.replay:
+        final generation = _openToken;
+        try {
+          await player.seek(Duration.zero);
+        } catch (error) {
+          if (mounted && generation == _openToken) {
+            _showFailure(classifyPlaybackError(error));
+          }
+          return;
+        }
+        if (!mounted || generation != _openToken || paused || !_appForeground) return;
+        _requestPlayState(playing: true);
+        if (picture) setState(() => _setPicIndex(0));
+        break;
+      case VideoEndAction.nextWork:
+        next();
+        break;
+      case VideoEndAction.stop:
+        if (picture) pauseAuto();
+        break;
+    }
+  }
+
+  void _settlePage() {
+    _setPageSwiping(false);
+    final settled = pc.page?.round();
+    _pendingPage = null;
+    final completed = _completedWhilePaging;
+    _completedWhilePaging = null;
+    if (settled != null && settled != cur) {
+      open(settled);
+    } else if (completed == _openToken) {
+      // 拖回原页时补交完成事件。等滚动通知分发结束后才启动下一次翻页。
+      scheduleMicrotask(() {
+        if (mounted && completed == _openToken && !_pageSwiping &&
+            _pendingPage == null) _completeCurrentMedia();
+      });
+    }
   }
 
   // 播放时钟与尺寸事件顺序不固定，任一后到均可提交首帧。
@@ -12945,41 +12993,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (seedVideoParams) _seedVideoParams(p);
     _playerSubs.add(p.stream.completed.listen((done) {
       if (!identical(p, player)) return;
-      if (!done || !mounted) return;
-      if (_mediaToken != _openToken || paused || _pageSwiping ||
-          _pendingPage != null || !_appForeground) return;
-      final w = _workAt(cur);
-      // G10：播放完成即标记「已看完」
-      _markWatched(w);
-      if (w['t'] != 'v') {
-        // 图文：整首歌放完才切下一条；单条循环时重新播放；都不开就停下图片轮播
-        if (paused) return;
-        if (loopOne) {
-          try {
-            player.seek(Duration.zero);
-            player.play();
-            setState(() => _setPicIndex(0));
-          } catch (_) {}
-        } else if (autoplay) {
-          next();
-        } else {
-          pauseAuto();
-        }
-        return;
-      }
-      // 视频播完：单条循环就重播本条，否则按连播设置切下一条
-      switch (videoEndAction(loopOne: loopOne, autoplay: autoplay)) {
-        case VideoEndAction.replay:
-          try {
-            player.seek(Duration.zero);
-            player.play();
-          } catch (_) {}
-          break;
-        case VideoEndAction.nextWork:
-          next();
-          break;
-        case VideoEndAction.stop:
-          break;
+      if (!mounted || _mediaToken != _openToken) return;
+      if (!done) {
+        _completedWhilePaging = null;
+      } else if (_pageSwiping || _pendingPage != null) {
+        _completedWhilePaging = _openToken;
+      } else {
+        _completeCurrentMedia();
       }
     }));
     _playerSubs.add(p.stream.playing.listen((v) {
@@ -18258,15 +18278,13 @@ class _PlayerPageState extends State<PlayerPage>
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (n) {
                     if (n.depth != 0) return false;
-                    if (n is ScrollStartNotification && n.dragDetails != null) {
+                    if ((n is ScrollStartNotification && n.dragDetails != null) ||
+                        (n is ScrollUpdateNotification && n.dragDetails != null &&
+                            !_pageSwiping)) {
                       _pendingPage = null;
                       _setPageSwiping(true);
                     } else if (n is ScrollEndNotification) {
-                      _setPageSwiping(false);
-                      // 以实际落页提交，反向拖回和中断动画都不沿用中间页。
-                      final settled = pc.page?.round();
-                      _pendingPage = null;
-                      if (settled != null && settled != cur) open(settled);
+                      _settlePage();
                     }
                     return false;
                   },

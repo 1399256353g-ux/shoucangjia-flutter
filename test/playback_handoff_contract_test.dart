@@ -30,6 +30,16 @@ void main() {
     expect(source.substring(start, end), contains('generation != _openToken'));
   });
 
+  test('手势中结束的媒体只在拖回原页时继续处理', () {
+    final start = source.indexOf('void _settlePage()');
+    final end = source.indexOf('void _observeFrame()', start);
+    final body = source.substring(start, end);
+    expect(source, contains('_completedWhilePaging = _openToken;'));
+    expect(body, contains('settled != cur'));
+    expect(body, contains('else if (completed == _openToken)'));
+    expect(body, contains('_completeCurrentMedia()'));
+  });
+
   test('预载交接只执行仍然有效的一轮', () {
     expect(source, contains('_queuedPreloadGen = _preloadGen;'));
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
