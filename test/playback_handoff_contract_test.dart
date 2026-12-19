@@ -16,7 +16,10 @@ void main() {
   });
 
   test('iOS 邻槽只预载视频画面，活动槽交接或冷开时才选择音轨', () {
-    expect(source, contains("!Platform.isIOS || _workAt(i)['t'] == 'v'"));
+    expect(source, contains("!Platform.isIOS || work['t'] == 'v'"));
+    expect(source, contains('_canParkMedia(_workAt(i))'));
+    expect(source, contains('_mediaToken == my && _canParkMedia(w)'));
+    expect(source, contains('await old.player.stop()'));
     final preload = source.indexOf('await slot.selectAudio(false)');
     expect(preload, inInclusiveRange(0, source.indexOf('await slot.player.open(')));
     final park = source.indexOf('await old.selectAudio(false)');

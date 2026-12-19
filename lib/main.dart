@@ -13838,6 +13838,9 @@ class _PlayerPageState extends State<PlayerPage>
   /// 池计划（[planPreloadPool]）只认账本判断条目是否常驻，所以活动槽位与
   /// 刚停靠的旧活动槽位都必须登记；否则池计划会把它们当空槽重新 open。
   /// 同一槽位只保留一条登记（先清后写），避免 sid 复用时出现两条记录。
+  // 图文的唯一轨道是声音，iOS 停靠时不能把已无轨道的实例登记为可复用。
+  bool _canParkMedia(dynamic work) => !Platform.isIOS || work['t'] == 'v';
+
   void _markSlotResident(int sid, int index, String key) {
     if (key.isEmpty || index < 0) return;
     _preloadCache.removeSlot(sid);
@@ -14137,8 +14140,9 @@ class _PlayerPageState extends State<PlayerPage>
         ],
         keyOf: keyOf,
         hasMedia: (i) =>
-            (!Platform.isIOS || _workAt(i)['t'] == 'v') &&
-            workPlayable(_workAt(i)) && preloadMediaPath(_workAt(i)) != null,
+            workPlayable(_workAt(i)) &&
+            _canParkMedia(_workAt(i)) &&
+            preloadMediaPath(_workAt(i)) != null,
       );
       // 池计划是槽位生命周期的唯一决策源：池外空闲槽位立即释放，
       // 不再靠 `_slotForPreload()` 的「预算满就复用」隐式回收
@@ -14297,6 +14301,7 @@ class _PlayerPageState extends State<PlayerPage>
     });
     if (canUsePreload) {
       final old = _active;
+      final parkOld = _canParkMedia(_workAt(fromIndex));
       final target = cachedSlot;
       _slotActive = _slots.indexOf(target);
       // 活动条也登记进账本：池计划只看账本判断常驻，活动槽位不入账就会
@@ -14316,7 +14321,11 @@ class _PlayerPageState extends State<PlayerPage>
           if (mounted && !identical(old, _active)) {
             await old.player.setVolume(0);
             if (Platform.isIOS && mounted && !identical(old, _active)) {
-              await old.selectAudio(false);
+              if (parkOld) {
+                await old.selectAudio(false);
+              } else {
+                await old.player.stop();
+              }
             }
           }
         } catch (_) {}
@@ -14401,7 +14410,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (_failure != null) return;
     if (!canUsePreload) {
       // 只有成功打开的媒体可以在换槽后留作回滑缓存。
-      if (_mediaToken == my) {
+      if (_mediaToken == my && _canParkMedia(w)) {
         _markSlotResident(_active.sid, i, key);
       }
     }
