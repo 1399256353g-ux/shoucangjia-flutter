@@ -12312,6 +12312,15 @@ class _PlaybackSlot {
   late final Player player;
   late final VideoController vc;
 
+  // iOS 各 mpv 实例共享音频会话。预载视频只解画面，交接时才选音轨。
+  Future<void> selectAudio(bool active) async {
+    final native = player.platform;
+    if (native is NativePlayer) {
+      await native.setProperty('aid', active ? 'auto' : 'no');
+      PauseTrace.mark('audio:sid=$sid active=$active');
+    }
+  }
+
   _PlaybackSlot(this.tag,
       {this.sid = 0, DecodeMode mode = DecodeMode.hardware}) {
     player = Player(
@@ -13109,8 +13118,11 @@ class _PlayerPageState extends State<PlayerPage>
     }));
     _playerSubs.add(p.stream.playing.listen((v) {
       if (!identical(p, player)) return;
-      if (!mounted || _opening) return;
-      if (_workAt(cur)['t'] != 'v') return;
+      if (!mounted) return;
+      if (Platform.isIOS) {
+        PauseTrace.mark('playing:$v opening=$_opening paused=$paused sid=${_active.sid}');
+      }
+      if (_opening || _workAt(cur)['t'] != 'v') return;
       if (v) {
         // 播放器报「在播」不等于画面在动：mpv 管线掉线时仍会报 playing=true。
         // 所以这里不再取消健康检查、也不清空自救计数——统一交给
@@ -14027,6 +14039,7 @@ class _PlayerPageState extends State<PlayerPage>
         return false;
       }
       await slot.player.setVolume(0);
+      if (Platform.isIOS) await slot.selectAudio(false);
       // 磁盘缓存属性必须在 loadfile 之前落定，否则这条预载媒体用不上缓存。
       await slot.mpvCacheReady;
       if (!mounted ||
@@ -14122,6 +14135,7 @@ class _PlayerPageState extends State<PlayerPage>
         ],
         keyOf: keyOf,
         hasMedia: (i) =>
+            (!Platform.isIOS || _workAt(i)['t'] == 'v') &&
             workPlayable(_workAt(i)) && preloadMediaPath(_workAt(i)) != null,
       );
       // 池计划是槽位生命周期的唯一决策源：池外空闲槽位立即释放，
@@ -14297,10 +14311,24 @@ class _PlayerPageState extends State<PlayerPage>
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
           await old.player.pause();
-          if (mounted && !identical(old, _active)) await old.player.setVolume(0);
+          if (mounted && !identical(old, _active)) {
+            await old.player.setVolume(0);
+            if (Platform.isIOS && mounted && !identical(old, _active)) {
+              await old.selectAudio(false);
+            }
+          }
         } catch (_) {}
       }
       if (my != _openToken) return;
+      if (Platform.isIOS) {
+        try {
+          await target.selectAudio(true);
+        } catch (error) {
+          if (my == _openToken) _showFailure(classifyPlaybackError(error));
+          return;
+        }
+        if (my != _openToken) return;
+      }
       _mediaToken = my;
       // 停靠旧槽位是 `await`：那两行 pause/setVolume 期间页面可能已被 pop
       // （back 退出时 setState 会直接抛「setState() called after dispose()」）。
@@ -14340,6 +14368,10 @@ class _PlayerPageState extends State<PlayerPage>
           _openMediaUrl = cfg.mediaUrl(w['au'].toString(), lib: wl);
         }
         if (_openMediaUrl.isNotEmpty) {
+          if (Platform.isIOS) {
+            await _active.selectAudio(true);
+            if (my != _openToken) return;
+          }
           _active.mediaUrl = _openMediaUrl;
           _bindPlayer();
           await player.open(
