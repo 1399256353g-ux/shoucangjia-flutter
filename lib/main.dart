@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
 import 'dart:math' show Random, max, min;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
@@ -12401,6 +12402,7 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _preloadTimer;
   int _preloadGen = 0;
   bool _preloadRunning = false;
+  int? _queuedPreloadGen;
   // 线③：相邻视频 HTTP Range 预取（只预热 NAS 页缓存，不占播放器槽位）
   final VideoPrefetcher _videoPrefetch = VideoPrefetcher();
   Timer? _videoPrefetchTimer;
@@ -12835,7 +12837,7 @@ class _PlayerPageState extends State<PlayerPage>
       final ready = _prefsReady;
       if (ready != null) {
         unawaited(ready.then((_) {
-          if (mounted) open(widget.start);
+          if (mounted && _openToken == 0) open(widget.start);
         }));
       } else {
         open(widget.start);
@@ -14034,11 +14036,19 @@ class _PlayerPageState extends State<PlayerPage>
       return false;
     } finally {
       _preloadBusy.remove(slot);
+      // 取消时忙槽被释放流程跳过，未登记成功的槽位由任务归还。
+      if (mounted && !_preloadCache.containsSlot(slot.sid)) {
+        _releaseSlots((s) => identical(s, slot));
+      }
     }
   }
 
   Future<void> _runPreloads() async {
-    if (!mounted || _preloadRunning) return;
+    if (!mounted) return;
+    if (_preloadRunning) {
+      _queuedPreloadGen = _preloadGen;
+      return;
+    }
     if (AppSettings.preloadPerSide <= 0) return;
     _preloadRunning = true;
     final gen = ++_preloadGen;
@@ -14091,14 +14101,17 @@ class _PlayerPageState extends State<PlayerPage>
       }
     } finally {
       _preloadRunning = false;
+      // 串行交接给最新一轮，已取消的请求不会复活。
+      final queued = _queuedPreloadGen;
+      _queuedPreloadGen = null;
+      if (queued == _preloadGen) unawaited(_runPreloads());
     }
   }
 
   Future<void> open(int i, {bool saveProgress = true}) async {
     if (widget.works.isEmpty || i < 0 || i >= widget.works.length) return;
-    // 切条前的条目身份：旧活动槽位要被「停靠」进池，登记时用它的序号与键。
+    // 记录切换来源，停靠时沿用成功打开后写入的账本。
     final fromIndex = cur;
-    final fromKey = preloadKeyFor(_workAt(cur), _libFor(_workAt(cur)));
     // 非用户暂停自救：正常切条/重开时重置计数；自救触发的 reopen 保留计数，
     // 否则「重开 → 又停 → 再重开」会无限循环。
     final switching = i != cur;
@@ -14129,8 +14142,9 @@ class _PlayerPageState extends State<PlayerPage>
       _slowBufferTimer?.cancel();
       _preloadTimer?.cancel();
       _preloadTimer = null;
-      ++_openToken;
+      final my = ++_openToken;
       _opening = false;
+      final programmatic = _pendingPage == i;
       _pendingPage = null;
       _mediaToken = -1;
       _pausedByBackground = false;
@@ -14139,7 +14153,7 @@ class _PlayerPageState extends State<PlayerPage>
       try {
         await player.stop();
       } catch (_) {}
-      if (!mounted) return;
+      if (!mounted || my != _openToken) return;
       // 不可播放条目：没有媒体、也没有等待中的起播，相位必须明确落到
       // 「暂停」，不能留着上一条的 playing/opening。
       _feed(PlaybackEvent.open);
@@ -14147,7 +14161,7 @@ class _PlayerPageState extends State<PlayerPage>
       // 页面位置与播放索引必须是同一个数：两者不一致时，重建后的翻页物理
       // 会以新索引为起点，把页面从中间位置拉回上一页（iOS 上表现为
       // 「刚开始播就卡住、又回到上一条」）。
-      if (_pendingPage == null && pc.hasClients) {
+      if (!programmatic && pc.hasClients) {
         final page = pc.page;
         if (page != null && (page - i.toDouble()).abs() > 0.01) {
           pc.jumpToPage(i);
@@ -14180,6 +14194,7 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadTimer?.cancel();
     _preloadTimer = null;
     manualPic = false;
+    final programmatic = _pendingPage == i;
     _pendingPage = null;
     _mediaToken = -1;
     _blackGuard?.cancel();
@@ -14205,7 +14220,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 假告警持续污染，之后真正的暂停/起播异常就淹没了。
     _feed(canUsePreload ? PlaybackEvent.mediaReady : PlaybackEvent.open);
     // 同上：让 PageView 的实际位置与播放索引对齐（只在不是程序化翻页时）。
-    if (_pendingPage == null && pc.hasClients) {
+    if (!programmatic && pc.hasClients) {
       final page = pc.page;
       if (page != null && (page - i.toDouble()).abs() > 0.01) {
         pc.jumpToPage(i);
@@ -14250,13 +14265,14 @@ class _PlayerPageState extends State<PlayerPage>
       // 「秒开」只能等下一次预载）。改为停靠：暂停 + 静音，媒体留在解码器里，
       // 账本按它自己的序号/键登记，回滑直接命中。释放仍走 _releaseSlots()。
       if (!identical(old, target)) {
-        _markSlotResident(old.sid, fromIndex, fromKey);
+        // 不按 cur 推断旧槽位内容，未完成的冷开没有有效登记。
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
           await old.player.pause();
-          await old.player.setVolume(0);
+          if (mounted && !identical(old, _active)) await old.player.setVolume(0);
         } catch (_) {}
       }
+      if (my != _openToken) return;
       _mediaToken = my;
       // 停靠旧槽位是 `await`：那两行 pause/setVolume 期间页面可能已被 pop
       // （back 退出时 setState 会直接抛「setState() called after dispose()」）。
@@ -14269,6 +14285,7 @@ class _PlayerPageState extends State<PlayerPage>
       });
     } else {
       PauseTrace.mark('open:stop-current');
+      _preloadCache.removeSlot(_active.sid);
       try {
         await player.stop();
       } catch (_) {}
@@ -14317,16 +14334,18 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     if (_failure != null) return;
     if (!canUsePreload) {
-      // 新开媒体（非池命中）：这一槽位的旧登记已随 stop() 失效，先作废；
-      // 视频按实际条目重新登记，图文不占池位。
-      _preloadCache.removeSlot(_active.sid);
-      if (w['t'] == 'v') _markSlotResident(_active.sid, i, key);
+      // 只有成功打开的媒体可以在换槽后留作回滑缓存。
+      if (_mediaToken == my) {
+        _markSlotResident(_active.sid, i, key);
+      }
     }
     _loadTimeout?.cancel();
     _loadTimeout = null;
     // I3：等首帧/时长就绪再起播，避免解码器刚启动就推进造成画面抽搐。
     // 预缓冲命中的媒体通常立刻有 duration，这里只是兜底，最多等 ~0.5s。
-    for (var attempt = 0; attempt < firstFrameAttempts; attempt++) {
+    for (var attempt = 0;
+        _mediaToken == my && attempt < firstFrameAttempts;
+        attempt++) {
       var known = Duration.zero;
       try {
         known = player.state.duration;
@@ -14351,8 +14370,10 @@ class _PlayerPageState extends State<PlayerPage>
     _fadeGen++;
     try {
       await player.setVolume(fadeIn ? 0 : volume);
+      if (my != _openToken) return;
       await player.setRate(speed);
     } catch (_) {}
+    if (my != _openToken) return;
     // G10：同一作品再次打开时从上次位置续播（已看完则从头）
     if (w['t'] == 'v') {
       final at = resumeMs(WatchProgressStore.of(wl, _watchIdFor(w)));
@@ -14365,16 +14386,19 @@ class _PlayerPageState extends State<PlayerPage>
         } catch (_) {}
       }
     }
+    if (my != _openToken) return;
     // 媒体已就绪，恢复采信播放器事件；此后一切以用户意图 paused 为准
     _opening = false;
     if (shouldAutoPlay(paused: paused, opening: _opening)) {
       try {
         await player.play();
       } catch (_) {}
+      if (my != _openToken) return;
       // open 后再确认一次速率，避免个别 Windows 解码器在起播时重置为 1x
       try {
         await player.setRate(speed);
       } catch (_) {}
+      if (my != _openToken) return;
       // I3：起播后再淡入到目标音量（约 270ms），不再「啪」地直接满音量
       if (fadeIn) _startAudioFade(my);
 
@@ -14592,12 +14616,15 @@ class _PlayerPageState extends State<PlayerPage>
           widget.onNeedMore != null &&
           base >= widget.works.length - 1) {
         _fetchingMore = true;
+        final requestToken = _openToken;
         widget.onNeedMore!().then((ok) {
           _fetchingMore = false;
           if (!mounted) return;
-          if (ok && widget.works.length > base) {
+          if (ok && widget.works.length > base + 1) {
             setState(() {});
-            _step(delta, instant: instant);
+            if (requestToken == _openToken && (_pendingPage ?? cur) == base) {
+              _step(delta, instant: instant);
+            }
           }
         }).catchError((_) {
           _fetchingMore = false;
@@ -14842,6 +14869,10 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// 切条时收起评论面板/长按菜单，避免带到下一条。
   void _resetOverlaysOnSwitch() {
+    // 预览只属于起手时的作品，切条后旧手势不能提交到新媒体。
+    _scrubActive = false;
+    _scrubFrac = null;
+    _picDragVN.value = null;
     if (_commentVisible) {
       _commentVisible = false;
       _commentFraction = kCommentPanelClosedFraction;
@@ -16010,6 +16041,7 @@ class _PlayerPageState extends State<PlayerPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     PauseTrace.mark('page:dispose');
+    ++_openToken;
     _stallTimer?.cancel();
     // G10：退出播放页前落盘当前进度
     _saveWatchProgress(force: true);
@@ -17625,7 +17657,7 @@ class _PlayerPageState extends State<PlayerPage>
                 // owner 2026-11-25：「windows 版进度条也不能点击跳转」——
                 // 桌面端鼠标点击跳转是标准交互，这里补上；**移动端仍然只认
                 // 拖动**（手指在细条上点一下多半是误触，不是想跳转）。
-                onTapDown: desktop
+                onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
                 onHorizontalDragStart: (d) =>
@@ -17633,7 +17665,7 @@ class _PlayerPageState extends State<PlayerPage>
                 onHorizontalDragUpdate: (d) =>
                     _scrubMove(d.localPosition, width),
                 onHorizontalDragEnd: (_) => _scrubEnd(),
-                onHorizontalDragCancel: () => _scrubEnd(),
+                onHorizontalDragCancel: () => _scrubEnd(commit: false),
               ),
             ),
           ),
@@ -17692,10 +17724,10 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   /// 松手才跳转：拖动过程不暂停、不 seek，避免解码器被反复拖动。
-  void _scrubEnd() {
+  void _scrubEnd({bool commit = true}) {
     if (!mounted || !_scrubActive) return;
     final f = _scrubFrac;
-    _settleScrub(f ?? 0, seek: f != null);
+    _settleScrub(f ?? 0, seek: commit && f != null);
   }
 
   /// 桌面端点按进度条跳转（owner 2026-11-25）。
@@ -18295,6 +18327,7 @@ class _PlayerPageState extends State<PlayerPage>
                   onNotification: (n) {
                     if (n.depth != 0) return false;
                     if (n is ScrollStartNotification && n.dragDetails != null) {
+                      _pendingPage = null;
                       _setPageSwiping(true);
                     } else if (n is ScrollEndNotification) {
                       _setPageSwiping(false);
@@ -18332,7 +18365,8 @@ class _PlayerPageState extends State<PlayerPage>
                       if (_pageSwiping) {
                         _swipePendingIndex = i;
                       } else {
-                        open(i);
+                        // 跳过坏条目或乱序跨页时，中间页不能打断目标动画。
+                        if (_pendingPage == null || _pendingPage == i) open(i);
                       }
                     },
                     itemBuilder: (_, i) {
@@ -18874,7 +18908,7 @@ class _PlayerPageState extends State<PlayerPage>
                       onHorizontalDragUpdate: (d) =>
                           _scrubMove(at(d.globalPosition.dx), cc.maxWidth),
                       onHorizontalDragEnd: (_) => _scrubEnd(),
-                      onHorizontalDragCancel: _scrubEnd,
+                      onHorizontalDragCancel: () => _scrubEnd(commit: false),
                     );
                   }),
                 ),
@@ -18974,7 +19008,6 @@ class _RecommendPageState extends State<RecommendPage> {
   bool _loadingMore = false;
   bool _moreExhausted = false;
   int _moreSeq = 0;
-  bool _showAll = false;
   final Set<int> _usedSeeds = {};
   // J11：推荐页支持作者筛选（与总览/排行/搜索共享状态）
   LibMeta? meta;
@@ -18986,7 +19019,9 @@ class _RecommendPageState extends State<RecommendPage> {
   void initState() {
     super.initState();
     loadPageFilter('recommend').then((v) {
-      if (mounted) setState(() => _filter = v);
+      if (!mounted) return;
+      setState(() => _filter = v);
+      if (!loading && v.isActive) unawaited(_fillVisibleToCap());
     });
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -19002,6 +19037,7 @@ class _RecommendPageState extends State<RecommendPage> {
 
 
   Future<void> load({required bool refresh}) async {
+    if (refresh && loading) return;
     if (refresh) batch++;
     final seed = DateTime.now().millisecondsSinceEpoch ~/ 1000 + batch * 7919;
     setState(() {
@@ -19011,7 +19047,7 @@ class _RecommendPageState extends State<RecommendPage> {
     });
     _moreExhausted = false;
     _moreSeq = 0;
-    _showAll = false;
+    _loadingMore = false;
     _usedSeeds
       ..clear()
       ..add(seed);
@@ -19039,7 +19075,7 @@ class _RecommendPageState extends State<RecommendPage> {
       final merged = await _fetchPage(seed, _fetchCount);
       if (!mounted) return;
       setState(() {
-        works = merged;
+        works = mergeRecommendPages(const [], merged);
         _authorCount.clear();
         for (final w in works) {
           if (w is! Map) continue;
@@ -19116,11 +19152,17 @@ class _RecommendPageState extends State<RecommendPage> {
   }
 
   Future<bool> _loadMore({List? target}) async {
-    if (_loadingMore || _moreExhausted || !mounted) return false;
+    if (!mounted || loading) return false;
+    final requestBatch = batch;
+    final size = MediaQuery.sizeOf(context);
+    final visible = _visibleWorks;
+    // 网格可能已在后台补齐。先同步播放器缺少的可见作品，再判断上限。
+    if (target != null && _appendVisible(target, visible, size)) return true;
+    if (_loadingMore || _moreExhausted) return false;
     // owner 2026-12-15：「筛选后拉不满 80 个」——上限此前比的是**拉到的
     // 原始条数**（80），其中被筛掉的其他库作品也占名额，剩下的可见条数
     // 自然到不了 80。改为比**筛选后的可见条数**：不够就继续拉下一批。
-    if (_visibleWorks.length >= _capOf(MediaQuery.sizeOf(context))) {
+    if (visible.length >= _capOf(size)) {
       return false;
     }
     _loadingMore = true;
@@ -19137,14 +19179,13 @@ class _RecommendPageState extends State<RecommendPage> {
         } catch (_) {
           return false; // 失败静默：保留现有列表，下次滚动可再试
         }
+        if (!mounted || requestBatch != batch) return false;
         if (page.isEmpty) {
           _moreExhausted = true;
           return false;
         }
         final merged = mergeRecommendPages(works, page);
         if (merged.length == works.length) continue; // 整批重复，换 seed 重试
-        final appended = merged.sublist(works.length);
-        if (!mounted) return false;
         setState(() {
           works = merged;
           _authorCount.clear();
@@ -19155,20 +19196,13 @@ class _RecommendPageState extends State<RecommendPage> {
             _authorCount[a] = (_authorCount[a] ?? 0) + 1;
           }
         });
-        if (target != null && !identical(target, works)) {
-          try {
-            target.addAll(appended);
-          } catch (_) {
-            // 目标列表不可变时忽略：播放器下次 next() 会再请求。
-          }
-        }
-        _showAll = true;
-        return appended.isNotEmpty;
+        if (target == null) return true;
+        return _appendVisible(target, _visibleWorks, size);
       }
       _moreExhausted = true;
       return false;
     } finally {
-      _loadingMore = false;
+      if (requestBatch == batch) _loadingMore = false;
     }
   }
 
@@ -19432,12 +19466,23 @@ class _RecommendPageState extends State<RecommendPage> {
     unawaited(_fillVisibleToCap());
   }
 
-  /// 首屏展示数量：默认铺满一屏；设置更大时按设置；续播过则全部展示。
+  bool _appendVisible(List target, List visible, Size size) {
+    final seen = target.toSet();
+    final cap = _capOf(size);
+    final before = target.length;
+    final candidates = filterWorksHidden(_displayWorks(visible, size),
+        libOf: (w) => workLibOf(w, fallback: cfg.lib));
+    for (final w in candidates) {
+      if (target.length >= cap) break;
+      if (seen.add(w)) target.add(w);
+    }
+    return target.length > before;
+  }
+
+  /// 列表和续播共用筛选后的数量上限。
   List _displayWorks(List visible, Size size) {
-    if (_showAll) return visible;
     final cap = _capOf(size);
     if (visible.length <= cap) return visible;
-    // 续播时要往播放器手里的同一列表追加，必须是可变列表。
     return visible.take(cap).toList();
   }
 
@@ -22399,8 +22444,8 @@ class _WorkGridState extends State<WorkGrid> {
   @override
   void didUpdateWidget(covariant WorkGrid old) {
     super.didUpdateWidget(old);
-    if (!identical(old.works, widget.works) ||
-        old.works.length != widget.works.length) {
+    // 父页筛选会重建列表容器，同一批作品不应重置分页。
+    if (!listEquals(old.works, widget.works)) {
       // 推荐页续播是「尾部追加」：保留已渲染进度，新条目随滚动出现。
       final appended = widget.onEndReached != null &&
           widget.works.length > old.works.length &&
