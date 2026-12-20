@@ -7,10 +7,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter/widgets.dart' show State;
 
 import 'cover_admin.dart';
+import 'cover_history.dart';
 import 'error_text.dart';
 import 'toast.dart';
 import 'http_json.dart';
-import 'media_path.dart';
+import 'lib_cover.dart' show coverUrlOf;
 import 'api_timeout.dart';
 
 /// C2：库卡片「本地选图上传封面」的结果。
@@ -113,6 +114,12 @@ Future<CoverUploadResult> pickAndUploadCover({
   required String libId,
   String unitRel = '',
 }) async {
+  return pickCoverBytes((bytes) => uploadCoverBytes(
+      bytes: bytes, url: url, headers: headers, libId: libId, unitRel: unitRel));
+}
+
+Future<CoverUploadResult> pickCoverBytes(
+    Future<CoverUploadResult> Function(List<int>) save) async {
   XFile? picked;
   try {
     // iOS：file_selector 在部分系统上打不开，改用系统照片选择器（image_picker），
@@ -142,13 +149,7 @@ Future<CoverUploadResult> pickAndUploadCover({
   final bad = imageBytesError(bytes);
   if (bad != null) return CoverUploadResult(false, bad);
 
-  return uploadCoverBytes(
-    bytes: bytes,
-    url: url,
-    headers: headers,
-    libId: libId,
-    unitRel: unitRel,
-  );
+  return save(bytes);
 }
 
 /// 直接用已有图片字节上传封面（播放页「设置封面」截帧/取当前图时用）。
@@ -181,20 +182,63 @@ Future<CoverUploadResult> uploadCoverBytes({
         false,
         '${failureLine('上传', kNetworkAbnormalText)}，请检查连接后重试');
   }
-  if (r.statusCode != 200) {
-    // 状态码文案的归类只有一个出口（与作者头像/封面历史同源）：
-    // 此前这里手拼 `HTTP n`，同一个 413 在封面上传显示「HTTP 413」、
-    // 在头像上传显示「图片过大」。
-    final msg = apiFailureText(r.statusCode, jsonObjectOrEmpty(r),
-        requireOk: false, statusText: coverErrorText);
-    return CoverUploadResult(false, failureLine('上传', msg!));
+  final result = parseCoverUpload(r, unit: unitRel.isNotEmpty);
+  if (!result.ok) return result;
+  return confirmUploadedCover(result, upload: Uri.parse(url),
+      headers: headers, libId: libId, unitRel: unitRel);
+}
+
+CoverUploadResult parseCoverUpload(http.Response r, {required bool unit}) {
+  final data = jsonObjectOrEmpty(r);
+  final error = apiFailureText(r.statusCode, data,
+      requireOk: false, statusText: coverErrorText);
+  if (error != null) return CoverUploadResult(false, failureLine('上传', error));
+  final nested = coverUrlOf(data['cover']);
+  final path = nested.isEmpty ? coverUrlOf(data) : nested;
+  if (path.isEmpty) {
+    return const CoverUploadResult(false, '服务端未返回有效封面地址，无法确认保存');
   }
-  var coverPath = '';
-  try {
-    final j = jsonOf(r);
-    if (j is Map) coverPath = '${j['u'] ?? ''}'.trim();
-  } catch (_) {}
-  return CoverUploadResult(
-      true, unitRel.isEmpty ? '封面已更新' : '单元库封面已更新',
-      url: isMediaPath(coverPath) ? coverPath : '');
+  return CoverUploadResult(true, unit ? '单元库封面已更新' : '封面已更新',
+      url: path);
+}
+
+/// 文件上传和当前指针是两种状态。只激活刚上传的版本，绝不猜测首条历史。
+Future<CoverUploadResult> confirmUploadedCover(CoverUploadResult result, {
+  required Uri upload,
+  required Map<String, String> headers,
+  required String libId,
+  String unitRel = '',
+  http.Client? client,
+}) async {
+  final scope = coverScopeBody(lib: libId, unitRel: unitRel);
+  final versions = upload.resolve('versions').replace(queryParameters: {
+    ...upload.queryParameters,
+    for (final e in scope.entries) e.key: e.value.toString(),
+  });
+  Future<CoverListResult> read() =>
+      fetchCoverVersions(url: versions, headers: headers, client: client);
+  final history = await read();
+  if (!history.ok) {
+    return CoverUploadResult(false, '图片已上传，无法核对当前封面：${history.message}');
+  }
+  final matches = history.versions.where((v) => v.url == result.url);
+  if (matches.isEmpty) {
+    return const CoverUploadResult(false, '图片已上传，但该库历史中没有对应封面版本');
+  }
+  final version = matches.first;
+  if (version.current) return result;
+  if (history.versions.any((v) => v.current && v.at > version.at)) {
+    return const CoverUploadResult(false, '该库已有更新的封面，本次未覆盖');
+  }
+  final selected = await restoreCoverVersion(
+    url: upload.resolve('restore').replace(queryParameters: upload.queryParameters),
+    headers: headers, libId: libId, unitRel: unitRel,
+    version: version.version, ext: version.ext, client: client,
+  );
+  if (!selected.ok) return CoverUploadResult(false, selected.message);
+  final updated = await read();
+  if (!updated.versions.any((v) => v.current && v.url == result.url)) {
+    return const CoverUploadResult(false, '已生成封面，但无法确认该库当前封面指针');
+  }
+  return result;
 }

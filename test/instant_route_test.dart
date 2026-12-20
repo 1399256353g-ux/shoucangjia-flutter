@@ -13,6 +13,19 @@ void main() {
     expect(r.opaque, isTrue);
   });
 
+  testWidgets('作者页来源可在播放页移开时露出原页面', (tester) async {
+    const source = ValueKey('source');
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(key: source)));
+    final context = tester.element(find.byKey(source));
+    Navigator.of(context).push(instantRoute<void>(
+      (_) => const SizedBox.expand(),
+      opaque: false,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(source), findsOneWidget);
+    expect(ModalRoute.of(context)!.isCurrent, isFalse);
+  });
+
   testWidgets('instantRoute 的 transitionsBuilder 直接返回 child（不叠任何动画层）',
       (tester) async {
     final r = instantRoute<void>((_) => const SizedBox.shrink());

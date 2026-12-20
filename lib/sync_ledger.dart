@@ -174,9 +174,10 @@ class SyncLog {
   final List<SyncRun> runs;
   final int total;
   final int keptDays;
+  final bool incomplete;
 
   const SyncLog(
-      {this.runs = const <SyncRun>[], this.total = 0, this.keptDays = 7});
+      {this.runs = const <SyncRun>[], this.total = 0, this.keptDays = 7, this.incomplete = false});
 
   static const empty = SyncLog();
 
@@ -226,13 +227,27 @@ SyncRun _runOf(Map m) {
 SyncLog parseSyncLog(dynamic raw) {
   if (raw is! Map) return SyncLog.empty;
   final list = raw['runs'] ?? raw['items'] ?? raw['logs'];
-  final runs = <SyncRun>[
-    if (list is List)
-      for (final e in list)
-        if (e is Map) _runOf(e),
-  ];
+  final runs = <SyncRun>[];
+  var incomplete = list is! List;
+  if (list is List) {
+    for (final entry in list) {
+      if (entry is! Map || entry.isEmpty) {
+        incomplete = true;
+        continue;
+      }
+      final run = _runOf(entry);
+      final items = entry['items'];
+      if (run.id.trim().isEmpty || run.at <= 0 ||
+          (items != null && (items is! List || items.length != run.items.length)) ||
+          run.items.any((item) => item.id.trim().isEmpty)) {
+        incomplete = true;
+      }
+      runs.add(run);
+    }
+  }
   return SyncLog(
     runs: runs,
+    incomplete: incomplete,
     total: intOf(raw['total'], runs.length),
     // 保留天数与写设置那条路（`parseKeepDays`）**同一条规则**：只可能是 1..90。
     //

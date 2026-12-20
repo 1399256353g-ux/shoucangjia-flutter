@@ -168,7 +168,7 @@ void main() {
       // 顶级卡直连 manualCoverUrl；单元库卡走 unitManualCoverUrl（内部同样
       // 唯一转发到 manualCoverUrl），解析入口仍只有这一处。
       expect(RegExp(r'manualCoverUrl\(').allMatches(main).length, 1);
-      expect(main.contains('unitManualCoverUrl('), isTrue);
+      expect(main.contains('unitCoverUrl(u,'), isTrue);
       expect(RegExp(r'manualCoverUrl\(').allMatches(view).length, 1);
       // 旧写法特征：`libOfMediaPath(pick)` 紧跟 `cfg.mediaUrl(pick, lib:`。
       for (final src in <String>[main, view]) {

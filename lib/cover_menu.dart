@@ -10,6 +10,8 @@
 /// 注入，保持与各页面的连接/鉴权一致。
 library;
 
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -38,6 +40,7 @@ class CoverMenuOutcome {
 
 /// 卡片封面菜单所需的服务端动作（由宿主页面注入）。
 class CoverMenuActions {
+  final bool localRoot;
   final String libId;
 
   /// 空串表示基础库封面；非空表示单元库封面（指针在 unit-covers.json）。
@@ -60,6 +63,7 @@ class CoverMenuActions {
 
   const CoverMenuActions({
     required this.libId,
+    this.localRoot = false,
     this.unitRel = '',
     this.headers = const <String, String>{},
     required this.urlOf,
@@ -90,7 +94,7 @@ Future<CoverMenuOutcome?> showCoverMenu(
           child: Row(children: [
             const Icon(Icons.image_outlined, size: 18),
             const SizedBox(width: 8),
-            Text(actions.unitRel.isEmpty ? '基础库封面' : '单元库封面',
+            Text(actions.localRoot ? '媒体库封面（仅本机）' : actions.unitRel.isEmpty ? '基础库封面' : '单元库封面',
                 style: const TextStyle(
                     fontSize: 14, fontWeight: FontWeight.w600)),
           ]),
@@ -112,7 +116,7 @@ Future<CoverMenuOutcome?> showCoverMenu(
           key: const ValueKey('cover-menu-auto'),
           leading: const Icon(Icons.auto_awesome_outlined),
           title: const Text('恢复自动封面'),
-          subtitle: const Text('回到播放量最高的作品封面'),
+          subtitle: Text(actions.localRoot ? '使用媒体库词条颜色' : '按库自动选择封面'),
           onTap: () => Navigator.of(ctx).pop('auto'),
         ),
         ListTile(
@@ -227,7 +231,9 @@ Future<CoverMenuOutcome?> _pickHistory(
                       child: Stack(fit: StackFit.expand, children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: CachedNetworkImage(
+                          child: actions.localRoot
+                              ? Image.file(File(v.url), fit: BoxFit.cover, cacheWidth: 320)
+                              : CachedNetworkImage(
                             cacheManager: DiziCache.manager,
                             imageUrl: withImageWidth(actions.urlOf(v.url), 320),
                             httpHeaders: actions.headers,

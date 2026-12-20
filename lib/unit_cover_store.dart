@@ -52,7 +52,9 @@ class UnitCoverStore {
   static String _keyOf(String ns, String scope, String id) =>
       '$ns:${scope.trim()}$_sep$id';
 
-  /// 单元库封面的键（连接 + 归一化 rel）。
+  /// 媒体库根与空路径单元库分开存储。
+  static String mediaKey(String id) => _keyOf('m', '', id);
+
   static String unitKey(String rel, {String serverId = ''}) =>
       _keyOf('u', serverId, normalizeUnitRel(rel));
 
@@ -69,7 +71,7 @@ class UnitCoverStore {
   /// 键必须带命名空间与分隔符，否则视为脏键（不读也不写）。
   static bool _isWellFormed(String key) {
     if (key.isEmpty) return false;
-    if (!key.startsWith('u:') && !key.startsWith('b:')) return false;
+    if (!key.startsWith('u:') && !key.startsWith('b:') && !key.startsWith('m:')) return false;
     return key.contains(_sep);
   }
 

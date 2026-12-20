@@ -42,6 +42,17 @@ void main() {
     expect(LibraryBadge.colorForUnit('secret'), LibraryBadge.gray);
   });
 
+  test('媒体库新配色覆盖旧表残留，重载与恢复默认一致', () async {
+    const id = 'media:1';
+    LibraryBadge.custom[id] = 0xFF112233;
+    await LibraryBadge.setTopColor(id, 0xFF445566);
+    await LibraryBadge.load();
+    expect(LibraryBadge.colorForUnit(id), 0xFF445566);
+    await LibraryBadge.setSource(id, BadgeColorSource.inheritTop);
+    await LibraryBadge.load();
+    expect(LibraryBadge.hasOwnColor(id), isFalse);
+  });
+
   test('非媒体库 id 不写进媒体库色表', () async {
     await LibraryBadge.setTopColor('A', 0xFFABCDEF);
     expect(LibraryBadge.topColorFor('A'), isNull);

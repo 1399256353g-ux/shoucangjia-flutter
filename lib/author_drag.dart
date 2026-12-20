@@ -68,39 +68,26 @@ class AuthorDrag {
   }
 }
 
-/// 左滑进作者页的「能不能起手」判定（owner 2026-11-22）。
-///
-/// 全部规则集中在这里，播放页只负责传当次实测值：
-///  - 从作者页进来的作品：永远不能（否则原地绕回同一作者）；
-///  - 非全屏：只有右侧 [edgeWidth] 内起手才算（避免画面中间误触）；
-///  - 全屏：任意位置可起手，但**任务栏区域除外**（任务栏可见时，
-///    底部 [taskbarHeight] 内起手交给任务栏/进度条）；
-///  - 宽度/高度非法时不放行，避免除以 0 后的误判。
-bool authorDragAllowed({
+/// 横轴赢得手势竞争后，按起手方向和按下时的图片位置锁定本次动作。
+/// 进度条等子控件在舞台之前参加竞争。
+enum StageSwipe { none, back, previous, next, author, returnToAuthor }
+
+StageSwipe stageSwipe({
+  required double dx,
+  required bool video,
+  required int index,
+  required int count,
+  required bool backEdge,
   required bool fromAuthor,
-  required bool fullscreen,
-  required double startDx,
-  required double startDy,
-  required double width,
-  required double screenHeight,
-  required double taskbarHeight,
-  required bool taskbarVisible,
-  double edgeWidth = 48,
 }) {
-  if (fromAuthor) return false;
-  if (width <= 0) return false;
-  if (!fullscreen) {
-    // 右边缘起手：startDx 距右边不足 edgeWidth。
-    return width - startDx <= edgeWidth;
+  if (dx == 0 || !dx.isFinite) return StageSwipe.none;
+  if (dx > 0 && backEdge) return StageSwipe.back;
+  if (!video && (index < 0 || index >= count)) return StageSwipe.none;
+  if (dx > 0) {
+    return !video && index > 0 ? StageSwipe.previous : StageSwipe.none;
   }
-  // 全屏：排除任务栏热区（只在任务栏可见时排除；隐藏后该区域是普通画面）。
-  if (taskbarVisible &&
-      taskbarHeight > 0 &&
-      screenHeight > 0 &&
-      startDy >= screenHeight - taskbarHeight) {
-    return false;
-  }
-  return true;
+  if (!video && index < count - 1) return StageSwipe.next;
+  return fromAuthor ? StageSwipe.returnToAuthor : StageSwipe.author;
 }
 
 /// 自带 Ticker 的 vsync。
@@ -154,6 +141,43 @@ class AuthorDragController extends ChangeNotifier {
   }
 }
 
+/// push 会取消当前指针。拖动中只挂预览，确认后在同一帧把页面
+/// 迁到路由，保留作者页状态和同一个动画进度。
+class AuthorDragPreview {
+  AuthorDragPreview(BuildContext context, Widget page)
+      : _page = KeyedSubtree(key: GlobalKey(), child: page) {
+    _entry = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: _AuthorDragHost(drag: drag, preview: true, child: _page),
+      ),
+    );
+    Overlay.of(context).insert(_entry);
+  }
+
+  final drag = AuthorDragController();
+  final Widget _page;
+  late final OverlayEntry _entry;
+
+  void _detach() {
+    _entry.remove();
+    _entry.dispose();
+  }
+
+  void cancel() {
+    _detach();
+    drag.dispose();
+  }
+
+  Future<void> open(BuildContext context) {
+    _detach();
+    final route = AuthorDragRoute(drag: drag, builder: (_) => _page);
+    route.completed.whenComplete(drag.dispose);
+    final result = Navigator.of(context).push<void>(route);
+    drag.settleTo(1, opening: true);
+    return result;
+  }
+}
+
 /// 承载作者页的透明路由：页面内容由 [builder] 生成，位置完全由 [drag] 决定。
 class AuthorDragRoute extends PageRoute<void> {
   AuthorDragRoute({required this.builder, required this.drag});
@@ -190,7 +214,8 @@ class AuthorDragRoute extends PageRoute<void> {
 }
 
 class _AuthorDragHost extends StatefulWidget {
-  const _AuthorDragHost({required this.drag, required this.child});
+  const _AuthorDragHost({required this.drag, required this.child, this.preview = false});
+  final bool preview;
   final AuthorDragController drag;
   final Widget child;
 
@@ -246,52 +271,61 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final w = size.width;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
-      },
-      child: AnimatedBuilder(
-        animation: widget.drag,
-        builder: (context, child) {
-          final p = widget.drag.progress;
-          final offset = (1 - p) * w;
-          return Stack(children: [
-            // 轻微压暗下层播放页，进度越大越暗
-            Positioned.fill(
+    final surface = AnimatedBuilder(
+      animation: widget.drag,
+      builder: (context, child) {
+        final p = widget.drag.progress;
+        final offset = (1 - p) * w;
+        return Stack(children: [
+          // 轻微压暗下层播放页，进度越大越暗
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(color: Colors.black.withValues(alpha: 0.25 * p)),
+            ),
+          ),
+          Transform.translate(
+            offset: Offset(offset, 0),
+            child: SizedBox(
+              width: w,
+              height: size.height,
               child: IgnorePointer(
-                child: ColoredBox(color: Colors.black.withValues(alpha: 0.25 * p)),
+                ignoring: p < 0.999,
+                child: child,
               ),
             ),
-            Transform.translate(
-              offset: Offset(offset, 0),
-              child: SizedBox(
-                width: w,
-                height: size.height,
-                child: IgnorePointer(
-                  ignoring: p < 0.999,
-                  child: child,
-                ),
-              ),
-            ),
-            // 展开后：左侧边缘右滑跟手收回
-            if (p >= 0.999)
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: AuthorDrag.edgeDragWidth,
+          ),
+          // 展开后：左侧边缘右滑跟手收回
+          if (!widget.preview)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: AuthorDrag.edgeDragWidth,
+              // 跟手时保留识别器，只禁止新指针起手。
+              child: IgnorePointer(
+                ignoring: p < 0.999,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onHorizontalDragStart: _edgeStart,
                   onHorizontalDragUpdate: (d) => _edgeUpdate(d, w),
                   onHorizontalDragEnd: _edgeEnd,
+                  onHorizontalDragCancel: () {
+                    if (!_closing) widget.drag.settleTo(1, opening: true);
+                  },
                 ),
               ),
-          ]);
-        },
-        child: widget.child,
-      ),
+            ),
+        ]);
+      },
+      child: widget.child,
+    );
+    if (widget.preview) return surface;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: surface,
     );
   }
 }

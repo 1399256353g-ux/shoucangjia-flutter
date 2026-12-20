@@ -48,6 +48,32 @@ void main() {
     expect(unitCoverUrl(parent, ignoreManual: true), 'local-2');
   });
 
+  test('按直属下级的子树累计播放量排序，同分稳定且不改变树', () {
+    BasicLib basic(String id) => BasicLib(
+        id: id, name: id, rel: id, bigId: '', authors: 0, works: 0);
+    UnitLibrary branch(String id, List<BasicLib> basics) => UnitLibrary(
+        node: LibNode(id: id, rel: id, name: id), basics: basics, children: const []);
+    final first = branch('1', [basic('1')]);
+    final second = branch('2', [basic('2'), basic('3')]);
+    final parent = unit('0', children: [first, second]);
+    expect(rankedCoverChildren(parent, (b) => b.id == '1' ? 5 : 3),
+        [second, first]);
+    expect(rankedCoverChildren(parent, (_) => 0), [first, second]);
+    expect(parent.children.first, same(first));
+    expect(rankedCoverChildren(unit('4'), (_) => 1), isEmpty);
+  });
+
+  test('自身版本指针优先于下级手动图', () {
+    final parent = UnitLibrary(
+      node: const LibNode(id: '1', rel: '1', name: '1', coverVersion: 'v1'),
+      basics: const [BasicLib(id: '1', name: '1', rel: '1', bigId: '',
+          authors: 0, works: 0)],
+      children: [unit('2', cover: '/media/2/_cover/v2.jpg')],
+    );
+    expect(unitCoverUrl(parent, thumbUrlOf: (_, path) => path,
+        route: (path, _) => path), contains('_cover/v1.jpg'));
+  });
+
   test('自己没有、子节点与别名都没有 → 空串（不编造）', () {
     expect(unit('A').firstManualCover, '');
   });

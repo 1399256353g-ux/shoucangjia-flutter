@@ -285,7 +285,7 @@ void main() {
       onToggleUnitStar: (_) {},
       onTapBasic: (_) {},
       onOpenStars: () {},
-      unitCoverOf: (u) => 'http://10.0.0.2:8090/media/l1/a.jpg',
+      topCoverOf: (u) => 'http://10.0.0.2:8090/media/l1/a.jpg',
       headersOf: ([lib]) => headers,
     )));
     final imgs =

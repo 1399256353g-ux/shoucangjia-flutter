@@ -37,6 +37,7 @@ import 'mount_revision.dart';
 import 'cover_crop_page.dart';
 import 'cover_history.dart';
 import 'cover_menu.dart';
+import 'media_root_cover.dart';
 import 'cover_upload.dart';
 import 'deleted_monitor.dart';
 import 'deleted_cover.dart';
@@ -3514,6 +3515,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 LibBadgeChip(
+                    preview: true,
                     label: name,
                     color: current,
                     // 后缀只在**这一层真正设过**时才回传自己：`emojiFor` 会
@@ -4608,13 +4610,31 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
     return m.topIdForBasic(lib);
   }
 
+  /// 记录是否属于当前单元库作用域。
+  ///
+  /// 服务端 `lib` 是目录 basename（可能带 `(1) ` 序号），界面 `_scopeName`
+  /// 会按「省略序号」去掉前缀——直接比较两者时，带序号的单元库一条都匹配
+  /// 不上，页面呈现为「该单元库暂无删除记录」（owner 2026-12-20：删除检测
+  /// 页面空了）。同时接受原始名与展示名，两个方向的开关状态都能命中。
+  bool _inScope(DeletedEntry e) {
+    final scope = _scopeName;
+    if (scope.isEmpty) return true;
+    final raw = e.libName.trim();
+    if (raw.isEmpty) return false;
+    final unitRaw = widget.unitName.trim().isEmpty
+        ? lastRelName(widget.unitRel)
+        : widget.unitName.trim();
+    return raw == unitRaw ||
+        raw == scope ||
+        LibraryBadge.stripIndex(raw) == scope;
+  }
+
   /// 记录里实际出现的顶级单元库（按首次出现顺序，带条数）。
   List<MapEntry<String, int>> get _topOptions {
     // 只在**当前作用域内的记录**里统计媒体库：从单元库页进来时，
     // 记录已经只剩该单元库，顶部再出现别的媒体库词条就是坏导航。
-    final scope = _scopeName;
     return tallyInOrder<DeletedEntry>(
-      report.items.where((e) => scope.isEmpty || e.libName.trim() == scope),
+      report.items.where(_inScope),
       _topOf,
     );
   }
@@ -4631,10 +4651,9 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
   /// 两级：① 从单元库页进来时只看该单元库（服务端 `lib` 是单元库目录名）；
   /// ② 再从顶部媒体库词条里收敛。第二级在单单元库作用域下通常没有选项。
   List<DeletedEntry> get _visibleItems {
-    final scope = _scopeName;
     return [
       for (final e in report.items)
-        if ((scope.isEmpty || e.libName.trim() == scope) &&
+        if (_inScope(e) &&
             (topFilter.isEmpty || _topOf(e) == topFilter))
           e
     ];
@@ -5501,17 +5520,6 @@ class SettingsHubPage extends StatelessWidget {
           )),
         ),
         ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: const Text('关于 Dizi'),
-          subtitle: Text(appVersion.isEmpty
-              ? '本地媒体库客户端'
-              : '本地媒体库客户端 $appVersion'),
-          onTap: () => showAboutDialog(
-            context: context,
-            applicationName: 'Dizi',
-            applicationVersion: appVersion,
-            children: [const Text('本地媒体库客户端'),
-        ListTile(
           leading: const Icon(Icons.workspace_premium_outlined),
           title: const Text('作者等级'),
           // 0.9.348：此前这里写「门槛可调」，而点进去那一页从头到尾没有
@@ -5521,7 +5529,17 @@ class SettingsHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const AuthorGradeSettingsPage())),
         ),
-            ],
+        ListTile(
+          leading: const Icon(Icons.info_outline),
+          title: const Text('关于 Dizi'),
+          subtitle: Text(appVersion.isEmpty
+              ? '本地媒体库客户端'
+              : '本地媒体库客户端 $appVersion'),
+          onTap: () => showAboutDialog(
+            context: context,
+            applicationName: 'Dizi',
+            applicationVersion: appVersion,
+            children: const [Text('本地媒体库客户端')],
           ),
         ),
       ]),
@@ -6572,12 +6590,6 @@ class _LibraryPageState extends State<LibraryPage> {
     return withCoverRev(cfg.mediaUrl(hit.path, lib: b.id));
   }
 
-  /// 0.9.9 自动生成规则：单元库取整棵子树里本机播放量最高的基础库。
-  /// 判定只有 `unit_library_view.topPlayedBasicOf` 一处（与单元库页卡片同一个
-  /// 答案）：此前本函数用「整库次数之和」、卡片那边用「单条作品最大次数」，
-  /// 同一个单元库在两个页面会给出不同的「最高播放基础库」。
-  BasicLib? _topPlayedBasic(UnitLibrary u) => topPlayedBasicOf(u);
-
   Uri _u(String path, [String? lib, String? atBase]) {
     // 第十四批：拼接规则统一在 api_url（补协议、去尾斜杠、path 带 `?` 用 `&`）。
     return Uri.parse(
@@ -6930,6 +6942,16 @@ class _LibraryPageState extends State<LibraryPage> {
       );
       // K7：单元库被删除/重建后，清掉已不存在节点的星标（标记只存本机
       // SharedPreferences，不写 NAS）。树拿不到时（网络失败）不动标记。
+      if (units != null) {
+        final roots = units.children.where((u) => u.isMediaRoot);
+        for (final root in roots.isEmpty ? [units] : roots) {
+          try {
+            await MediaRootCover(root.id).load();
+          } on Exception {
+            if (mounted) showToast(this, '无法读取本机媒体库封面', bad: true);
+          }
+        }
+      }
       var kept = saved;
       if (units != null && unitMarksNeedPrune(unitIdsOf(units), saved)) {
         final pruned = pruneUnitMarks(unitIdsOf(units), saved);
@@ -7032,10 +7054,6 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// G：单元库子树里第一个非空的 `fc`（第一张作品封面）。
-  /// 「第一个非空」只有 `UnitLibrary.firstWorkCover` 一处实现。
-  ({String lib, String path})? _firstFcOfUnit(UnitLibrary u) => u.firstWorkCover;
-
   /// P3：顶级单元库卡片的连接状态。只按节点自带的连接标识查当前连接表，
   /// 不看任何目录名文本；查不到就不显示（不猜）。
   ///
@@ -7069,12 +7087,7 @@ class _LibraryPageState extends State<LibraryPage> {
       version: u.node.coverVersion,
       ext: u.node.coverExt,
     );
-    if (hit.path.isEmpty) {
-      // 根卡上传时 unitRel 为空，服务端写入承载基础库的手动指针。
-      final b = u.coverLib;
-      if (b == null || (b.coverUrl.isEmpty && b.coverVersion.isEmpty)) return '';
-      return _basicCoverUrl(b);
-    }
+    if (hit.path.isEmpty) return '';
     return withCoverRev(cfg.mediaUrl(hit.path, lib: u.coverLib?.id));
   }
 
@@ -7083,50 +7096,9 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
     u = _latestUnits[UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)] ?? u;
-    final manual = withCoverRev(unitManualCoverUrl(u,
-        route: (path, libId) => cfg.mediaUrl(path, lib: libId)));
-    if (manual.isNotEmpty) return manual;
-    // owner 2026-11-21：单元库以前只传 firstThumb（服务端 `fc`，常指向视频），
-    // 从没把「爬虫封面 cv」传进来 —— 而 cv 才是真正有图片的那条链路。
-    // 这就是单元库卡片长期灰着的原因。
-    // 爬虫封面：整棵子树里第一个非空 `cv`，扫描本体在 `UnitLibrary.firstCrawlerCover`
-    // （`unit_library_view.unitCoverUrl` 走同一个属性）。
-    final top = _topPlayedBasic(u);
-    // 单元库的 `_cover/` 在节点目录下（`resolveUnitCover` 包住 rel 语义）；
-    // 旧写法自己传 `rel: u.rel` 并在注释里解释“哪个入口用 rel”，
-    // 与 `basicCoverUrl` 的 `rel: ''` 只靠注释区分。
-    final hit = resolveUnitCover(
-      unitRel: u.rel,
-      version: u.node.coverVersion,
-      ext: u.node.coverExt,
-      crawlerThumb: u.firstCrawlerCover,
-      firstThumb: _firstFcOfUnit(u)?.path ?? '',
-    );
-    if (hit.path.isNotEmpty) {
-      // 子树第一张作品封面按所属基础库路由；自定义 `_cover/` 保持原解析。
-      final custom = hit.source == CoverSource.custom;
-      final fc = _firstFcOfUnit(u);
-      return withCoverRev(custom
-          ? cfg.mediaUrl(hit.path)
-          : cfg.mediaUrl(hit.path,
-              lib: fc != null && hit.path == fc.path ? fc.lib : null));
-    }
-    // 自动生成：整棵子树里本机播放量最高的基础库，走该基础库完整封面链
-    // （手动 > 爬虫 > 自动），并按基础库所属连接解析媒体地址。
-    if (top != null) {
-      final fallback = _basicCoverUrl(top);
-      if (fallback.isNotEmpty) return fallback;
-    }
-    // 新设备/没播放记录时 `_topPlayedBasic` 会给出一个空封面；
-    // 继续在子树里找第一个真的有封面的基础库（自定义/爬虫/作品图），
-    // 否则单元库卡片会一直是默认图标。
-    for (final b in u.allBasics) {
-      if (identical(b, top)) continue;
-      final fallback = _basicCoverUrl(b);
-      if (fallback.isNotEmpty) return fallback;
-    }
-    CrashLog.instance.record('cover-unit rel=${u.rel} EMPTY', kind: 'cover');
-    return '';
+    return withCoverRev(unitCoverUrl(u,
+        route: (path, id) => cfg.mediaUrl(path, lib: id),
+        thumbUrlOf: (b, path) => cfg.mediaUrl(path, lib: b.id)));
   }
 
   void _openStars() {
@@ -8080,8 +8052,8 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       final open = crawlerSectionOpen.contains(s.key);
       out.add(_crawlerSectionHeader(
         section: s,
-        subtitle: '${s.libraries.length} 个库 · ${s.units.length} 个单元库'
-            ' · $withScripts 个有脚本',
+        // owner 2026-12-20：爬虫设置里的「0 个库」没有意义，删掉库计数。
+        subtitle: '${s.units.length} 个单元库 · $withScripts 个有脚本',
       ));
       if (!open) continue;
       for (final l in s.libraries) {
@@ -8282,11 +8254,9 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    var libCount = 0;
     var unitCount = 0;
     var withScripts = 0;
     for (final s in _sections) {
-      libCount += s.libraries.length;
       unitCount += s.units.length;
       withScripts += s.units
           .where((u) => unitHasCrawlerScript(unitFlags, u, serverId: s.serverId))
@@ -8324,7 +8294,7 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
                     // 比例字形下 `9→10`、`99→100` 位数一变，后面「个单元库」
                     // 「个有爬虫脚本」的起点就横挪；三个数字同屏并列更要等宽。
                     // 只换字体特性，12px / grey 由 kHintTextStyle 原样保留。
-                    child: Text('$libCount 个库 · $unitCount 个单元库'
+                    child: Text('$unitCount 个单元库'
                         ' · $withScripts 个有爬虫脚本',
                         style: withTabularNumerals(kHintTextStyle)),
                   ),
@@ -8895,7 +8865,8 @@ class _HomePageState extends State<HomePage> {
             setState(() => _libEpoch++);
           },
         ),
-        title: const Text('媒体库'),
+        centerTitle: false,
+        title: const Text('Dizi'),
         // 手机版顶部排布：总刷新常驻、搜索次之，其余收进「⋯」；
         // 可见按钮数量由可用宽度算出（≤4 个），触达区 44dp。
         actions: [
@@ -9267,9 +9238,10 @@ class _RankPageState extends State<RankPage> {
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
-      grades: AuthorGrade.gradesDescending.where((g) =>
-          _filter.grades.contains(g) ||
-          _rankRowsFor(AuthorFilterState(grades: {g})).isNotEmpty).toList(),
+      // 排行榜行的等级依赖元数据统计；meta 未装载/统计缺失时按“有命中”过滤
+      // 会把整段等级选项清空（owner 2026-12-20：「排行榜界面直接没有筛选项了」）。
+      // 等级是固定维度，始终列出完整清单，与推荐/搜索一致。
+      grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
@@ -12197,7 +12169,28 @@ class _PlayerPageState extends State<PlayerPage>
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
 
-  double _backDistance = 0;
+  late final _backSlide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+
+  Future<void> _settleBack(double velocity, {bool cancelled = false}) async {
+    final leave = !cancelled &&
+        (_returningLeft
+            ? AuthorDrag.completes(progress: _backSlide.value, velocity: velocity)
+            : shouldCompletePlayerBack(_backSlide.value, velocity));
+    try {
+      await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
+      if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
+        await Navigator.of(context).maybePop();
+      }
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _backSlide.value = 0;
+      }
+    } on TickerCanceled {
+      // 新手势接管或页面已销毁。
+    }
+  }
   bool _appForeground = true;
 
   void _silence() {
@@ -14953,88 +14946,126 @@ class _PlayerPageState extends State<PlayerPage>
     setState(() => ui = false);
   }
 
-  // M9：作者页跟手拖拽。拖动开始时透明路由即入栈（进度 0），位移由手指驱动。
-  AuthorDragController? _authorDrag;
-  double _authorDragDx = 0;
-  bool _authorDragResume = false;
-  bool _authorDragClosing = false;
-
-  /// 触发「左滑进入作者主页」的右侧边缘宽度。
-  /// owner 2026-11-20：只在右侧边缘起手，避免在画面中间滑动误开作者页。
-  static const double kAuthorDragEdge = 48;
-
-  /// owner 2026-11-22：从作者页点进来的作品，左滑进作者页与点头像都要关掉
-  /// （否则原地绕回同一个作者）。来源在 initState 里定格。
   late bool _fromAuthor;
+  bool _returningLeft = false;
+  AuthorDragPreview? _authorPreview;
+  bool _authorDragResume = false;
+  StageSwipe? _swipe;
+  int _swipeWork = -1;
+  int _swipeIndex = 0;
+  double _swipeDx = 0;
+  bool _backEdge = false;
 
-  void _authorDragStart(double startDx, double width, {double startDy = -1}) {
-    // 起手判定集中在 authorDragAllowed（来源 + 边缘 + 任务栏排除），
-    // 不在这里另写一套条件。判定通过才取消单击判定，避免吞掉正常点击。
-    final pad = MediaQuery.paddingOf(context);
-    final allowed = authorDragAllowed(
-      fromAuthor: _fromAuthor,
-      fullscreen: fs,
-      startDx: startDx,
-      startDy: startDy,
-      width: width,
-      screenHeight: MediaQuery.sizeOf(context).height,
-      taskbarHeight: _liveTaskbarHeight(pad),
-      taskbarVisible: ui,
-      edgeWidth: kAuthorDragEdge,
-    );
-    if (!allowed) return;
-    // 左滑起手后指针位移已超过单击阈值，不会再落到单击路径。
-    if (_authorDrag != null) return;
-    final name = '${_workAt(cur)['a'] ?? ''}';
-    if (name.isEmpty) return;
-    _authorDragDx = 0;
-    _authorDragClosing = false;
-    _authorDragResume = _pauseForRoute('user:author-drag');
-    final c = AuthorDragController();
-    final route = AuthorDragRoute(
-      drag: c,
-      builder: (_) => AuthorPage(name: name, libs: [_ownerLib(_workAt(cur))]),
-    );
-    _authorDrag = c;
-    Navigator.of(context).push(route).whenComplete(() {
-      final ac = _authorDrag;
-      _authorDrag = null;
-      ac?.dispose();
-      _returnFromRoute(_authorDragResume);
-    });
-  }
+  // 舞台作为 PageView 的祖先参加横轴竞争，进度条子控件先赢。
+  // 按下时定格图片位置，首个有效横移锁定方向，松手只提交一次。
+  Widget _stageGestures({
+    required Widget child,
+    required bool video,
+    required int index,
+    required int count,
+    required double width,
+  }) =>
+      GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragDown: (d) {
+          _swipeWork = cur;
+          _swipeIndex = index;
+          _backEdge = _mobileStageTap && d.localPosition.dx < 20;
+          _swipeDx = 0;
+          final blocked = _authorPreview != null ||
+              _picZoom.isZoomed ||
+              _pinching ||
+              pointers > 0 ||
+              _backSlide.isAnimating;
+          _swipe = blocked ? StageSwipe.none : null;
+        },
+        onHorizontalDragUpdate: (d) {
+          if (_swipeWork != cur || _pageSwiping || _scrubActive ||
+              _picZoom.isZoomed || _pinching || pointers > 1) {
+            _finishSwipe(0, cancelled: true);
+            return;
+          }
+          final dx = d.delta.dx;
+          if (dx == 0) return;
+          if (_swipe == null) {
+            _swipe = stageSwipe(
+              dx: dx,
+              video: video,
+              index: _swipeIndex,
+              count: count,
+              backEdge: _backEdge,
+              fromAuthor: _fromAuthor,
+            );
+            switch (_swipe!) {
+              case StageSwipe.author:
+                final work = _workAt(cur);
+                final name = authorNameOf(work);
+                if (name.isEmpty) {
+                  _swipe = StageSwipe.none;
+                  return;
+                }
+                _authorDragResume = _pauseForRoute('user:author-drag');
+                _authorPreview = AuthorDragPreview(
+                  context,
+                  AuthorPage(name: name, libs: [_ownerLib(work)]),
+                );
+              case StageSwipe.back:
+              case StageSwipe.returnToAuthor:
+                _returningLeft = _swipe == StageSwipe.returnToAuthor;
+              case StageSwipe.next:
+              case StageSwipe.previous:
+                stopAuto();
+              case StageSwipe.none:
+                return;
+            }
+          }
+          _swipeDx += dx;
+          if (_swipe == StageSwipe.back) {
+            _backSlide.value += dx / width;
+          } else if (_swipe == StageSwipe.returnToAuthor) {
+            _backSlide.value = AuthorDrag.progress(dx: -_swipeDx, width: width);
+          } else if (_swipe == StageSwipe.author) {
+            _authorPreview!.drag.progress =
+                AuthorDrag.progress(dx: -_swipeDx, width: width);
+          }
+        },
+        onHorizontalDragEnd: (d) => _finishSwipe(d.primaryVelocity ?? 0),
+        onHorizontalDragCancel: () => _finishSwipe(0, cancelled: true),
+        child: child,
+      );
 
-  void _authorDragUpdate(double dx, double width) {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    _authorDragDx += dx;
-    c.progress = AuthorDrag.progress(dx: _authorDragDx, width: width);
-  }
-
-  void _authorDragEnd(double velocity) {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    if (AuthorDrag.completes(progress: c.progress, velocity: velocity)) {
-      c.settleTo(1, opening: true);
-    } else {
-      _authorDragCancel();
+  Future<void> _finishSwipe(double velocity, {bool cancelled = false}) async {
+    final action = _swipe;
+    _swipe = StageSwipe.none;
+    final abort = cancelled || _swipeWork != cur || _pageSwiping;
+    switch (action) {
+      case StageSwipe.back:
+      case StageSwipe.returnToAuthor:
+        await _settleBack(velocity, cancelled: abort);
+      case StageSwipe.next:
+      case StageSwipe.previous:
+        final step = action == StageSwipe.next ? 1 : -1;
+        if (!abort && (-velocity * step > 100 || -_swipeDx * step >= 48)) {
+          setState(() => _setPicIndex(_swipeIndex + step));
+        }
+      case StageSwipe.author:
+        final preview = _authorPreview!;
+        final resume = _authorDragResume;
+        if (!abort && AuthorDrag.completes(
+            progress: preview.drag.progress, velocity: velocity)) {
+          _authorPreview = null;
+          await preview.open(context);
+        } else {
+          await preview.drag.settleTo(0, opening: false);
+          if (!mounted) return;
+          _authorPreview = null;
+          preview.cancel();
+        }
+        _returnFromRoute(resume);
+      case null:
+      case StageSwipe.none:
+        return;
     }
-  }
-
-  void _authorDragCancel() {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    _authorDragClosing = true;
-    c.settleTo(0, opening: false).then((_) {
-      if (!mounted) return;
-      final nav = Navigator.of(context);
-      final route = ModalRoute.of(context);
-      if (nav.canPop()) {
-        nav.pop();
-      } else if (route != null) {
-        nav.removeRoute(route);
-      }
-    });
   }
 
   /// 作者点击链路取证（0.9.144）。
@@ -15118,7 +15149,8 @@ class _PlayerPageState extends State<PlayerPage>
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
   // 旋转后 MediaQuery 会更新，按钮图标随之变化。
   Future<void> toggleOrientation() async {
-    final target = toggledMode(screenModeOf(View.of(context).physicalSize));
+    final target = toggledMode(
+        _requestedOrientation ?? screenModeOf(View.of(context).physicalSize));
     await _requestOrientation(target);
     if (mounted) showUi();
   }
@@ -15139,10 +15171,7 @@ class _PlayerPageState extends State<PlayerPage>
     final view = View.maybeOf(context);
     if (view == null || view.physicalSize.isEmpty) return;
     final mode = screenModeOf(view.physicalSize);
-    if (_requestedOrientation == mode) {
-      _requestedOrientation = null;
-      unawaited(SystemChrome.setPreferredOrientations(DeviceOrientation.values));
-    }
+    // metrics 只同步布局，方向锁定到下一次切换或退出。
     if (_lastViewMode == mode) return;
     _lastViewMode = mode;
     final want = modeWantsFullscreen(mode);
@@ -15847,9 +15876,9 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadGen++;
     _cancelVideoPrefetch();
     _videoPrefetch.dispose();
-    // M9：播放页退出时清掉未完成的作者页拖拽控制器
-    _authorDrag?.dispose();
-    _authorDrag = null;
+    _backSlide.dispose();
+    _authorPreview?.cancel();
+    _authorPreview = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
     if (_requestedOrientation != null) {
       try {
@@ -16581,84 +16610,109 @@ class _PlayerPageState extends State<PlayerPage>
     showUi();
   }
 
-  /// 封面请求：视频带当前播放位置（秒）由服务端截帧；图文/单图带当前图序号。
-  CoverRequest _coverRequestFor(Map<String, dynamic> w, CoverScope scope) {
-    final isv = w['t'] == 'v';
-    return CoverRequest.set(
-      lib: _ownerLib(w),
-      work: '${w['id'] ?? ''}',
-      scope: scope,
-      at: isv ? pos.inMilliseconds / 1000.0 : null,
-      index: isv ? null : img,
-    );
-  }
-
-  /// 打开固定比例截取框，确认后按选框提交封面（owner 2026-11-21 要求）。
-  ///
-  /// 预览图就是「即将被截取的那一帧」——视频取播放器当前帧
-  /// （`player.screenshot`），图文取当前这张图；都拿不到时退回海报封面
-  /// （与视频同帧比例）。拿不到任何预览就直接按整帧提交（旧行为）。
-  /// 比例常量与库卡片共用 [kLibraryCoverAspect]，入库后 `BoxFit.cover`
-  /// 刚好铺满，不会再被裁一次。
+  /// 预览和上传共用同一帧，避免服务端按时间二次取帧。
   Future<void> _cropAndApplyCover(dynamic w0, CoverScope scope) async {
     final w = w0 as Map<String, dynamic>;
-    // `at` / `index` 在打开截取框这一刻定格，选框期间播放位置前进也不影响。
-    final base = _coverRequestFor(w, scope);
-    final lib = _libFor(w);
-    final isv = w['t'] == 'v';
-    ImageProvider? preview;
-    if (isv) {
-      try {
-        final bytes = await player.screenshot();
-        if (bytes != null && bytes.isNotEmpty) preview = MemoryImage(bytes);
-      } catch (_) {}
-    } else {
-      final paths = workMediaPaths(w);
-      if (img >= 0 && img < paths.length && paths[img].isNotEmpty) {
-        preview = CachedNetworkImageProvider(
-          cfg.mediaUrl(paths[img], lib: lib),
-          headers: cfg.headersFor(lib),
-          cacheManager: DiziCache.manager,
-        );
-      }
-    }
-    // 0.9.293：裁切预览与海报同源（同一张图、同一解码宽度），
-    // 因此点「裁切封面」时那张大图通常已解码完成，预览不空等。
-    final posterImg = PlayerImage(
-      cover: _posterCoverUrl(w),
-      lib: lib,
-      headers: cfg.headersFor(lib),
-      decodeWidth: _posterDecodeWidth(context),
-    );
-    preview ??= posterImg.isEmpty
-        ? null
-        : posterImg.provider(cacheManager: DiziCache.manager);
-    if (!mounted) return;
-    if (preview == null) {
-      await _applyCover(base);
+    final lib = _ownerLib(w);
+    final current = _workAt(cur);
+    if (lib.isEmpty || lib != _ownerLib(current) || w['id'] != current['id']) {
+      _toast('当前作品已变化或缺少所属库，请重新选择');
       return;
     }
     final resume = _pauseForRoute('user:cover-crop');
-    final res = await Navigator.of(context).push<CoverCropResult>(
-      MaterialPageRoute(builder: (_) => CoverCropPage(image: preview!)),
-    ).whenComplete(() => _returnFromRoute(resume));
-    if (res == null || !mounted) return;
-    await _applyCover(CoverRequest.set(
-      lib: base.lib,
-      work: base.work,
-      scope: base.scope,
-      at: base.at,
-      index: base.index,
-      rect: res.rect,
-    ));
+    Uint8List? png;
+    try {
+      final ImageProvider preview;
+      if (w['t'] == 'v') {
+        final bytes = await player.screenshot();
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          _toast('播放器没有返回画面，请在视频显示后截图');
+          return;
+        }
+        preview = MemoryImage(bytes);
+      } else {
+        final paths = workMediaPaths(w);
+        if (img < 0 || img >= paths.length || paths[img].isEmpty) {
+          _toast('当前图片地址无效');
+          return;
+        }
+        final source = _libFor(w);
+        preview = CachedNetworkImageProvider(
+          cfg.mediaUrl(paths[img], lib: source),
+          headers: cfg.headersFor(source),
+          cacheManager: DiziCache.manager,
+        );
+      }
+      if (!mounted) return;
+      png = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(builder: (_) => CoverCropPage(image: preview)),
+      );
+    } catch (_) {
+      if (mounted) _toast('无法截取当前画面，请检查播放状态');
+      return;
+    } finally {
+      if (mounted) _returnFromRoute(resume);
+    }
+    if (png == null || !mounted) return;
+    await _changePlayerCover(lib, scope, image: png);
   }
 
-  /// 可见的封面入口：**全 App 唯一的封面菜单**（基础库 / 单元库四项）。
-  ///
-  /// 0.9.191（owner 2026-11-24）：以前长按信息区菜单里另有两条封面项
-  /// （设/清基础库封面），与封面按钮里的面板说法不一、重叠两套；
-  /// 现在长按菜单只留一个「封面…」入口，四项全部收起在
-  /// [ _openCoverSheet ] 里，任何入口弹出的都是同一份菜单。
+  /// 设置与恢复自动共用相同的作用域和缓存键。image 为空表示恢复自动。
+  Future<void> _changePlayerCover(String lib, CoverScope scope,
+      {required Uint8List? image}) async {
+    final sid = cfg.serverIdFor(lib);
+    String rel = '';
+    if (scope == CoverScope.unit) {
+      try {
+        final meta = await LibMeta.load(lib);
+        final id = meta.unitOfBasic(lib);
+        rel = meta.units.firstWhere((u) => u.id == id).rel;
+        if (rel.trim().isEmpty) throw StateError('unit');
+      } catch (_) {
+        if (mounted) _toast('未找到所属单元库，请刷新媒体库后重试');
+        return;
+      }
+    }
+    if (!mounted) return;
+    final headers = cfg.headersFor(lib);
+    String path = '';
+    if (image == null) {
+      final result = await clearCustomCover(
+        url: cfg.u('/api/cover/clear', lib: lib),
+        headers: headers,
+        libId: lib,
+        unitRel: rel,
+      );
+      if (!result.ok) {
+        if (mounted) _toast(result.message);
+        return;
+      }
+    } else {
+      final result = await uploadCoverBytes(
+        bytes: image,
+        url: cfg.u('/api/cover/upload', lib: lib).toString(),
+        headers: headers,
+        libId: lib,
+        unitRel: rel,
+      );
+      if (!result.ok) {
+        if (mounted) _toast(result.message);
+        return;
+      }
+      path = result.url;
+    }
+    DiziCache.evictLib(lib);
+    LibMeta.invalidate(lib);
+    coverRevision.value++;
+    final key = scope == CoverScope.basic
+        ? UnitCoverStore.basicKey(lib, serverId: sid)
+        : UnitCoverStore.unitKey(rel, serverId: sid);
+    UnitCoverStore.applyResult(key, auto: image == null,
+        url: path.isEmpty ? '' : withCoverRev(cfg.mediaUrl(path, lib: lib)));
+    if (mounted) _toast(image == null ? '已恢复自动封面' : '封面已更新');
+  }
+
   void _openCoverSheet() {
     final w = _workAt(cur);
     final lib = _ownerLib(w);
@@ -16812,68 +16866,16 @@ class _PlayerPageState extends State<PlayerPage>
       context,
       title: unit ? '清除单元库封面？' : '清除自定义封面？',
       message: unit
-          ? '该单元库会恢复自动封面（子树最高播放基础库 → 第一个有封面的基础库）。'
+          ? '该单元库会恢复自动封面（按累计播放量优先使用下级库封面）。'
               '作品原图不受影响。'
           : '会恢复该库的自动封面（爬虫封面 → 最高播放作品）。'
               '已生成的封面图片仍保留在库里，之后再设回来不会丢。',
       confirmLabel: '清除',
     );
     if (!ok || !mounted) return;
-    await _applyCover(CoverRequest.clear(lib: lib, scope: scope));
+    await _changePlayerCover(lib, scope, image: null);
   }
 
-  // 0.9.19/0.9.29/0.9.35：自定义封面设置与清除（服务端只新增文件、改指针，
-  // 单元库封面只改 unit-covers.json：都不动作品原图）。
-  Future<void> _applyCover(CoverRequest req) async {
-    if (!req.valid) {
-      _toast('${req.failText}：缺少库或作品标识');
-      return;
-    }
-    final lib = req.lib;
-    try {
-      final r = await http
-          .post(
-            cfg.u(req.scope.path, lib: lib),
-            headers: {
-              ...cfg.headersFor(lib),
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(req.toBody()),
-          )
-          .timeout(kTimeoutWrite);
-      if (r.statusCode != 200) {
-        _toast('${req.failText}：${coverErrorText(r.statusCode)}');
-        return;
-      }
-      final data = jsonObjectOrEmpty(r);
-      throwIfApiFailed(r.statusCode, data);
-      DiziCache.evictLib(lib);
-      LibMeta.invalidate(lib);
-      final sid = cfg.serverIdFor(lib);
-      final path = coverUrlOf(data['cover'] ?? data);
-      final url = path.isEmpty ? '' : cfg.mediaUrl(path, lib: lib);
-      void update(String key) => UnitCoverStore.applyResult(key,
-          auto: req.op == CoverOp.clear,
-          url: url.isEmpty ? '' : withQueryParam(url, 'cr', '${coverRevision.value + 1}'));
-      if (req.scope == CoverScope.basic) {
-        update(UnitCoverStore.basicKey(lib, serverId: sid));
-      } else {
-        final meta = _meta;
-        final id = meta?.unitOfBasic(lib) ?? '';
-        for (final unit in meta?.units ?? const <UnitLibrary>[]) {
-          if (unit.id != id) continue;
-          update(UnitCoverStore.unitKey(unit.rel, serverId: sid));
-        }
-      }
-      _toast(req.doneText);
-      // 封面已写入服务端：通知主页/库页重新拉取封面索引，立即显示新封面。
-      coverRevision.value++;
-    } catch (e) {
-      _toast('${req.failText}：${errorText(e)}');
-    }
-  }
-
-  // G11：跳到记录位置（「继续观看」）
   void _resumePlayback(int at) {
     try {
       player.seek(Duration(milliseconds: at));
@@ -17029,32 +17031,21 @@ class _PlayerPageState extends State<PlayerPage>
       case TaskbarSlot.drop:
         return _taskbarDropButton(fs: fs, tbBtnW: tbBtnW);
       case TaskbarSlot.cover:
-        // owner 2026-12-16：封面入口从页面顶部移到任务栏，与其它按钮同尺寸。
-        return Tooltip(
-          message: '设置封面',
-          child: GestureDetector(
-            key: const ValueKey('taskbar-cover'),
-            behavior: HitTestBehavior.opaque,
-            onTap: _openCoverSheet,
-            child: SizedBox(
-              width: fs ? 46 : tbBtnW,
-              height: 48,
-              child: Icon(Icons.image_outlined,
-                  size: kTaskbarIconSize,
-                  color: fs ? Colors.white70 : kTaskbarInactiveColor),
-            ),
-          ),
+        return StageIconButton(
+          key: const ValueKey('taskbar-cover'),
+          tooltip: '设置封面',
+          width: fs ? 46 : tbBtnW,
+          icon: Icons.image_outlined,
+          onPressed: _openCoverSheet,
         );
       case TaskbarSlot.rotate:
-        return SizedBox(
+        return StageIconButton(
+          key: const ValueKey('taskbar-rotate'),
+          tooltip: '旋转屏幕',
           width: fs ? 46 : tbBtnW,
-          height: 48,
-          child: IconButton(
-            tooltip: '旋转屏幕',
-            icon: const Icon(Icons.screen_rotation, size: kTaskbarIconSize),
-            color: fs ? Colors.white70 : kTaskbarInactiveColor,
-            onPressed: toggleOrientation,
-          ),
+          icon: Icons.screen_rotation,
+          iconSize: kTaskbarIconSize - 4,
+          onPressed: toggleOrientation,
         );
       case TaskbarSlot.display:
         // owner 2026-11-23：移动端点按=全屏、长按=横竖屏；桌面端独立全屏按钮。
@@ -17388,7 +17379,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// P0 §3：非全屏（[spec]）按下即暂停；常态 2dp/白 60%/圆角 1dp，
   /// 按住或拖动 4dp/全白/圆角 2dp；拖动显示 mm:ss 气泡；松手恢复（仅原本在播）。
   /// 全屏（spec=false）保持旧视觉与旧拖动语义。
-  /// 呼出式进度条浮层：底部 28dp 热区，整条宽度可拖。
+  /// 呼出式进度条浮层：底部 56dp 热区，整条宽度可拖。
   Widget _scrubOverlay({required double progress, double lift = 0}) {
     // owner 2026-11-22：全屏下进度条完全跟随功能区——功能区隐藏时，
     // 进度条与拖动热区都要一起消失，热区也不能再把进度条「呼出」回来。
@@ -17408,6 +17399,12 @@ class _PlayerPageState extends State<PlayerPage>
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
+        // 两轴共用同一个结算出口。竖向与 PageView 使用同类识别器，
+        // 让热区内的下滑在翻页之前被识别，转为横拖时继续使用指针横坐标。
+        void start(DragStartDetails d) => _scrubStart(d.localPosition, width);
+        void move(DragUpdateDetails d) => _scrubMove(d.localPosition, width);
+        void end(DragEndDetails _) => _scrubEnd();
+        void cancel() => _scrubEnd(commit: false);
         return Stack(children: [
           // 绘制层：轨道与气泡。气泡预留的 34dp 是**视觉空间**，必须不可
           // 命中——整块 62dp 都当热区时，它会盖住上方信息区，头像/作者名
@@ -17448,20 +17445,18 @@ class _PlayerPageState extends State<PlayerPage>
               },
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                // 内层手势优先：底部横向拖动归进度条，不再触发“左拖进作者页”。
-                // owner 2026-11-20：进度条只认「横向拖动」，不再响应点按。
-                // owner 2026-11-25：「windows 版进度条也不能点击跳转」——
-                // 桌面端鼠标点击跳转是标准交互，这里补上；**移动端仍然只认
-                // 拖动**（手指在细条上点一下多半是误触，不是想跳转）。
+                // 移动端点按仍交给舞台，桌面端保留点击跳转。
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                onHorizontalDragStart: (d) =>
-                    _scrubStart(d.localPosition, width),
-                onHorizontalDragUpdate: (d) =>
-                    _scrubMove(d.localPosition, width),
-                onHorizontalDragEnd: (_) => _scrubEnd(),
-                onHorizontalDragCancel: () => _scrubEnd(commit: false),
+                onHorizontalDragStart: start,
+                onHorizontalDragUpdate: move,
+                onHorizontalDragEnd: end,
+                onHorizontalDragCancel: cancel,
+                onVerticalDragStart: desktop ? null : start,
+                onVerticalDragUpdate: desktop ? null : move,
+                onVerticalDragEnd: desktop ? null : end,
+                onVerticalDragCancel: desktop ? null : cancel,
               ),
             ),
           ),
@@ -17739,7 +17734,7 @@ class _PlayerPageState extends State<PlayerPage>
       left: 0,
       right: 0,
       bottom: lift,
-      height: kScrubHotZoneHeight,
+      height: kPictureProgressHotZoneHeight,
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
@@ -18011,7 +18006,7 @@ class _PlayerPageState extends State<PlayerPage>
       hasProgressLayer: !noProgressLayer,
       hasChapter: chapterCount > 1,
       progressBottom: progressBottom,
-      hitStripHeight: kScrubHotZoneHeight,
+      hitStripHeight: isV ? kScrubHotZoneHeight : kPictureProgressHotZoneHeight,
     );
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
@@ -18024,6 +18019,15 @@ class _PlayerPageState extends State<PlayerPage>
           _silence();
         }
       },
+      child: AnimatedBuilder(
+        animation: _backSlide,
+        builder: (_, child) => Transform.translate(
+          offset: Offset(
+            viewSize.width * _backSlide.value * (_returningLeft ? -1 : 1),
+            0,
+          ),
+          child: Opacity(opacity: 1 - .35 * _backSlide.value, child: child),
+        ),
       child: Focus(
       focusNode: focus,
       autofocus: true,
@@ -18051,6 +18055,7 @@ class _PlayerPageState extends State<PlayerPage>
             pointers++;
             _stagePointers[e.pointer] = e.localPosition;
             if (pointers == 2) {
+              _finishSwipe(0, cancelled: true);
               _twoFingerAt = DateTime.now();
               _twoFingerMoved = false;
               _twoFingerStarts
@@ -18150,7 +18155,12 @@ class _PlayerPageState extends State<PlayerPage>
                     }
                     return false;
                   },
-                  child: PageView.builder(
+                  child: _stageGestures(
+                    video: isV,
+                    index: idx,
+                    count: pics.length,
+                    width: viewSize.width,
+                    child: PageView.builder(
                     controller: pc,
                     pageSnapping: false,
                     // Windows 桌面端由 onWheel 统一翻页；关闭 PageView 自带滚动，
@@ -18220,17 +18230,6 @@ class _PlayerPageState extends State<PlayerPage>
                           // handler，点击被直接吞掉。opaque 让整块舞台都算命中。
                           behavior: HitTestBehavior.opaque,
                           onTapUp: (d) => onStageTap(d.localPosition),
-                          // M9：抖音式跟手拖拽——向左拖作者页随手指从右侧滑入，
-                          // 松手 ≥30% 屏宽或左向速度足够则进入，否则回弹。
-                          onHorizontalDragStart: (d) => _authorDragStart(
-                              d.globalPosition.dx,
-                              MediaQuery.sizeOf(context).width,
-                              startDy: d.globalPosition.dy),
-                          onHorizontalDragUpdate: (d) => _authorDragUpdate(
-                              d.delta.dx, MediaQuery.sizeOf(context).width),
-                          onHorizontalDragEnd: (d) =>
-                              _authorDragEnd(d.primaryVelocity ?? 0),
-                          onHorizontalDragCancel: _authorDragCancel,
                           // G2：2 倍速只在全屏保留；非全屏长按改为 §8 菜单
                           // （500ms / 位移 ≤12px，由舞台 Listener 统一判定，不暂停）。
                           onLongPressStart:
@@ -18333,19 +18332,6 @@ class _PlayerPageState extends State<PlayerPage>
                         // G11：图文区没有 2 倍速手势，长按同样弹出播放菜单
                         // G14：放大查看时禁用长按菜单，避免平移误触
                         onLongPress: _picZoom.isZoomed ? null : _showWorkMenu,
-                        onHorizontalDragEnd: (d) {
-                          // G14：放大后横向拖动是平移图片，不换图
-                          if (_picZoom.isZoomed) return;
-                          stopAuto();
-                          final v = d.primaryVelocity ?? 0;
-                          setState(() {
-                            if (v < -100) {
-                              _setPicIndex((idx + 1).clamp(0, pics.length - 1));
-                            } else if (v > 100) {
-                              _setPicIndex((idx - 1).clamp(0, pics.length - 1));
-                            }
-                          });
-                        },
                         child: Stack(fit: StackFit.expand, children: [
                           // G14：双指缩放 + 放大后单指拖动查看；单击恢复原大小
                           LayoutBuilder(builder: (_, cons) {
@@ -18433,6 +18419,7 @@ class _PlayerPageState extends State<PlayerPage>
                         ]),
                       );
                     },
+                    ),
                   ),
                 ),
               ),
@@ -18450,43 +18437,22 @@ class _PlayerPageState extends State<PlayerPage>
                     opacity: chromeOpacity,
                     duration: Duration(milliseconds: chromeMs),
                     curve: Curves.easeOut,
-                    // P0 §6：非全屏改用 24dp/间距 12dp/无圆底的抖音式图标按钮；
-                    // 全屏保留原 IconButton 组合，行为与视觉均不变。
                     child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: fs
-                            ? [
-                                IconButton(
-                                    onPressed: () =>
-                                        Navigator.of(context).maybePop(),
-                                    icon: const Icon(Icons.arrow_back,
-                                        color: Colors.white70),
-                                    style: IconButton.styleFrom(
-                                        overlayColor: Colors.white24)),
-                                // 深页面统一「返回主页」：从作者页/搜索进播放页也能一步回主页。
-                                const HomeOverlayButton(),
-                              ]
-                            : [
-                                StageIconButton(
-                                    tooltip: '返回',
-                                    icon: Icons.arrow_back,
-                                    onPressed: () =>
-                                        Navigator.of(context).maybePop()),
-                                const SizedBox(width: kStageIconSpacing),
-                                StageIconButton(
-                                    tooltip: '返回主页',
-                                    icon: Icons.home_outlined,
-                                    onPressed: () => Navigator.of(context)
-                                        .popUntil((r) => r.isFirst)),
-                              ]),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        StageIconButton(
+                          width: fs ? 46 : tbBtnW,
+                          tooltip: '返回',
+                          icon: Icons.arrow_back,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        const SizedBox(width: kStageIconSpacing),
+                        HomeOverlayButton(width: fs ? 46 : tbBtnW),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              // P0：常驻大播放图标只在全屏保留；非全屏改为 0.8s 淡出提示。
-              // owner 2026-11-22：全屏暂停键与这枚白色三角重叠，删掉三角。
-              // H14：不再弹独立音量模块，仅保留一个轻量读数提示（松手后自动消失）
-              // O2：手机端中央大号播放/暂停圆钮，随控制层淡入淡出。
-              // P0：中央大圆钮只在全屏出现；非全屏暂停只显示 0.8s 播放图标。
               if (fs && _mobileStageTap && isV && !broken)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -18689,57 +18655,16 @@ class _PlayerPageState extends State<PlayerPage>
                   ),
                 ),
 
-              // owner 2026-11-20：进度条呼出/拖动热区向下跨过分界线，
-              // 视频区与任务栏各占一半；靠近分界线横向拖动也能拖进度条。
-              if (!broken &&
-                  !hideTaskbar &&
-                  ui &&
-                  !fs &&
-                  _workAt(cur)['t'] == 'v')
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: (_taskbarH > 0 ? _taskbarH : kTaskbarHeight) - 8,
-                  height: 18,
-                  child: LayoutBuilder(builder: (_, cc) {
-                    Offset at(double dx) => Offset(dx, kScrubBubbleSpace);
-                    return GestureDetector(
-                      // translucent：拖动归进度条，单击仍能落到任务栏按钮上
-                      behavior: HitTestBehavior.translucent,
-                      onHorizontalDragStart: (d) =>
-                          _scrubStart(at(d.globalPosition.dx), cc.maxWidth),
-                      onHorizontalDragUpdate: (d) =>
-                          _scrubMove(at(d.globalPosition.dx), cc.maxWidth),
-                      onHorizontalDragEnd: (_) => _scrubEnd(),
-                      onHorizontalDragCancel: () => _scrubEnd(commit: false),
-                    );
-                  }),
-                ),
-              // J-A2：顶部固定半透明胶囊（位于顶部工具按钮下沿，
-              // 不随功能区淡出，也绝不进入底部任务栏区域）。
               if (_noticeText != null)
                 _PlayerTopNotice(text: _noticeText!, pad: pad),
               // P1b：评论半屏面板与长按菜单在舞台最顶层（覆盖任务栏），
               // 自带手势域，不与 PageView 竖向翻页抢手势。
-              if (_mobileStageTap)
-                Positioned(
-                  left: 0, top: 0, bottom: 0, width: 20,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragEnd: (d) {
-                      if (d.primaryVelocity! > 250 || _backDistance > 56) {
-                        Navigator.of(context).maybePop();
-                      }
-                    },
-                    onHorizontalDragStart: (_) => _backDistance = 0,
-                    onHorizontalDragUpdate: (d) => _backDistance += d.delta.dx,
-                  ),
-                ),
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
             ]),
           ),
         ),
+      ),
       ),
       ),
     );
@@ -19240,7 +19165,9 @@ class _RecommendPageState extends State<RecommendPage> {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
     // 树里就没有媒体库节点。改为按全部已装载 meta 建树，没装载先装载。
-    if (metas.isEmpty || typesLoading) await _ensureMetadata();
+    // 已有任意一份 meta 就立即弹出面板；只在完全为空时等元数据，
+    // 避免后台补全期间每次点筛选都被阻塞（owner 2026-12-20：点下去延迟久才弹出）。
+    if (metas.isEmpty) await _ensureMetadata();
     if (!mounted) return;
     // 汇总一次，四个维度与摘要共用（getter 每次调用都会重新汇总并排序）。
     final opts = _options;
@@ -21636,6 +21563,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 漏抄。只换字体特性，12px 原样。
               if (_topFilterOptions.length > 1)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-top-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21673,6 +21601,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 界面上原本没有出口。作者只挂一处（常态）时整行不出现。
               if (_dirChoices.isNotEmpty)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-dir-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21711,6 +21640,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 单库作者（常态）不额外占一行。
               if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21744,6 +21674,7 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               if (works.isNotEmpty)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
@@ -22320,17 +22251,19 @@ class _WorkGridState extends State<WorkGrid> {
             }
             // 播放器需要可变列表：续播时直接追加到它自己手里这份。
             final playerWorks = List.of(works, growable: true);
-            // owner 2026-11-22：标明来源，播放页据此禁用左滑并把头像改成返回。
-            // owner 2026-11-24：改为跟随组件参数，只有作者页进来才是 true；
-            // 推荐页/搜索页进播放页时点头像必须打开作者主页，不能弹回上一页。
-            Navigator.of(context).push(instantRoute((_) => PlayerPage(
+            // 从作者页进入时，播放页随手指移开即可露出原来的作者页。
+            Navigator.of(context).push(instantRoute(
+              (_) => PlayerPage(
                 works: playerWorks,
                 start: i,
                 lib: _libFor(w),
                 fromAuthor: widget.fromAuthor,
                 onNeedMore: widget.onNeedMoreWorks == null
                     ? null
-                    : () => widget.onNeedMoreWorks!(playerWorks))));
+                    : () => widget.onNeedMoreWorks!(playerWorks),
+              ),
+              opaque: !widget.fromAuthor,
+            ));
           },
         );
         // K2：选择圈与选中描边（画在卡片外层，不改 WorkCard 本身）。

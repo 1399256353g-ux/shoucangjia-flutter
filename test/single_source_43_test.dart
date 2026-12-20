@@ -156,8 +156,8 @@ void main() {
       // 「自己挑一个 220/260 再算解码宽度」的写法。
       expect(RegExp(r'libCardDecodeWidthOf\(').hasMatch(view), isFalse,
           reason: '解码宽度只允许经 LibGridSpec.decodeWidth');
-      expect(RegExp(r'\.decodeWidth\(').allMatches(view).length, 5,
-          reason: '卡片 1 处 + 三页预热 4 处');
+      expect(RegExp(r'\.decodeWidth\(').allMatches(view).length, 6,
+          reason: '卡片 2 处（网络图 + 本地手动封面）+ 三页预热 4 处');
     });
 
     test('解码宽度：按真实显示宽度算，220 与 260 不同', () {
