@@ -46,6 +46,26 @@ void main() {
     expect(seen, [two, three]);
   });
 
+  testWidgets('打开媒体期间改拖到另一位置，首帧直接取最新目标', (tester) async {
+    final ready = Completer<void>();
+    final seen = <Duration>[];
+    late final PreviewQueue queue;
+    queue = PreviewQueue((target) async {
+      await ready.future;
+      seen.add(queue.takeLatest(target));
+    });
+    queue.request(one);
+    await tester.pump(const Duration(milliseconds: 60));
+    queue.request(two);
+    ready.complete();
+    await tester.pump();
+    expect(seen, [two]);
+    queue.request(one);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(seen, [two, one]);
+    queue.close();
+  });
+
   testWidgets('单图预览显示序号且不遮挡舞台手势', (tester) async {
     var tapped = false;
     await tester.pumpWidget(MaterialApp(

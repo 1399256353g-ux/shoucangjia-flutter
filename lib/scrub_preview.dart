@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'unit_fraction.dart';
+
 /// Keep the last request inside the video, away from the EOF transition.
 Duration previewPosition(Duration duration, double fraction) {
   final ms = duration.inMilliseconds;
-  if (ms <= 0 || !fraction.isFinite) return Duration.zero;
+  if (ms <= 0) return Duration.zero;
   final end = ms > 80 ? ms - 80 : 0;
-  return Duration(milliseconds: (ms * fraction.clamp(0, 1)).round().clamp(0, end).toInt());
+  final target = (ms * unitFraction(fraction)).round();
+  return Duration(milliseconds: target > end ? end : target);
 }
 
 /// Only one outstanding decode and one replaceable trailing target.
@@ -29,14 +32,21 @@ class PreviewQueue {
     _schedule();
   }
 
+  // Opening a network source may take longer than the throttle interval.
+  // Consume subsequent moves before the first seek, without a second wait.
+  Duration takeLatest(Duration current) {
+    final next = _pending ?? current;
+    _pending = null;
+    _last = next;
+    return next;
+  }
+
   void _schedule() {
     if (_closed || _busy || _timer != null || _pending == null) return;
     _timer = Timer(Duration(milliseconds: _last == null ? 60 : 120), () async {
       _timer = null;
-      final next = _pending;
-      if (next == null) return;
-      _pending = null;
-      _last = next;
+      if (_pending == null) return;
+      final next = takeLatest(_pending!);
       _busy = true;
       try {
         await capture(next);
@@ -71,7 +81,7 @@ class VideoScrubPreview extends StatefulWidget {
 class _VideoScrubPreviewState extends State<VideoScrubPreview> {
   late final _queue = PreviewQueue(_capture);
   NativePlayer? _decoder;
-  Uint8List? _bytes;
+  MemoryImage? _image;
   bool _failed = false;
   bool _closed = false;
   Completer<void>? _change;
@@ -95,6 +105,12 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
   }
 
   Future<void> _capture(Duration target) => _running = _read(target);
+
+  void _replaceFrame(Uint8List? frame) {
+    final previous = _image;
+    _image = frame == null ? null : MemoryImage(frame);
+    if (previous != null) unawaited(previous.evict());
+  }
 
   Future<void> _read(Duration target) async {
     try {
@@ -122,9 +138,8 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
         while (!_closed && !_failed && player.state.duration <= Duration.zero) {
           await (_change = Completer<void>()).future;
         }
-        // Opening over the network can outlast several pointer updates.
         if (_closed || _failed) return;
-        if (widget.target != target) return;
+        target = _queue.takeLatest(target);
       }
       if (_closed || _failed) return;
       // media_kit uses a global lock. This private decoder is serialized by
@@ -137,11 +152,11 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
       }
       if (_closed || _failed) return;
       final frame = await decoder.screenshot(synchronized: false);
-      if (!_closed) setState(() => _bytes = frame);
+      if (!_closed) setState(() => _replaceFrame(frame));
     } catch (_) {
       _failed = true;
     } finally {
-      if (!_closed && _failed) setState(() => _bytes = null);
+      if (!_closed && _failed) setState(() => _replaceFrame(null));
     }
   }
 
@@ -149,6 +164,7 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
   void dispose() {
     _closed = true;
     _queue.close();
+    _replaceFrame(null);
     _signal();
     final decoder = _decoder;
     if (decoder != null) {
@@ -159,12 +175,13 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final bytes = _bytes;
-    if (bytes == null) {
+    final image = _image;
+    if (image == null) {
       return Icon(_failed ? Icons.videocam_off_outlined : Icons.movie_outlined,
           color: Colors.white70);
     }
-    return Image.memory(bytes,
+    return Image(
+        image: image,
         fit: BoxFit.contain,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) =>
