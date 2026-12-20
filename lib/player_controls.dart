@@ -851,6 +851,36 @@ double scrubKnobX({
   return (trackWidth * f).clamp(r, trackWidth - r);
 }
 
+class ScrubBubble extends StatelessWidget {
+  const ScrubBubble({super.key, required this.label, this.preview});
+
+  final String label;
+  final Widget? preview;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: kSeekBubbleColor,
+          borderRadius: BorderRadius.circular(kSeekBubbleRadius),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (preview != null)
+            SizedBox(
+              width: 144,
+              height: (MediaQuery.sizeOf(context).height * .18)
+                  .clamp(44.0, 90.0).toDouble(),
+              child: RepaintBoundary(child: preview),
+            ),
+          Text(label, style: kSeekBubbleTextStyle),
+        ]),
+      ),
+    );
+  }
+}
+
 class ScrubBar extends StatelessWidget {
   const ScrubBar({
     super.key,
@@ -858,6 +888,7 @@ class ScrubBar extends StatelessWidget {
     required this.active,
     required this.visible,
     this.labelFor,
+    this.previewFor,
   });
 
   final ValueListenable<double> fraction;
@@ -866,6 +897,7 @@ class ScrubBar extends StatelessWidget {
 
   /// 按当前比例生成时间文案（拖动时实时更新）。
   final String Function(double)? labelFor;
+  final Widget Function(double)? previewFor;
 
   @override
   Widget build(BuildContext context) {
@@ -911,16 +943,12 @@ class ScrubBar extends StatelessWidget {
                   left: 0,
                   right: 0,
                   bottom: h + kScrubBubbleGap,
-                  child: Center(child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: kSeekBubbleColor,
-                      borderRadius: BorderRadius.circular(kSeekBubbleRadius),
+                  child: Center(
+                    child: ScrubBubble(
+                      label: timeLabel,
+                      preview: previewFor?.call(f),
                     ),
-                    // 气泡样式本身已带等宽数字，这里不再二次 copyWith。
-                    child: Text(timeLabel, style: kSeekBubbleTextStyle),
-                  )),
+                  ),
                 ),
             ],
           ]);

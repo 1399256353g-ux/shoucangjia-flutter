@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'json_num.dart';
+import 'scrub_preview.dart';
 import 'app_update_page.dart';
 import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
@@ -17397,6 +17398,9 @@ class _PlayerPageState extends State<PlayerPage>
     // 随功能区一起显示、一起在自动隐藏时间到后消失；非全屏保持原样。
     final persistent = ui && (desktop || fs);
     final active = _scrubActive || (_scrubHover && (!fs || ui));
+    final source = _scrubActive && _openMediaUrl.isNotEmpty
+        ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
+        : null;
     // owner 2026-11-22：进度条属于「信息层」，非全屏滑动时与信息区一起淡化；
     // 全屏走原有的显示/隐藏，不叠加第二套透明度。
     final fade = ChromeFade.infoOpacity(
@@ -17422,6 +17426,13 @@ class _PlayerPageState extends State<PlayerPage>
                   // P2：不拖动时直接订阅播放进度（ValueListenable），
                   // 播放中不再需要整页 setState 才能让进度条动。
                   fraction: _scrubActive ? _scrubFracVN : _progressVN,
+                  previewFor: source == null
+                      ? null
+                      : (f) => VideoScrubPreview(
+                            key: ValueKey(_mediaToken),
+                            media: source,
+                            target: previewPosition(dur, f),
+                          ),
                   active: active,
                   visible: active || _scrubThin || persistent,
                   labelFor: (f) => dur.inMilliseconds > 0
