@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'json_num.dart';
+import 'scrub_preview.dart';
 import 'app_update_page.dart';
 import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
@@ -16453,6 +16454,11 @@ class _PlayerPageState extends State<PlayerPage>
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
   // 图文单张渲染：GIF 用 Image.network 才能播放动画，其余走缓存图
   Widget picView(String path, {String? lib}) {
+    return _picture(path, lib: lib, preview: false);
+  }
+
+  // 两个尺寸共用 URL、鉴权、磁盘缓存与解码宽度，浮层只改变布局和占位。
+  Widget _picture(String path, {required String? lib, required bool preview}) {
     final url = cfg.mediaUrl(path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
@@ -16463,15 +16469,17 @@ class _PlayerPageState extends State<PlayerPage>
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
     // G12：图片加载失败（弱网/文件损坏）给出重试，而不是空白
-    Widget retryBox() => _MediaRetryBox(
-          message: '图片加载失败',
-          onRetry: () async {
-            try {
-              await DiziCache.manager.removeFile(url);
-            } catch (_) {}
-            if (mounted) setState(() => _imgReload++);
-          },
-        );
+    Widget retryBox() => preview
+        ? const Icon(Icons.broken_image_outlined, color: Colors.white70)
+        : _MediaRetryBox(
+            message: '图片加载失败',
+            onRetry: () async {
+              try {
+                await DiziCache.manager.removeFile(url);
+              } catch (_) {}
+              if (mounted) setState(() => _imgReload++);
+            },
+          );
     // 图文也按**作品所属库**取鉴权头：`lib` 参数可能来自另一个服务端的库
     // （跨连接进入的图文作品），拿当前库的账号去取图就是 401，界面显示
     // 「图片加载失败」而文件其实好好的。与视频/海报同一口径 `headersFor`。
@@ -16500,7 +16508,9 @@ class _PlayerPageState extends State<PlayerPage>
         // owner 2026-11-21：图片不再显示中央缓冲圈；但也不能留空——空的
         // placeholder 会露出舞台黑底，就是「图已经出现过、落页又黑一下」。
         // 这里铺一张已在缓存里的同图底图（与视频海报同一套两级渲染）。
-        placeholder: (_, __) => _picPreview(it, path, lib: lib),
+        placeholder: (_, __) => preview
+            ? const Icon(Icons.image_outlined, color: Colors.white70)
+            : _picPreview(it, path, lib: lib),
         errorWidget: (_, __, ___) => retryBox());
   }
 
@@ -17265,9 +17275,8 @@ class _PlayerPageState extends State<PlayerPage>
     required int idx,
     required double progress,
   }) {
-    // owner 2026-11-18：只有「单张图的图文」整层隐藏（计数也不显示）；
-    // 多图图文仍要分段进度条。视频不受影响。
-    if (!isV && pics.length <= 1) return const SizedBox.shrink();
+    // 单图也允许横拖预览，空集合没有可选的分段。
+    if (!isV && pics.isEmpty) return const SizedBox.shrink();
     if (!isV) {
       // owner 2026-11-18：图文的分段进度条也紧贴任务栏上缘（通栏细条）。
       return _picProgressFlush(
@@ -17397,6 +17406,9 @@ class _PlayerPageState extends State<PlayerPage>
     // 随功能区一起显示、一起在自动隐藏时间到后消失；非全屏保持原样。
     final persistent = ui && (desktop || fs);
     final active = _scrubActive || (_scrubHover && (!fs || ui));
+    final source = _scrubActive && _openMediaUrl.isNotEmpty
+        ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
+        : null;
     // owner 2026-11-22：进度条属于「信息层」，非全屏滑动时与信息区一起淡化；
     // 全屏走原有的显示/隐藏，不叠加第二套透明度。
     final fade = ChromeFade.infoOpacity(
@@ -17422,6 +17434,13 @@ class _PlayerPageState extends State<PlayerPage>
                   // P2：不拖动时直接订阅播放进度（ValueListenable），
                   // 播放中不再需要整页 setState 才能让进度条动。
                   fraction: _scrubActive ? _scrubFracVN : _progressVN,
+                  previewFor: source == null
+                      ? null
+                      : (f) => VideoScrubPreview(
+                            key: ValueKey(_mediaToken),
+                            media: source,
+                            target: previewPosition(dur, f),
+                          ),
                   active: active,
                   visible: active || _scrubThin || persistent,
                   labelFor: (f) => dur.inMilliseconds > 0
@@ -17743,8 +17762,10 @@ class _PlayerPageState extends State<PlayerPage>
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (d) {
+          // 命中跟随下层 IgnorePointer，清屏时让出整个热区。
+          behavior: HitTestBehavior.deferToChild,
+          // 单图点击仍交给舞台，无需重复提交第 1 张。
+          onTapUp: pics.length == 1 ? null : (d) {
             stopAuto();
             setState(() => _setPicIndex(picAt(d.localPosition, width)));
             hapticTap();
@@ -17784,29 +17805,48 @@ class _PlayerPageState extends State<PlayerPage>
                       : 0,
                   duration: const Duration(milliseconds: kScrubFadeMs),
                   curve: Curves.easeOut,
-                  child: Align(
+                  child: Stack(
+                    clipBehavior: Clip.none,
                     alignment: Alignment.bottomCenter,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: List.generate(pics.length, (k) {
-                        final selected = k == (drag ?? idx);
-                        final active = k <= (drag ?? idx);
-                        return Expanded(
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 120),
-                            height: draggingNow
-                                ? (selected ? 6 : 3)
-                                : kScrubThinHeight,
-                            margin: const EdgeInsets.symmetric(horizontal: 1),
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? (selected ? Colors.white : Colors.white70)
-                                  : Colors.white24,
+                    children: [
+                      const Positioned.fill(
+                        child: ColoredBox(color: Colors.transparent),
+                      ),
+                      if (drag != null && drag >= 0 && drag < pics.length)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: kPictureProgressHotZoneHeight,
+                          child: Center(
+                            child: ScrubBubble(
+                              label: '${drag + 1}/${pics.length}',
+                              preview: _picture(pics[drag],
+                                  lib: _curLib, preview: true),
                             ),
                           ),
-                        );
-                      }),
-                    ),
+                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: List.generate(pics.length, (k) {
+                          final selected = k == (drag ?? idx);
+                          final active = k <= (drag ?? idx);
+                          return Expanded(
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 120),
+                              height: draggingNow
+                                  ? (selected ? 6 : 3)
+                                  : kScrubThinHeight,
+                              margin: const EdgeInsets.symmetric(horizontal: 1),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? (selected ? Colors.white : Colors.white70)
+                                    : Colors.white24,
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -18000,8 +18040,7 @@ class _PlayerPageState extends State<PlayerPage>
         stageProgressBottomOffset(safeBottom: fs ? pad.bottom : 0);
     final chapterCount = workChapterCount(w);
     // 页内浮层坐标：舞台已让掉任务栏（stageInset），这里不能再加一次。
-    // 单图图文没有进度层，信息区直接贴到舞台底部上方 10dp，不留空位。
-    final noProgressLayer = !isV && pics.length <= 1;
+    final noProgressLayer = !isV && pics.isEmpty;
     // 非全屏进度条真正可命中的是贴底 kScrubHotZoneHeight 的条带（气泡预留
     // 区只做绘制，见 _scrubOverlay）。信息区必须让开「条带」而不是 2.5dp
     // 细线，否则头像下半截落在热区里，点击被整块吞掉（0.9.144 实测：
@@ -18398,15 +18437,6 @@ class _PlayerPageState extends State<PlayerPage>
                                             ))),
                               ),
                             ),
-                          // T：图文分段进度 + 计数贴本页舞台底边，随页位移。
-                          if (pics.length > 1)
-                            _stageProgressOverlay(
-                              w: it,
-                              isV: false,
-                              pics: pics,
-                              idx: idx,
-                              progress: progress,
-                            ),
                           ..._stageOverlayChildren(
                             w: it,
                             fs: fs,
@@ -18421,6 +18451,15 @@ class _PlayerPageState extends State<PlayerPage>
                             railOpacity: railOpacity,
                             railMs: railMs,
                           ),
+                          // 预览绘制在信息层上方，只有贴底条带参与命中。
+                          if (pics.isNotEmpty)
+                            _stageProgressOverlay(
+                              w: it,
+                              isV: false,
+                              pics: pics,
+                              idx: idx,
+                              progress: progress,
+                            ),
                         ]),
                       );
                     },
