@@ -4,6 +4,8 @@ import 'json_num.dart';
 import 'text_numerals.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'dizi_route.dart';
 import 'mount_revision.dart';
 import 'package:http/http.dart' as http;
 import 'http_json.dart';
@@ -316,10 +318,11 @@ class BasicLibPage extends StatefulWidget {
   /// 依赖分组数据、且各页规则不一致。现在把合并卡本身传出去：
   /// 卡片里已经写明「这个人属于哪几个库」，作者页直接用，不再二次推断。
   final void Function(String authorName, List<String> libs) onOpenAuthor;
-  final void Function(List<dynamic> works, int index)? onPlay;
+  final void Function(List<dynamic> works, int index, Rect? origin)? onPlay;
 
   /// 作者来源词条：本基础库所属单元库的名称与配色（由调用方按单元库树算出）。
   final String sourceLabel;
+  final List<String> badgeOrder;
   final int sourceColor;
 
   /// 所属单元库 id（仅用于词条的 emoji 后缀与层级外观）。
@@ -401,6 +404,7 @@ class BasicLibPage extends StatefulWidget {
     required this.onOpenAuthor,
     this.onPlay,
     this.sourceLabel = '',
+    this.badgeOrder = const [],
     this.sourceColor = LibraryBadge.gray,
     this.sourceUnitId = '',
     this.sourceMediaLabel = '',
@@ -1119,7 +1123,7 @@ class _BasicLibPageState extends State<BasicLibPage>
             key: const ValueKey('basic-categories'),
             tooltip: '分类树',
             icon: const Icon(Icons.account_tree_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            onPressed: () => Navigator.of(context).push(DiziRoute<void>(
               builder: (_) => CategoryTreePage(
                 basic: b,
                 urlOf: widget.urlOf,
@@ -1287,6 +1291,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                           AuthorBadgeRow(
                             unitLabel: widget.sourceLabel,
                             unitColor: widget.sourceColor,
+                            order: widget.badgeOrder,
                             unitId: widget.sourceUnitId,
                             extraChips: <BadgeChipSpec>[
                               if (widget.sourceMediaId.isNotEmpty &&
@@ -1295,6 +1300,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                                   label: widget.sourceMediaLabel,
                                   color: widget.sourceMediaColor,
                                   unitId: widget.sourceMediaId,
+                                  order: widget.badgeOrder,
                                   kind: LibEntryKind.top,
                                 ),
                               // 基础库词条：**有几个来源库就贴几条**。
@@ -1535,6 +1541,8 @@ class _BasicLibPageState extends State<BasicLibPage>
           color: widget.effectiveBasicColor,
           unitId: widget.basic.id,
           kind: LibEntryKind.basic,
+          parentId: widget.sourceUnitId,
+          order: widget.badgeOrder,
           // 后缀与颜色同一条链：本库设过 → 所属单元库 → 逐级上行
           // （`basicEmojiFor`）。不传的话绘制层会拿**基础库 id** 去查
           // `emojiFor`，而 `parentOfUnit` 只登记单元库节点，基础库那一跳
@@ -1553,6 +1561,8 @@ class _BasicLibPageState extends State<BasicLibPage>
         color: widget._colorForBasic(id),
         unitId: id,
         kind: LibEntryKind.basic,
+          parentId: widget.sourceUnitId,
+          order: widget.badgeOrder,
         // 兄弟库与本页同一条后缀链（`siblingBasics` 都挂在同一个直接上级
         // 单元库下，`sourceUnitId` 对它们同样成立）。
         emoji: LibraryBadge.basicEmojiFor(id, widget.sourceUnitId),
@@ -2009,7 +2019,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                             }))
                     : (widget.onPlay == null
                         ? null
-                        : () => widget.onPlay!(filtered, i)),
+                        : () => widget.onPlay!(filtered, i, cardBounds(c))),
               ),
               // 管理态的选中角标（点整张卡即切换，不遮住卡片点击面）。
               //

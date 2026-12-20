@@ -98,7 +98,8 @@ void main() {
     test('右滑优先侧边返回，其余位置只可回看上一张', () {
       expect(swipe(2, dx: 24, edge: true), StageSwipe.back);
       expect(swipe(2, dx: 24), StageSwipe.previous);
-      expect(swipe(0, dx: 24, video: true), StageSwipe.none);
+      expect(swipe(0, dx: 24, video: true), StageSwipe.back);
+      expect(swipe(0, dx: 24), StageSwipe.back);
       expect(swipe(2, dx: 0), StageSwipe.none);
     });
 

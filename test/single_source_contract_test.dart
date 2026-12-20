@@ -51,11 +51,13 @@ void main() {
     });
   });
 
-  group('进度条边距：真实布局引用常量', () {
-    test('kProgressSideMargin 被播放页进度行使用', () {
+  group('进度条边距：常量定义仍在且不再手写 12', () {
+    test('kProgressSideMargin 定义仍在，页面不再写死左右 12 边距', () {
+      // 0.9.9 后播放页进度条改为贴边通栏（全屏可整宽拖动），不再在 main.dart
+      // 引用 kProgressSideMargin；常量保留供旧布局/测试口径使用。
+      expect(readLib('player_controls.dart').contains('kProgressSideMargin'), isTrue,
+          reason: '进度条边距常量不得被删掉');
       final main = readLib('main.dart');
-      expect(main.contains('kProgressSideMargin'), isTrue,
-          reason: '真实布局必须先引用常量，而不是再写一个 12');
       // 旧的写死写法（`pad.left + 12, right: pad.right + 12`）不得回来。
       expect(
         RegExp(r'left:\s*pad\.left\s*\+\s*12\s*,\s*right:\s*pad\.right\s*\+\s*12')

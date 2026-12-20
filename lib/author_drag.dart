@@ -7,7 +7,7 @@ import 'unit_fraction.dart';
 ///
 /// 播放页向左拖动时，作者页跟着手指从右侧滑入（位移跟手、超过 60% 后加阻尼）；
 /// 松手时进度 ≥ 30% 或左向速度足够则完成进入，否则回弹原位。
-/// 进入后从左侧边缘右滑可反向跟手收回，进度 ≤ 70% 或右向速度足够则关闭。
+/// 进入后从非控件区右滑可反向跟手收回，进度 ≤ 70% 或右向速度足够则关闭。
 ///
 /// 纯策略部分（[AuthorDrag]）不依赖 widget，便于回归测试。
 class AuthorDrag {
@@ -28,9 +28,6 @@ class AuthorDrag {
 
   static const int openMs = 200;
   static const int closeMs = 170;
-
-  /// 作者页左侧可触发「右滑收回」的边缘宽度。
-  static const double edgeDragWidth = 36;
 
   /// 手指横向位移 → 进度（0..1）。前 [dampStart] 线性跟手，之后加阻尼。
   static double progress({required double dx, required double width}) {
@@ -84,7 +81,7 @@ StageSwipe stageSwipe({
   if (dx > 0 && backEdge) return StageSwipe.back;
   if (!video && (index < 0 || index >= count)) return StageSwipe.none;
   if (dx > 0) {
-    return !video && index > 0 ? StageSwipe.previous : StageSwipe.none;
+    return !video && index > 0 ? StageSwipe.previous : StageSwipe.back;
   }
   if (!video && index < count - 1) return StageSwipe.next;
   return fromAuthor ? StageSwipe.returnToAuthor : StageSwipe.author;
@@ -294,27 +291,6 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
               ),
             ),
           ),
-          // 展开后：左侧边缘右滑跟手收回
-          if (!widget.preview)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: AuthorDrag.edgeDragWidth,
-              // 跟手时保留识别器，只禁止新指针起手。
-              child: IgnorePointer(
-                ignoring: p < 0.999,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: _edgeStart,
-                  onHorizontalDragUpdate: (d) => _edgeUpdate(d, w),
-                  onHorizontalDragEnd: _edgeEnd,
-                  onHorizontalDragCancel: () {
-                    if (!_closing) widget.drag.settleTo(1, opening: true);
-                  },
-                ),
-              ),
-            ),
         ]);
       },
       child: widget.child,
@@ -325,7 +301,16 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: surface,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: _edgeStart,
+        onHorizontalDragUpdate: (d) => _edgeUpdate(d, w),
+        onHorizontalDragEnd: _edgeEnd,
+        onHorizontalDragCancel: () {
+          if (!_closing) widget.drag.settleTo(1, opening: true);
+        },
+        child: surface,
+      ),
     );
   }
 }
