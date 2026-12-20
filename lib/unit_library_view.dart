@@ -382,6 +382,9 @@ String basicCoverUrl(BasicLib basic,
     {String preset = '', String firstThumb = '', bool ignoreCustom = false}) {
   final p = ignoreCustom ? '' : preset.trim();
   if (p.isNotEmpty) return p;
+  if (!ignoreCustom && basic.coverUrl.isNotEmpty) {
+    return absoluteMediaUrl(basic.serverBase, lib: basic.id, path: basic.coverUrl);
+  }
   final top = topPlayed(WorkPlaysStore.countsFor(basic.id));
   // `fc` 只在调用方没指定时兜底用，保证「库 → 封面」只有一套取値口径。
   final fb = firstThumb.trim().isNotEmpty ? firstThumb : basic.firstCover;
@@ -989,6 +992,8 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
     // 刚手动改完、还没写进服务端树快照的下级封面，会被旧自动地址顶掉——
     // 表现就是「手动封面后上级卡片不更新」。`customUrl` 的语义是「已解析好
     // 的自定义封面」，不是整条自动链；只有函数自己算不出来时才回落到调用方。
+    final current = widget.coverUrlOf?.call(widget.unit);
+    if (current != null) return current;
     final computed = unitCoverUrl(widget.unit);
     if (computed.isNotEmpty) return computed;
     return widget.coverUrlOf?.call(widget.unit) ?? widget.coverUrl;
@@ -1017,7 +1022,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
     if (!mounted || out == null) return;
     // 空串＝恢复自动；非空＝用这张图。写入 store 即触发重建，
     // 不再依赖本卡片的 setState（那样页面一重建就丢）。
-    UnitCoverStore.set(_coverKey, out.auto || out.url.isEmpty ? '' : out.url);
+    UnitCoverStore.set(_coverKey, out.auto ? '' : out.url);
   }
 
   @override
@@ -1695,7 +1700,7 @@ class _BasicLibCardState extends State<BasicLibCard> {
     }
     final out = await showCoverMenu(context, menu);
     if (!mounted || out == null) return;
-    UnitCoverStore.set(_coverKey, out.auto || out.url.isEmpty ? '' : out.url);
+    UnitCoverStore.set(_coverKey, out.auto ? '' : out.url);
   }
 
   Widget _badge() {

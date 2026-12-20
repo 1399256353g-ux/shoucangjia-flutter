@@ -37,6 +37,7 @@ class BasicLib {
   final int works;
 
   /// 自定义封面版本（`_cover/<version>.<ext>`）；空串表示无自定义封面。
+  final String coverUrl;
   final String coverVersion;
   final String coverExt;
 
@@ -65,6 +66,7 @@ class BasicLib {
     required this.bigId,
     required this.authors,
     required this.works,
+    this.coverUrl = '',
     this.coverVersion = '',
     this.coverExt = 'jpg',
     this.crawlerCover = '',
@@ -102,6 +104,7 @@ BasicLib basicLibFromJson(
     bigId: '${raw['big_id'] ?? ''}'.trim(),
     authors: intOf(raw['authors']),
     works: intOf(raw['works']),
+    coverUrl: coverUrlOf(raw['cover']),
     coverVersion: pointer.version,
     coverExt: pointer.ext,
     crawlerCover: '${raw['cv'] ?? ''}'.trim(),

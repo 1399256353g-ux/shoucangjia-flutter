@@ -29,6 +29,7 @@ import 'cover_admin.dart';
 import 'haptics.dart';
 import 'cover_cache.dart';
 import 'cover_revision.dart';
+import 'unit_cover_store.dart';
 import 'mount_revision.dart';
 import 'cover_crop_page.dart';
 import 'cover_history.dart';
@@ -6866,7 +6867,14 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// L5-C：基础库封面 URL。手动 `_cover/` > 爬虫封面（`cv`）> 自动封面
   /// （本机播放量最高的作品，有图文作品时优先图文图片）。
+  final _latestBasics = <String, BasicLib>{};
+  final _latestUnits = <String, UnitLibrary>{};
+
   String _basicCoverUrl(BasicLib b) {
+    b = _latestBasics[UnitCoverStore.basicKey(b.id, serverId: b.serverId)] ?? b;
+    if (b.coverUrl.isNotEmpty) {
+      return withCoverRev(cfg.mediaUrl(b.coverUrl, lib: b.id));
+    }
     final top = topPlayed(WorkPlaysStore.countsFor(b.id));
     // 「基础库的 `_cover/` 在库根」这条语义只在 `lib_cover.resolveBasicCover`
     // 里（`rel` 固定空串，与单元库的 `<rel>/_cover/` 区分开）。
@@ -7260,8 +7268,19 @@ class _LibraryPageState extends State<LibraryPage> {
         stars = kept;
         tree = t;
         unitTree = units;
+        _latestBasics.clear();
+        _latestUnits.clear();
+        void index(UnitLibrary unit) {
+          _latestUnits[UnitCoverStore.unitKey(unit.rel, serverId: unit.node.serverId)] = unit;
+          for (final basic in unit.basics) {
+            _latestBasics[UnitCoverStore.basicKey(basic.id, serverId: basic.serverId)] = basic;
+          }
+          unit.children.forEach(index);
+        }
+        if (units != null) index(units);
         if (units != null) UnitBadgeRegistry.setFrom(units);
       });
+      UnitCoverStore.revision.value++;
     } catch (_) {}
   }
 
@@ -7300,7 +7319,7 @@ class _LibraryPageState extends State<LibraryPage> {
       libId: libId,
       unitRel: unitRel,
       headers: headers,
-      urlOf: (p) => cfg.mediaUrl(p, lib: libId),
+      urlOf: (p) => withCoverRev(cfg.mediaUrl(p, lib: libId)),
       pickLocal: () => uploadCoverFromPicker(libId: libId, unitRel: unitRel),
       listVersions: () => fetchCoverVersions(
           url: versionsUri(), headers: headers, client: client),
@@ -7329,7 +7348,11 @@ class _LibraryPageState extends State<LibraryPage> {
         hard: true,
         client: client,
       ),
-      onChanged: () => coverRevision.value++,
+      onChanged: () {
+        DiziCache.evictLib(libId);
+        LibMeta.invalidate(libId);
+        coverRevision.value++;
+      },
     );
   }
 
@@ -7370,7 +7393,12 @@ class _LibraryPageState extends State<LibraryPage> {
       version: u.node.coverVersion,
       ext: u.node.coverExt,
     );
-    if (hit.path.isEmpty) return '';
+    if (hit.path.isEmpty) {
+      // 根卡上传时 unitRel 为空，服务端写入承载基础库的手动指针。
+      final b = u.coverLib;
+      if (b == null || (b.coverUrl.isEmpty && b.coverVersion.isEmpty)) return '';
+      return _basicCoverUrl(b);
+    }
     return withCoverRev(cfg.mediaUrl(hit.path, lib: u.coverLib?.id));
   }
 
@@ -7378,6 +7406,7 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
+    u = _latestUnits[UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)] ?? u;
     final manual = withCoverRev(unitManualCoverUrl(u,
         route: (path, libId) => cfg.mediaUrl(path, lib: libId)));
     if (manual.isNotEmpty) return manual;
@@ -17198,6 +17227,18 @@ class _PlayerPageState extends State<PlayerPage>
       if (r.statusCode != 200) {
         _toast('${req.failText}：${coverErrorText(r.statusCode)}');
         return;
+      }
+      DiziCache.evictLib(lib);
+      LibMeta.invalidate(lib);
+      final sid = cfg.serverIdFor(lib);
+      if (req.scope == CoverScope.basic) {
+        UnitCoverStore.forget(UnitCoverStore.basicKey(lib, serverId: sid));
+      } else {
+        final meta = await LibMeta.load(lib);
+        final id = meta.unitOfBasic(lib);
+        for (final unit in meta.units.where((u) => u.id == id)) {
+          UnitCoverStore.forget(UnitCoverStore.unitKey(unit.rel, serverId: sid));
+        }
       }
       _toast(req.doneText);
       // 封面已写入服务端：通知主页/库页重新拉取封面索引，立即显示新封面。
