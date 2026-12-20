@@ -125,9 +125,9 @@ void main() {
       final s = libCode('lib/library_badge.dart');
       expect(RegExp(r'static BoxDecoration decorationFor\(').hasMatch(s),
           isFalse);
-      // 两层仍在，且边框不进 decoration（不参与布局测量）。
-      expect(s.contains('static BoxDecoration fillDecorationFor('), isTrue);
-      expect(s.contains('static BoxDecoration borderDecorationFor('), isTrue);
+      // 不再保留旧底纹和边框绘制入口。
+      expect(s.contains('static BoxDecoration fillDecorationFor('), isFalse);
+      expect(s.contains('static BoxDecoration borderDecorationFor('), isFalse);
     });
 
   });

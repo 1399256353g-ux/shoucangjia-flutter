@@ -114,10 +114,10 @@ void main() {
       expect(body.contains('serverIdOf'), isTrue);
       expect(body.contains('_authorTypesForLib(l, serverId:'), isTrue);
     });
-    test('仅作者聚合读取带连接来源的类型索引，作品直接按自身类型匹配', () {
+    test('作者列表不再加载作品类型索引，作品直接按自身类型匹配', () {
       final main = _code('lib/main.dart');
       expect(RegExp(r'loadAuthorTypes\(\[cfg.lib\],\s*serverIdOf: cfg.serverIdFor\)')
-          .allMatches(main), hasLength(1));
+          .allMatches(main), isEmpty);
       final works = main.substring(main.indexOf('class _RecommendPageState'));
       expect(works, isNot(contains('loadAuthorTypes(')));
       expect(works, contains('workFilterType('));
@@ -127,8 +127,8 @@ void main() {
   group('2. 作者主页逐库取数改为有界并发', () {
     test('按库清单 4 路并发，不再是逐库 await', () {
       final main = _code('lib/main.dart');
-      final body = _body(main, 'Future<void> load() async {',
-          'works = mergeAuthorWorks(perLib);');
+      final body = _body(main, 'Future<List<_AuthorLibFetch>> _fetchAuthorRows(',
+          'String _bestAvatar(');
       // 0.9.422：库清单从 `_libs` 变成 `loadLibs`（入参库 + 同单元库下已挂载
       // 到该作者的基础库，见 `_libsWithMounts`）。并发形态与顺序语义不变：
       // 仍然是同一个 `mapConcurrent(..., 4, ...)`，仍然保序。

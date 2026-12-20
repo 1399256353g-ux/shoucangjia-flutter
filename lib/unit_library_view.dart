@@ -1022,7 +1022,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
     if (!mounted || out == null) return;
     // 空串＝恢复自动；非空＝用这张图。写入 store 即触发重建，
     // 不再依赖本卡片的 setState（那样页面一重建就丢）。
-    UnitCoverStore.set(_coverKey, out.auto ? '' : out.url);
+    UnitCoverStore.applyResult(_coverKey, auto: out.auto, url: out.url);
   }
 
   @override
@@ -1701,7 +1701,7 @@ class _BasicLibCardState extends State<BasicLibCard> {
     }
     final out = await showCoverMenu(context, menu);
     if (!mounted || out == null) return;
-    UnitCoverStore.set(_coverKey, out.auto ? '' : out.url);
+    UnitCoverStore.applyResult(_coverKey, auto: out.auto, url: out.url);
   }
 
   Widget _badge() {

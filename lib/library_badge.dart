@@ -49,15 +49,15 @@ import 'unit_library.dart' show isMediaRootId;
 /// 现在第四档是 **author**（作者等级词条），不是那个被删掉的 `other`：
 /// 它有明确的控制对象（作者卡上那一枚等级词条），有独立外观，可单独恢复默认。
 ///
-/// 四种词条**形状与尺寸完全一致**，差异只靠边框粗细/颜色与底纹浓度区分。
+/// 四种词条**形状与尺寸完全一致**，库层级沿用库角标图案。
 enum LibEntryKind {
-  /// 媒体库（连接的根）：最粗边框 + 最亮边框色 + 最浓底纹。
+  /// 媒体库（连接的根）：使用媒体库角标。
   top,
 
-  /// 中间层单元库：中等边框。
+  /// 中间层单元库：使用单元库角标。
   unit,
 
-  /// 末梢基础库：最细边框 + 最淡底纹。
+  /// 末梢基础库：使用基础库角标。
   basic,
 
   /// 作者（等级词条）：挂在作者卡/播放页信息区的 D–S 那一枚。
@@ -1221,7 +1221,7 @@ class LibBadgeChip extends StatelessWidget {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (glyph != null) CornerGlyph(kind: glyph, color: foreground),
           Flexible(child: Text(
-          text,
+            text,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           // `height: 1`：行高等于字号，文字在上下固定的内边距里自然居中。
@@ -1232,10 +1232,9 @@ class LibBadgeChip extends StatelessWidget {
             fontSize: 9,
             height: 1.0,
             fontWeight: FontWeight.w600,
-            color: colorFromArgb(LibraryBadge.textColorOn(color)),
+            color: foreground,
           ),
-        ),
-        ),
+          )),
         ]),
       ),
     );

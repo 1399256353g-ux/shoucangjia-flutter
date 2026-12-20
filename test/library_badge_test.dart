@@ -83,7 +83,7 @@ void main() {
   });
 
   group('词条变更信号（已渲染词条靠它即时生效）', () {
-    test('改色 / 改外观 / 改 emoji 都递增', () async {
+    test('改色 / 改 emoji 都递增', () async {
       final v0 = LibraryBadge.revision.value;
       await LibraryBadge.setColor('unit-a', 0xFF010203);
       final v1 = LibraryBadge.revision.value;

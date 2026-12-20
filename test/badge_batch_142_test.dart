@@ -196,7 +196,7 @@ void main() {
   });
 
   group('5. 折叠摘要计数与列表同源', () {
-    test('源码：后缀按显式标记、外观计入摘要', () {
+    test('源码：后缀按显式标记、外观不再计入摘要', () {
       final src = File('lib/main.dart').readAsStringSync();
       expect(src.contains('LibraryBadge.isEmojiExplicit('), isTrue);
       expect(src.contains('LibraryBadge.isStyleExplicit('), isFalse);

@@ -466,7 +466,8 @@ final _authorDetailAvatars = <String, String>{};
 String _detailAvatarKey(String name) =>
     scopedKey(authorAvatarScopeKey, authorMatchKey(name));
 
-  Future<List<String>> _libsWithMounts(String name, List<String> base, String primaryLib, LibMeta? meta) async {
+Future<List<String>> _libsWithMounts(
+    String name, List<String> base, String primaryLib, LibMeta? meta) async {
 
     final seen = <String>{...base};
     final lib = primaryLib.isNotEmpty
@@ -748,6 +749,7 @@ final navKey = GlobalKey<NavigatorState>();
 Future<CoverUploadResult> uploadCoverFromPicker({
   required String libId,
   String unitRel = '',
+  bool notify = true,
 }) async {
   // owner 2026-11-18：Windows 在全屏/无边框窗口下调用系统文件对话框会直接
   // 崩溃（对话框还没弹出就没了）。先退全屏、等窗口稳定，再开对话框。
@@ -767,7 +769,7 @@ Future<CoverUploadResult> uploadCoverFromPicker({
     libId: libId,
     unitRel: unitRel,
   );
-  if (r.ok) {
+  if (r.ok && notify) {
     // owner 2026-11-30：手动设置封面不生效。根因是**数据不重拉**，不是上传失败：
     // 卡片封面 URL 由库树快照里的 coverVersion/coverExt 拼出，那两个字段来自
     // 已加载的 `LibMeta` 缓存；只 bump 一个 revision，首页 `load()` 立刻命中
@@ -1054,20 +1056,7 @@ class LibMeta {
               }
             }
           }
-          // `lib` 本身是基础库 id（基础库页/基础库作者页）时注册表里没有它，
-          // 用库根作坐标系即可建出完整单元库树（只需基础库→单元库映射）。
-          if (base.isEmpty && lj is Map) {
-            final rootPath = '${lj['root'] ?? ''}'.trim();
-            final raw = lj['basicLibraries'];
-            if (rootPath.isNotEmpty && raw is List) {
-              for (final e in raw) {
-                if (e is Map && '${e['id']}' == lib) {
-                  base = rootPath;
-                  break;
-                }
-              }
-            }
-          }
+          // 基础库标识和未指定登记目录的连接均以服务端库根构建目录树。
           if (lj is Map && base.isEmpty) base = '${lj['root'] ?? ''}'.trim();
           if (lj is Map && base.isNotEmpty) {
             final ljm = Map<String, dynamic>.from(lj);
@@ -2956,7 +2945,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     }
     try {
       final sources = <String, LibMeta>{};
-      await _loadRegisteredMetas(sources);
+      await _loadRegisteredMetas(sources, force: _hasLoaded);
       if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
       final trees = <String, LibMeta>{
         for (final source in sources.values)
@@ -3116,10 +3105,6 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 或从别的入口写过），那张色并不生效。旧写法按色表计数，于是一个
     // 全部选自动的媒体库会显示「已自定义 5 项」，进去一看每一行都写着
     // 「自动分配」——摘要与列表两个说法。
-    // 0.9.398：后缀与外观计数与列表同源（`isEmojiExplicit` / `isStyleExplicit`）。
-    // 旧写法按「有值」数后缀：用户在本层选「无后缀」只是清值，永远数不到；
-    // 只调过边框粗细的组，组头仍写「未自定义」而组内四行写「自定义」。
-    // 外观只在「本组有库」（有颜色或后缀设置）时计入，空组不写「外观 N 档」。
     final customized = <String>[
       if (LibraryBadge.hasOwnColor(top.id)) '本库',
       for (final u in subUnits)
@@ -3479,9 +3464,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       ),
       SizedBox(
         width: 40,
-        // L14 第十四个出口：词条外观弹层里「色相 / 饱和度 / 明度」三条滑杆
+        // L14 第十四个出口：词条配色弹层里「色相 / 饱和度 / 明度」三条滑杆
         // 的读数，拖动时每帧重写（色相 0–360 整数，饱和度/明度两位小数）。
-        // 它和 `_sliderRow` 那六条不是同一个出口（那边是 12px 灰 + 无定宽），
         // 这里是 10px 灰 + 40dp 定宽右对齐：比例字形下 `99` → `100`、
         // `0.95` → `1.00` 位数一变，右对齐的起点就横挪，看着像滑杆在抖。
         // 只换字体特性，10px / grey / 40dp / TextAlign.right 全部原样。
@@ -7003,7 +6987,8 @@ class _LibraryPageState extends State<LibraryPage> {
       unitRel: unitRel,
       headers: headers,
       urlOf: (p) => withCoverRev(cfg.mediaUrl(p, lib: libId)),
-      pickLocal: () => uploadCoverFromPicker(libId: libId, unitRel: unitRel),
+      pickLocal: () => uploadCoverFromPicker(
+          libId: libId, unitRel: unitRel, notify: false),
       listVersions: () => fetchCoverVersions(
           url: versionsUri(), headers: headers, client: client),
       restore: (v) => restoreCoverVersion(
@@ -9274,12 +9259,13 @@ class _RankPageState extends State<RankPage> {
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
-      grades: AuthorGrade.gradesDescending,
+      grades: AuthorGrade.gradesDescending.where((g) =>
+          _filter.grades.contains(g) ||
+          _rankRowsFor(AuthorFilterState(grades: {g})).isNotEmpty).toList(),
       showWorkTypes: false,
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
-      count: (f) =>
-          rows.where((e) => _rowMatchesFilter(_rowMap(e), f)).length,
+      count: (f) => _rankRowsFor(f).length,
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
@@ -9303,12 +9289,14 @@ class _RankPageState extends State<RankPage> {
   /// （服务端 `lib=all` 下发的来源基础库），`sel` 再展开成它包含的基础库集合。
   /// 此前这里拿 `sel`（注册库 id）去比 `bigIdFor(...)`（历史分组 id），
   /// 两个命名空间永不相等 —— 点「某库」进来一条都不显示。
-  List<Map<String, dynamic>> get _visibleRows {
+  List<Map<String, dynamic>> get _visibleRows => _rankRowsFor(_filter);
+
+  List<Map<String, dynamic>> _rankRowsFor(AuthorFilterState filter) {
     // owner 2026-12-03：「排行榜界面也要有筛选功能」。
     // 先按作者筛选收敛，再按「选中库」收敛——两层都是 AND。
     final base = applyAuthorFilter<Map<String, dynamic>>(
       [for (final e in rows) _rowMap(e)],
-      _filter,
+      filter,
       (e, f) => _rowMatchesFilter(e, f),
     );
     if (sel == 'all') return base;
@@ -10473,13 +10461,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   // J9：库 -> 基础库/统计映射，用于显示基础库来源词条
   final Map<String, LibMeta> metas = {};
 
-  /// 作者 → 作品类型集合（筛选「作品类型」用）。
-  ///
-  /// 仅作者总览需要按作者聚合作品类型。
-  /// （同一份 kinds 解析与缓存键），不做第二套判断。
-  Map<String, Set<String>> authorTypes = {};
-  /// 归一后的作者名 → 作品类型集合（兼容 `@`/全角/大小写写法差异）。
-  Map<String, Set<String>> _authorTypesByKey = {};
+
   String sort = 'plays';
 
   /// 作者名本地过滤（不发请求）。
@@ -10608,23 +10590,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   /// 归属链只由 `LibMeta` 算（基础库 → 单元库 → 媒体库），与推荐页同一套；
   /// 一个作者可能出现在多个基础库，只要**任一**基础库命中库维度即算命中
   /// ——否则多库作者会在按库筛选时整片消失。
-  /// 该行的作者作品类型：先把显示名与全部别名按作者名归一后合并查表，
-  /// 不再只认 `authorTypes[name]` 这一种字面键。
-  Set<String> _typesOf(
-      MapEntry<String, Map<String, dynamic>> row, String name) {
-    final out = <String>{};
-    void addFor(String n) {
-      final k = authorMatchKey(n);
-      if (k.isEmpty) return;
-      out.addAll(authorTypes[n] ?? const <String>{});
-      final hit = _authorTypesByKey[k];
-      if (hit != null) out.addAll(hit);
-    }
-
-    addFor(name);
-    for (final a in stringsOf(row.value['_aliases'])) addFor(a);
-    return out;
-  }
 
   bool _matchesAuthor(
       MapEntry<String, Map<String, dynamic>> row, AuthorFilterState f) {
@@ -10644,7 +10609,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final libs = (authorLibs[rowKey]?.isNotEmpty ?? false)
         ? authorLibs[rowKey]!
         : <String>[cfg.lib];
-    final types = _typesOf(row, name);
+
     // 等级与推荐页同一入口（`AuthorGrade.fromStats`），作品数取该行真实值，
     // 传 0 会让所有作者按「无作品」算等级，选 S 一条都命不中。
     final works = intOf(row.value['n']);
@@ -10658,7 +10623,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         unitId: ownUnit,
         topId: top,
         grade: grade,
-        workTypes: types,
+        workTypes: const <String>{},
       )) {
         return true;
       }
@@ -10675,7 +10640,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         unitId: unit,
         topId: top,
         grade: grade,
-        workTypes: types,
+        workTypes: const <String>{},
       )) {
         return true;
       }
@@ -10964,22 +10929,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       metas[cfg.lib] = meta;
-      // 作者按索引中的全量类型匹配：作者总览包含全部基础库，不能只读
-      // 注册库 base 下的那一段（否则其它基础库的作者没有类型，一筛就消失）。
-      final typeBasicIds = <String>{
-        for (final b in meta.allBasics) b.id,
-        for (final b in meta.basics) b.id,
-      }.where((e) => e.trim().isNotEmpty).toList();
-      Map<String, Set<String>> types = const {};
-      if (typeBasicIds.isNotEmpty) {
-        final parts = await mapConcurrent<String, Map<String, Set<String>>>(
-            typeBasicIds, 6, (id) => _typesFromLibIndex(cfg.lib, id));
-        types = mergeAuthorTypes(parts);
-      }
-      if (typeBasicIds.isEmpty || types.isEmpty) {
-        types = await loadAuthorTypes([cfg.lib], serverIdOf: cfg.serverIdFor);
-      }
-      if (!mounted) return;
+
       // ── 合并的唯一口径：按单元库 ─────────────────────────────────────
       //
       // owner 2026-12-04：「合并还是不行」；「合并选项检测陈列的是全媒体库
@@ -11183,13 +11133,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       setState(() {
         authors = entries;
         stats = stMap;
-        authorTypes = types;
-        _authorTypesByKey = <String, Set<String>>{};
-        for (final e in types.entries) {
-          final k = authorMatchKey(e.key);
-          if (k.isEmpty) continue;
-          (_authorTypesByKey[k] ??= <String>{}).addAll(e.value);
-        }
+
         authorLibs
           ..clear()
           ..addAll(rowLibs);
@@ -11370,7 +11314,10 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       // 媒体库分组靠这两张表：单元库→媒体库、基础库→单元库。
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
-      grades: AuthorGrade.gradesDescending,
+      grades: AuthorGrade.gradesDescending.where((g) {
+        final grade = AuthorFilterState(grades: {g});
+        return _filter.grades.contains(g) || authors.any((e) => _matchesAuthor(e, grade));
+      }).toList(),
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
       count: (f) => authors.where((e) => _matchesAuthor(e, f)).length,
@@ -11718,7 +11665,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
                   // 推荐页/搜索页已有同形调用，三份合成一份是另一轮的事。
                   // owner 2026-12-13：「筛选两字后面常驻一个 6」。
                   AuthorFilterBar(
+                    hint: '按媒体库、作者等级筛选',
                     filter: _filter,
+
                     onOpen: _openFilter,
                     onClear: () {
                       final empty = AuthorFilterState();
@@ -12239,18 +12188,29 @@ class _PlayerPageState extends State<PlayerPage>
   // 只有用户操作、切后台、判失败才允许把 paused 置真；播放器自己报
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
-  bool _stoppedInBackground = false;
+
   double _backDistance = 0;
   bool _appForeground = true;
 
   void _silence() {
+    if (_slots.isEmpty) return;
     _fadeGen++;
     _fadeTimer?.cancel();
     player.setVolume(0);
     player.pause();
   }
 
-  void _returnFromAuthor(bool resume) {
+  bool _pauseForRoute(String reason) {
+    final resume = !paused;
+    _userPaused = true;
+    PauseTrace.mark(reason);
+    _silence();
+    pauseAuto();
+    setState(() => _pausedIntent = true);
+    return resume;
+  }
+
+  void _returnFromRoute(bool resume) {
     if (!mounted || !resume) return;
     _userPaused = false;
     _stallAttempts = 0;
@@ -12651,8 +12611,7 @@ class _PlayerPageState extends State<PlayerPage>
       } else {
         open(widget.start);
       }
-      // 预热作者头像索引：作品没带 av 时用作者级头像兜底。
-      ensureAuthorAvatarsLoaded();
+
       // P2：进入非全屏播放页即开始沉浸计时。
       _scheduleImmersive();
     });
@@ -12709,11 +12668,19 @@ class _PlayerPageState extends State<PlayerPage>
     _metaLib = lib;
     try {
       final m = await LibMeta.load(lib);
-      if (mounted) setState(() => _meta = m);
+      if (mounted && _metaLib == lib) setState(() => _meta = m);
     } catch (_) {}
   }
 
   String authorNameOf(Map w) => authorNameFromWork(w);
+
+  // 聚合搜索的 _lib 是登记范围，_bid 才是实际拥有作品的基础库。
+  String _ownerLib(Map w) {
+    final basic = '${w['_bid'] ?? ''}'.trim();
+    final source = _libFor(w);
+    return basic.isNotEmpty && cfg.baseFor(basic) == cfg.baseFor(source)
+        ? basic : source;
+  }
 
   String avatarFor(Map w) => authorAvatarPathFor(authorNameOf(w));
 
@@ -12724,11 +12691,14 @@ class _PlayerPageState extends State<PlayerPage>
     final key = _detailAvatarKey(name);
     await ensureAuthorAvatarsLoaded();
     if (!mounted || key != _detailAvatarKey(name) ||
+        _portraitKey != scopedKey(key, lib) ||
         authorAvatarPathFor(name).isNotEmpty || name.isEmpty) return;
     final libs = await _libsWithMounts(name, [lib], lib, null);
-    if (!mounted || key != _detailAvatarKey(name)) return;
+    if (!mounted || key != _detailAvatarKey(name) ||
+        _portraitKey != scopedKey(key, lib)) return;
     final rows = await _fetchAuthorRows(name, libs);
     if (!mounted || key != _detailAvatarKey(name) ||
+        _portraitKey != scopedKey(key, lib) ||
         authorAvatarPathFor(name).isNotEmpty) return;
     var path = _bestAvatar(rows);
     if (path.isEmpty) {
@@ -13268,26 +13238,20 @@ class _PlayerPageState extends State<PlayerPage>
     // 移动端 inactive 立即静音，真正 paused 才释放媒体。
     final isMobile = Platform.isAndroid || Platform.isIOS;
     if (shouldPauseInBackground(state: state.name, isMobile: isMobile)) {
+      if (_slots.isEmpty) return;
       if (_appForeground) _silence();
       _appForeground = false;
       _stallTimer?.cancel();
       _pauseForBackground(reason: state.name);
-      // L13：退出/关闭进程时 pause 不一定来得及生效，直接停掉所有槽位避免尾音。
-      if (isMobile && state == AppLifecycleState.paused && !_stoppedInBackground) {
-        _stoppedInBackground = true;
+      if (state == AppLifecycleState.detached ||
+          (isMobile && state == AppLifecycleState.paused)) {
         ++_openToken;
         _mediaToken = -1;
-        _unbindPlayer();
         _loadTimeout?.cancel();
         _blackGuard?.cancel();
-        player.stop();
-      }
-      if (state.name == 'detached') {
-        for (final s in _slots) {
-          try {
-            s.player.stop();
-          } catch (_) {}
-        }
+        _lpTimer?.cancel();
+        _releasePlayerPool();
+        setState(() => _videoGen++);
       }
       return;
     }
@@ -13295,8 +13259,9 @@ class _PlayerPageState extends State<PlayerPage>
       _appForeground = true;
       _stallAttempts = 0;
       PauseTrace.mark('lifecycle:resumed');
-      if (_stoppedInBackground) {
-        _stoppedInBackground = false;
+      if (_slots.isEmpty) {
+        _slots.add(_PlaybackSlot('a', mode: _decodeMode));
+        _slotActive = 0;
         open(cur, saveProgress: false);
       } else if (paused && !_pausedByBackground) {
         player.setVolume(_commentVisible ? 0 : volume);
@@ -13601,7 +13566,9 @@ class _PlayerPageState extends State<PlayerPage>
   ///    变成「幽灵槽位」——后续 `_slotForPreload()` 会把它再分配出去，
   ///    预载在已释放的播放器上 open → 异常 → 缓存永远登记不上。
   /// 两者叠加的结果就是「池里看着有播放器、切条却一次都没命中」。
+
   int _releaseSlots(bool Function(_PlaybackSlot s) pick) {
+    if (_slots.isEmpty) return 0;
     final activeSid = _active.sid;
     final drop = <_PlaybackSlot>[];
     for (final s in _slots) {
@@ -13846,7 +13813,7 @@ class _PlayerPageState extends State<PlayerPage>
     } finally {
       _preloadBusy.remove(slot);
       // 取消时忙槽被释放流程跳过，未登记成功的槽位由任务归还。
-      if (mounted && !_preloadCache.containsSlot(slot.sid)) {
+      if (mounted && _slots.contains(slot) && !_preloadCache.containsSlot(slot.sid)) {
         _releaseSlots((s) => identical(s, slot));
       }
     }
@@ -13920,7 +13887,9 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   Future<void> open(int i, {bool saveProgress = true}) async {
+    if (_slots.isEmpty) return;
     if (widget.works.isEmpty || i < 0 || i >= widget.works.length) return;
+
     // 记录切换来源，停靠时沿用成功打开后写入的账本。
     final fromIndex = cur;
     // 非用户暂停自救：正常切条/重开时重置计数；自救触发的 reopen 保留计数，
@@ -14060,9 +14029,9 @@ class _PlayerPageState extends State<PlayerPage>
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
           await old.player.pause();
-          if (mounted && !identical(old, _active)) {
+          if (mounted && my == _openToken && !identical(old, _active)) {
             await old.player.setVolume(0);
-            if (Platform.isIOS && mounted && !identical(old, _active)) {
+            if (Platform.isIOS && mounted && my == _openToken && !identical(old, _active)) {
               if (parkOld) {
                 await old.selectAudio(false);
               } else {
@@ -14100,7 +14069,7 @@ class _PlayerPageState extends State<PlayerPage>
       } catch (_) {}
     }
     if (my != _openToken) return;
-    _refreshDrop('${w['id'] ?? ''}', my, wl);
+    _refreshDrop('${w['id'] ?? ''}', my, _ownerLib(w));
     postStat('play', '${w['a'] ?? ''}', lib: wl);
     // L5-C：本机播放量（基础库自动封面取播放量最高的作品），顺手记住缩略图
     WorkPlaysStore.bump(
@@ -14224,7 +14193,7 @@ class _PlayerPageState extends State<PlayerPage>
       } catch (_) {}
       if (my != _openToken) return;
       // I3：起播后再淡入到目标音量（约 270ms），不再「啪」地直接满音量
-      if (fadeIn) _startAudioFade(my);
+      if (fadeIn && !paused && _appForeground) _startAudioFade(my);
 
       // iOS：音频在走、视频轨却始终没有尺寸（黑屏有声）。先重建纹理，
       // 仍不出画面才降级软解；不主动强制软解。
@@ -14271,7 +14240,7 @@ class _PlayerPageState extends State<PlayerPage>
       setState(() {});
     }
     // 淡入前暂停时也要恢复目标音量，后续直接播放不会沿用零音量。
-    if (fadeIn && paused && my == _openToken) {
+    if (fadeIn && paused && _appForeground && my == _openToken) {
       _fadeTimer?.cancel();
       try {
         await player.setVolume(volume);
@@ -14306,7 +14275,7 @@ class _PlayerPageState extends State<PlayerPage>
   Future<void> _sendDrop() async {
     final w = _workAt(cur);
     final id = '${w['id'] ?? ''}';
-    final author = authorNameOf(w);
+    final author = '${w['a'] ?? ''}'.trim();
     if (dropBusy) return;
     if (id.isEmpty || author.isEmpty) {
       _toast('缺少作品或作者信息，无法送出小水滴');
@@ -14315,7 +14284,7 @@ class _PlayerPageState extends State<PlayerPage>
     final token = _openToken;
     final request = ++_dropRequest;
     setState(() => dropBusy = true);
-    final r = await sendDrop(id, author, lib: _curLib);
+    final r = await sendDrop(id, author, lib: _ownerLib(w));
     if (!mounted || request != _dropRequest || token != _openToken) return;
     final sent = r != null && r['status'] == 200 && boolOf(r['ok']);
     setState(() {
@@ -15012,23 +14981,18 @@ class _PlayerPageState extends State<PlayerPage>
     if (name.isEmpty) return;
     _authorDragDx = 0;
     _authorDragClosing = false;
-    _authorDragResume = !paused;
-    _userPaused = true;
-    PauseTrace.mark('user:author-drag');
-    _silence();
-    pauseAuto();
-    setState(() => _pausedIntent = true);
+    _authorDragResume = _pauseForRoute('user:author-drag');
     final c = AuthorDragController();
     final route = AuthorDragRoute(
       drag: c,
-      builder: (_) => AuthorPage(name: name, libs: [_curLib]),
+      builder: (_) => AuthorPage(name: name, libs: [_ownerLib(_workAt(cur))]),
     );
     _authorDrag = c;
     Navigator.of(context).push(route).whenComplete(() {
       final ac = _authorDrag;
       _authorDrag = null;
       ac?.dispose();
-      _returnFromAuthor(_authorDragResume);
+      _returnFromRoute(_authorDragResume);
     });
   }
 
@@ -15137,15 +15101,10 @@ class _PlayerPageState extends State<PlayerPage>
       kind: 'author',
     );
     if (name.isEmpty) return;
-    final resume = !paused;
-    _userPaused = true;
-    PauseTrace.mark('user:open-author');
-    _silence();
-    pauseAuto();
-    setState(() => _pausedIntent = true);
+    final resume = _pauseForRoute('user:open-author');
     await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => AuthorPage(name: name, libs: [_curLib])));
-    _returnFromAuthor(resume);
+        builder: (_) => AuthorPage(name: name, libs: [_ownerLib(_workAt(cur))])));
+    _returnFromRoute(resume);
   }
 
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
@@ -15829,6 +15788,21 @@ class _PlayerPageState extends State<PlayerPage>
     return KeyEventResult.ignored;
   }
 
+  void _releasePlayerPool() {
+    _unbindPlayer();
+    for (final s in _slots) {
+      // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
+      try {
+        s.player.stop();
+      } catch (_) {}
+      s.player.dispose();
+    }
+    PerfDiagnostics.instance.slotsReleased(_slots.length);
+    _preloadCache.clear();
+    _preloadBusy.clear();
+    _slots.clear();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -15885,16 +15859,7 @@ class _PlayerPageState extends State<PlayerPage>
         } catch (_) {}
       }
     }
-    _unbindPlayer();
-    for (final s in _slots) {
-      // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
-      try {
-        s.player.stop();
-      } catch (_) {}
-      s.player.dispose();
-    }
-    PerfDiagnostics.instance.slotsReleased(_slots.length);
-    _preloadCache.clear();
+    _releasePlayerPool();
     pc.dispose();
     focus.dispose();
     _scrubThinTimer?.cancel();
@@ -16085,35 +16050,35 @@ class _PlayerPageState extends State<PlayerPage>
                           return const SizedBox.square(dimension: kAvatarPlayerSize);
                         }
                         return AnimatedBuilder(
-                      animation: Listenable.merge(
-                          [AuthorAvatarStore.instance, authorAvatarRevision]),
-                      builder: (context, _) {
-                        final av = avatarFor(w);
-                        // 0.9.291：播放页这处曾是全 App **第三份**手写头像渲染
-                        // （38dp / 自算 memCacheWidth / 自己的错误占位），现在
-                        // 与作者总览、排行榜、作者主页、基础库页共用
-                        // `author_avatar_view` 的唯一绘制实现。
-                        return GestureDetector(
-                          // owner 2026-11-21：头像热区必须显式 opaque——图片
-                          // 还在加载（占位为空）时中心像素没有可命中对象，
-                          // 点击会穿透到舞台被当成暂停。
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _authorTapOpen,
-                          child: AuthorAvatarView(
-                            // 必须传剥过 `@` 的名字：占位取首字符，传
-                            // `@张三` 会画出 `@`（不剥前缀的第二份解析）。
-                            name: authorLabel,
-                            mediaPath: av,
-                            // 兜底图可能来自作者所在的基础库，按图片自身的库
-                            // 路由与鉴权，避免跨库 401 一直显示默认头像。
-                            lib: avatarLibOf(av, fallbackLib: _curLib),
-                            size: kAvatarPlayerSize,
-                            urlOf: (path, {String? lib}) =>
-                                cfg.mediaUrl(path, lib: lib),
-                            headersOf: ([String? lib]) => cfg.headersFor(lib),
-                          ),
-                        );
-                      },
+                          animation: Listenable.merge(
+                              [AuthorAvatarStore.instance, authorAvatarRevision]),
+                          builder: (context, _) {
+                            final av = avatarFor(w);
+                            // 0.9.291：播放页这处曾是全 App **第三份**手写头像渲染
+                            // （38dp / 自算 memCacheWidth / 自己的错误占位），现在
+                            // 与作者总览、排行榜、作者主页、基础库页共用
+                            // `author_avatar_view` 的唯一绘制实现。
+                            return GestureDetector(
+                              // owner 2026-11-21：头像热区必须显式 opaque——图片
+                              // 还在加载（占位为空）时中心像素没有可命中对象，
+                              // 点击会穿透到舞台被当成暂停。
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _authorTapOpen,
+                              child: AuthorAvatarView(
+                                // 必须传剥过 `@` 的名字：占位取首字符，传
+                                // `@张三` 会画出 `@`（不剥前缀的第二份解析）。
+                                name: authorLabel,
+                                mediaPath: av,
+                                // 兜底图可能来自作者所在的基础库，按图片自身的库
+                                // 路由与鉴权，避免跨库 401 一直显示默认头像。
+                                lib: avatarLibOf(av, fallbackLib: _curLib),
+                                size: kAvatarPlayerSize,
+                                urlOf: (path, {String? lib}) =>
+                                    cfg.mediaUrl(path, lib: lib),
+                                headersOf: ([String? lib]) => cfg.headersFor(lib),
+                              ),
+                            );
+                          },
                         );
                       },
                     ),
@@ -16314,7 +16279,7 @@ class _PlayerPageState extends State<PlayerPage>
             height: base.height,
             child: RepaintBoundary(
               // key 随槽位变化：预缓冲切换后必须重建 Video，才能挂到新控制器
-              child: Video(
+              child: _slots.isEmpty ? const SizedBox.shrink() : Video(
                   key: ValueKey('video-${_active.tag}-$_videoGen'),
                   controller: vc,
                   pauseUponEnteringBackgroundMode: false,
@@ -16612,7 +16577,7 @@ class _PlayerPageState extends State<PlayerPage>
   CoverRequest _coverRequestFor(Map<String, dynamic> w, CoverScope scope) {
     final isv = w['t'] == 'v';
     return CoverRequest.set(
-      lib: _libFor(w),
+      lib: _ownerLib(w),
       work: '${w['id'] ?? ''}',
       scope: scope,
       at: isv ? pos.inMilliseconds / 1000.0 : null,
@@ -16665,9 +16630,10 @@ class _PlayerPageState extends State<PlayerPage>
       await _applyCover(base);
       return;
     }
+    final resume = _pauseForRoute('user:cover-crop');
     final res = await Navigator.of(context).push<CoverCropResult>(
       MaterialPageRoute(builder: (_) => CoverCropPage(image: preview!)),
-    );
+    ).whenComplete(() => _returnFromRoute(resume));
     if (res == null || !mounted) return;
     await _applyCover(CoverRequest.set(
       lib: base.lib,
@@ -16687,7 +16653,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// [ _openCoverSheet ] 里，任何入口弹出的都是同一份菜单。
   void _openCoverSheet() {
     final w = _workAt(cur);
-    final lib = _libFor(w);
+    final lib = _ownerLib(w);
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -16871,16 +16837,24 @@ class _PlayerPageState extends State<PlayerPage>
         _toast('${req.failText}：${coverErrorText(r.statusCode)}');
         return;
       }
+      final data = jsonObjectOrEmpty(r);
+      throwIfApiFailed(r.statusCode, data);
       DiziCache.evictLib(lib);
       LibMeta.invalidate(lib);
       final sid = cfg.serverIdFor(lib);
+      final path = coverUrlOf(data['cover'] ?? data);
+      final url = path.isEmpty ? '' : cfg.mediaUrl(path, lib: lib);
+      void update(String key) => UnitCoverStore.applyResult(key,
+          auto: req.op == CoverOp.clear,
+          url: url.isEmpty ? '' : withQueryParam(url, 'cr', '${coverRevision.value + 1}'));
       if (req.scope == CoverScope.basic) {
-        UnitCoverStore.forget(UnitCoverStore.basicKey(lib, serverId: sid));
+        update(UnitCoverStore.basicKey(lib, serverId: sid));
       } else {
-        final meta = await LibMeta.load(lib);
-        final id = meta.unitOfBasic(lib);
-        for (final unit in meta.units.where((u) => u.id == id)) {
-          UnitCoverStore.forget(UnitCoverStore.unitKey(unit.rel, serverId: sid));
+        final meta = _meta;
+        final id = meta?.unitOfBasic(lib) ?? '';
+        for (final unit in meta?.units ?? const <UnitLibrary>[]) {
+          if (unit.id != id) continue;
+          update(UnitCoverStore.unitKey(unit.rel, serverId: sid));
         }
       }
       _toast(req.doneText);
@@ -17910,10 +17884,11 @@ class _PlayerPageState extends State<PlayerPage>
   Widget build(BuildContext context) {
     final w = _workAt(cur);
     final name = authorNameOf(w);
-    final portraitKey = scopedKey(_detailAvatarKey(name), _curLib);
+    final owner = _ownerLib(w);
+    final portraitKey = scopedKey(_detailAvatarKey(name), owner);
     if (_portraitKey != portraitKey) {
       _portraitKey = portraitKey;
-      _portrait = _resolvePortrait(name, _curLib);
+      _portrait = _resolvePortrait(name, owner);
     }
     final broken = !workPlayable(w);
     // M3：任务栏平台策略——桌面端无横竖屏按钮，播放/暂停常驻。
@@ -19406,7 +19381,7 @@ class _BasicJob {
   ///
   /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
   /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
-  Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas) async {
+Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas, {bool force = false}) async {
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
       fallbackUser: cfg.user,
@@ -19461,7 +19436,7 @@ class _BasicJob {
     for (final job in jobs) {
       if (metas.containsKey(job.lib)) continue;
       try {
-        final m = await LibMeta.load(job.lib, source: job.source);
+        final m = await LibMeta.load(job.lib, source: job.source, force: force);
         metas[job.lib] = m;
       } catch (_) {}
     }
@@ -19672,20 +19647,35 @@ class _SearchPageState extends State<SearchPage> {
 
   Future<void> _openFilter() async {
     final k = foldForMatch(kw);
+    if (loading) {
+      showToast(this, '正在载入作品，完成后即可按库筛选');
+      return;
+    }
     final opts = _options;
+    final candidates = all.where((e) => _keywordMatches(e, k)).toList();
+    final grades = {..._filter.grades};
+    final types = {..._filter.types};
+    for (final e in candidates) {
+      final w = e['w'] as Map;
+      final lib = workLibTag(e);
+      final author = '${w['a'] ?? ''}';
+      grades.add(metas[lib]?.gradeFor(author, authorWorkCount['$lib|$author'] ?? 0) ?? '');
+      types.add(workFilterType(Map<String, dynamic>.from(w)));
+    }
     final res = await showAuthorFilterSheet(
       context: context,
       initial: _filter,
+      availableWorkTypes: types,
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
-      grades: AuthorGrade.gradesDescending,
+      grades: AuthorGrade.gradesDescending.where(grades.contains).toList(),
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => all.where((e) => _keywordMatches(e, k) && _matchesFilter(e, f)).length,
+      count: (f) => candidates.where((e) => _matchesFilter(e, f)).length,
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
@@ -19704,7 +19694,7 @@ class _SearchPageState extends State<SearchPage> {
     // 在这里不能。只用于比较，标题与作者名本身不改写。
     final k = foldForMatch(kw);
     final res = k.isEmpty
-        ? const []
+        ? base
         : base.where((e) => _keywordMatches(e, k)).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('搜索'), actions: const [HomeAction()]),
@@ -19714,6 +19704,7 @@ class _SearchPageState extends State<SearchPage> {
           padding: const EdgeInsets.all(12),
           child: TextField(
             controller: q,
+
             autofocus: true,
             decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search), hintText: '标题或作者'),
@@ -19760,9 +19751,13 @@ class _SearchPageState extends State<SearchPage> {
               ),
           ]),
         Expanded(
-          child: kw.isEmpty
+          child: loading
+              ? const SizedBox.shrink()
+              : all.isEmpty
+                  ? const Center(child: Text('暂未载入作品，请检查媒体库连接和索引'))
+                  : kw.isEmpty && !_filter.isActive
               ? const Center(
-                  child: Text('输入关键词，在所选库内搜索',
+                  child: Text('输入标题或作者名，也可以按库筛选作品',
                       style: TextStyle(color: Colors.grey)))
               : res.isEmpty
                   ? Center(

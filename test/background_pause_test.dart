@@ -20,9 +20,9 @@ void main() {
 
     test('前台不暂停，未知状态不暂停', () {
       expect(
-          shouldPauseInBackground(state: 'resumed', isMobile: true), isTrue);
+          shouldPauseInBackground(state: 'resumed', isMobile: true), isFalse);
       expect(
-          shouldPauseInBackground(state: 'unknown', isMobile: true), isTrue);
+          shouldPauseInBackground(state: 'unknown', isMobile: true), isFalse);
     });
   });
 
