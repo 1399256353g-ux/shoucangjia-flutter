@@ -1302,6 +1302,7 @@ class _StarButtonState extends State<_StarButton> {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: _on ? '取消星标' : '星标单元库',
+      style: cardOverlayStyle,
       iconSize: 22,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,

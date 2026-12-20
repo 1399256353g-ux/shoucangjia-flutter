@@ -28,7 +28,9 @@ import 'color_codec.dart';
 import 'cover_admin.dart';
 import 'haptics.dart';
 import 'cover_cache.dart';
+import 'drop_quota.dart';
 import 'cover_revision.dart';
+
 import 'unit_cover_store.dart';
 import 'mount_revision.dart';
 import 'cover_crop_page.dart';
@@ -12541,16 +12543,8 @@ class _PlayerPageState extends State<PlayerPage>
   // 图文进度条拖动时当前指向的图片序号（null = 未在拖动）
   bool resumeAfterDrag = false;
   bool dropBusy = false;
-  int dropDayLeft = 1;
-  int dropWeekLeft = 3;
-  int dropTotal = 0;
-  // M12b：全站水滴余额（服务端全局计数，默认每日 5 / 每周 15）。
-  int gDropDayLeft = 5;
-  int gDropWeekLeft = 15;
-  int gDropDayLimit = 5;
-  int gDropWeekLimit = 15;
-  // H15：本次打开作品后是否已送过水滴（决定图标是否变蓝）与点击弹跳动效
-  bool dropGlow = false;
+  DropQuota _quota = const DropQuota();
+  int _dropRequest = 0;
   late final AnimationController _dropAnim = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 380));
   late final Animation<double> _dropScale = TweenSequence<double>([
@@ -14034,10 +14028,8 @@ class _PlayerPageState extends State<PlayerPage>
       pos = Duration.zero;
       dur = Duration.zero;
       _failure = null;
-      dropDayLeft = 1;
-      dropWeekLeft = 3;
-      dropTotal = 0;
-      dropGlow = false;
+      dropBusy = false;
+      _quota = const DropQuota();
     });
     // G12：15 秒仍拿不到时长就按超时处理，避免弱网无限转圈
     _loadTimeout = Timer(playbackLoadTimeout, () {
@@ -14304,70 +14296,38 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<void> _refreshDrop(String id, int token, String lib) async {
     if (id.isEmpty) return;
+    final request = ++_dropRequest;
     final r = await fetchDropStatus(id, lib: lib);
-    if (!mounted || token != _openToken || r == null) return;
-    setState(() {
-      dropDayLeft = intOf(r['dayLeft'], 1);
-      dropWeekLeft = intOf(r['weekLeft'], 3);
-      dropTotal = intOf(r['total'], 0);
-      gDropDayLeft = intOf(r['gDayLeft'], gDropDayLeft);
-      gDropWeekLeft = intOf(r['gWeekLeft'], gDropWeekLeft);
-      gDropDayLimit = intOf(r['gDayLimit'], 5);
-      gDropWeekLimit = intOf(r['gWeekLimit'], 15);
-    });
+    if (!mounted || token != _openToken || request != _dropRequest ||
+        r == null || r['status'] != 200) return;
+    setState(() => _quota = DropQuota.fromJson(r));
   }
 
   Future<void> _sendDrop() async {
     final w = _workAt(cur);
     final id = '${w['id'] ?? ''}';
-    final author = '${w['a'] ?? ''}';
-    if (dropBusy || id.isEmpty || author.isEmpty) return;
-    if (dropDayLeft <= 0) {
-      _toast('今天已经送过小水滴了');
+    final author = authorNameOf(w);
+    if (dropBusy) return;
+    if (id.isEmpty || author.isEmpty) {
+      _toast('缺少作品或作者信息，无法送出小水滴');
       return;
     }
-    if (dropWeekLeft <= 0) {
-      _toast('本周小水滴已送完（3/3）');
-      return;
-    }
-    if (gDropDayLeft <= 0) {
-      _toast('今日全站小水滴已送完（$gDropDayLimit/$gDropDayLimit）');
-      return;
-    }
-    if (gDropWeekLeft <= 0) {
-      _toast('本周全站小水滴已送完（$gDropWeekLimit/$gDropWeekLimit）');
-      return;
-    }
-    final before = dropTotal;
-    // 先本地 +1 并播放动效，失败再回滚
-    setState(() {
-      dropBusy = true;
-      dropGlow = true;
-      dropTotal = before + 1;
-    });
-    _dropAnim.forward(from: 0);
-    hapticTap();
+    final token = _openToken;
+    final request = ++_dropRequest;
+    setState(() => dropBusy = true);
     final r = await sendDrop(id, author, lib: _curLib);
-    if (!mounted) return;
+    if (!mounted || request != _dropRequest || token != _openToken) return;
+    final sent = r != null && r['status'] == 200 && boolOf(r['ok']);
     setState(() {
       dropBusy = false;
-      if (r != null) {
-        dropDayLeft = intOf(r['dayLeft'], dropDayLeft);
-        dropWeekLeft = intOf(r['weekLeft'], dropWeekLeft);
-        dropTotal = intOf(r['total'], dropTotal);
-        gDropDayLeft = intOf(r['gDayLeft'], gDropDayLeft);
-        gDropWeekLeft = intOf(r['gWeekLeft'], gDropWeekLeft);
-        gDropDayLimit = intOf(r['gDayLimit'], gDropDayLimit);
-        gDropWeekLimit = intOf(r['gWeekLimit'], gDropWeekLimit);
-      } else {
-        dropTotal = before;
-        dropGlow = false;
-      }
+      if (r != null) _quota = DropQuota.fromJson(r);
     });
-    if (r != null && boolOf(r['ok'])) {
-      _toast('已送 1 颗小水滴 · 今日剩余 $dropDayLeft · 本周剩余 $dropWeekLeft');
+    if (sent) {
+      _dropAnim.forward(from: 0);
+      hapticTap();
+      _toast('已送 1 颗小水滴${_quota.suffix}');
     } else {
-      _toast(serverErrorText(r) ?? '发送失败，请检查网络');
+      _toast(serverErrorText(r) ?? '未能送出小水滴${_quota.suffix}');
     }
   }
 
@@ -16176,6 +16136,8 @@ class _PlayerPageState extends State<PlayerPage>
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
+                                        color: Colors.white,
+                                        shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                                         fontWeight: FontWeight.bold)),
                               ),
                             ),
@@ -17165,43 +17127,28 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// J-A1：播放页不再展示水滴数量/余额，只保留赠送动作。
   Widget _taskbarDropButton({required bool fs, required double tbBtnW}) => Tooltip(
-        message: '送一颗小水滴',
+        message: '送一颗小水滴${_quota.suffix}',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: (dropBusy || dropDayLeft <= 0 || dropWeekLeft <= 0)
-              ? null
-              : _sendDrop,
+          onTap: dropBusy ? null : _sendDrop,
           child: SizedBox(
-            width: fs ? 48 : tbBtnW,
+            width: fs ? 46 : tbBtnW,
             height: 48,
             child: ScaleTransition(
               scale: _dropScale,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (dropBusy)
-                    const SizedBox(
-                        width: 18,
-                        height: 18,
+              child: Center(
+                child: dropBusy
+                    ? const SizedBox.square(dimension: 18,
                         child: InlineSpinner(color: Colors.white54))
-                  else
-                    Icon(Icons.water_drop,
-                        size: fs ? 20 : kTaskbarIconSize,
-                        color: _dropIconColor(fs: fs)),
-                ],
+                    : Icon(Icons.water_drop_outlined,
+                        size: kTaskbarIconSize,
+                        color: fs ? Colors.white70 : kTaskbarInactiveColor),
               ),
             ),
           ),
         ),
       );
 
-  /// 水滴图标配色：全屏沿用旧的 70%/24% 白，非全屏用纯白/未激活色。
-  Color _dropIconColor({required bool fs}) {
-    if (dropGlow && dropDayLeft >= 0) return Colors.lightBlueAccent;
-    final active = dropDayLeft > 0 && dropWeekLeft > 0;
-    if (fs) return active ? Colors.white70 : Colors.white24;
-    return active ? Colors.white : kTaskbarInactiveColor;
-  }
 
   /// 「更多」菜单里的文案。
   String _taskbarSlotLabel(TaskbarSlot s) => switch (s) {
@@ -17232,7 +17179,7 @@ class _PlayerPageState extends State<PlayerPage>
         // 音量模块无法塞进菜单（滑杆需要连续拖动），菜单项改为静音切换入口。
         toggleMute();
       case TaskbarSlot.drop:
-        if (!dropBusy && dropDayLeft > 0 && dropWeekLeft > 0) _sendDrop();
+        _sendDrop();
       case TaskbarSlot.cover:
         _openCoverSheet();
       case TaskbarSlot.rotate:
@@ -18026,7 +17973,7 @@ class _PlayerPageState extends State<PlayerPage>
       TaskbarSlot.sound: fs ? 48.0 : tbBtnW,
       // 桌面端音量模块固定 104dp，明显比其他按钮宽，必须按真实宽度算。
       TaskbarSlot.volume: 104,
-      TaskbarSlot.drop: fs ? 48.0 : tbBtnW,
+      TaskbarSlot.drop: fs ? 46.0 : tbBtnW,
       TaskbarSlot.cover: fs ? 46.0 : tbBtnW,
       TaskbarSlot.rotate: fs ? 46 : tbBtnW,
       TaskbarSlot.display: taskbar.showRotate ? (fs ? 46.0 : tbBtnW) : 48,
