@@ -74,13 +74,17 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('单一视频热区支持两轴拖动，取消均不提交 seek', () {
+  test('底部和全屏横拖共用一次提交，纵拖留给翻页', () {
     expect(source, contains('onHorizontalDragCancel: cancel'));
-    expect(source, contains('onVerticalDragCancel: desktop ? null : cancel'));
+    expect(source, isNot(contains('onVerticalDragStart: desktop ? null : start')));
     expect(source, contains('void cancel() => _scrubEnd(commit: false)'));
-    expect('_scrubStart('.allMatches(source), hasLength(2),
-        reason: '仅保留方法声明和舞台热区一次调用');
+    expect('_scrubStart('.allMatches(source), hasLength(3));
+    expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));
+    expect(source, contains('fs && !ui && !_scrubActive'));
+    expect(source, contains('dragging: _draggingProgress'));
+    expect(source, contains('canPop: !_locked && !fs'));
+    expect(source, contains('absorbing: _locked'));
   });
 
   test('推荐续播从可见列表追加且过期批次不能合并', () {

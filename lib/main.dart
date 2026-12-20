@@ -12358,7 +12358,6 @@ class _PlayerPageState extends State<PlayerPage>
   bool _portraitVideo = false;
   ScreenMode? _requestedOrientation;
   ScreenMode? _lastViewMode;
-  bool dragging = false;
   // P2：位置/时长改为 ValueNotifier——播放中每次位置回调只重绘进度条，
   // 不再整页 setState（原来播放页整个视频树/信息区/任务栏都跟着重建）。
   final ValueNotifier<Duration> _posVN = ValueNotifier<Duration>(Duration.zero);
@@ -12407,7 +12406,6 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _scrubThinTimer;
   // H13：简介在任务栏内展开（不再弹独立窗口）
   bool captionOpen = false;
-  bool barHover = false;
   int pointers = 0;
   // 清屏双指轻触：改为松手时判定，捏合缩放不会误触
   final Map<int, Offset> _stagePointers = <int, Offset>{};
@@ -12510,9 +12508,7 @@ class _PlayerPageState extends State<PlayerPage>
   // 不能据此改写 paused，否则下一条会停在首帧（F32）。
   bool _opening = false;
   // 连播兜底：视频已就绪但播放器未在播放时补一次 play。
-  double? dragFrac;
   // 图文进度条拖动时当前指向的图片序号（null = 未在拖动）
-  bool resumeAfterDrag = false;
   bool dropBusy = false;
   DropQuota _quota = const DropQuota();
   int _dropRequest = 0;
@@ -12552,8 +12548,6 @@ class _PlayerPageState extends State<PlayerPage>
       value: 1);
   // 本机「不感兴趣」集合不在这里：唯一源是 `hidden_works.dart`
   // （本文件此前只写不读，点完照常出现）。
-  // P0 §3：进度条是否处于「按住/拖动」态（与拖动 seek 合并为一次按下）。
-  bool _seeking = false;
   double speed = 1.0;
 
   /// 播放设置读盘的完成信号。`open()` 会等它，保证起播时用的就是上次的值。
@@ -14658,6 +14652,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 切条时收起评论面板/长按菜单，避免带到下一条。
   void _resetOverlaysOnSwitch() {
     // 预览只属于起手时的作品，切条后旧手势不能提交到新媒体。
+    _stageSeeking = false;
     _scrubActive = false;
     _scrubFrac = null;
     _picDragVN.value = null;
@@ -15607,7 +15602,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 可见时不再重建，只顺延自动隐藏的截止时刻。
     if (!ui) setState(() => ui = true);
     // P2：任何呼出功能区都重置非全屏沉浸计时（全屏内部会取消）。
-    if (_draggingProgress || (fs && pointers > 0)) return;
+    if (_locked || _draggingProgress || (fs && pointers > 0)) return;
     _scheduleImmersive();
     if (!UiAutoHidePolicy.shouldSchedule(fullscreen: fs, uiVisible: ui)) {
       hideTimer?.cancel();
@@ -15638,7 +15633,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (!UiAutoHidePolicy.shouldHide(
         fullscreen: fs,
         mounted: mounted,
-        dragging: dragging,
+        dragging: _draggingProgress,
         barHover: false,
       )) {
         if (mounted && fs) showUi();
@@ -15663,8 +15658,8 @@ class _PlayerPageState extends State<PlayerPage>
       uiVisible: ui,
       pageSwiping: _pageSwiping,
       overlayOpen: _commentVisible || _menuVisible,
-      dragging: dragging,
-      seeking: _seeking,
+      dragging: _draggingProgress,
+      seeking: _scrubActive,
     );
   }
 
@@ -16488,11 +16483,6 @@ class _PlayerPageState extends State<PlayerPage>
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
   // 图文单张渲染：GIF 用 Image.network 才能播放动画，其余走缓存图
   Widget picView(String path, {String? lib}) {
-    return _picture(path, lib: lib, preview: false);
-  }
-
-  // 两个尺寸共用 URL、鉴权、磁盘缓存与解码宽度，浮层只改变布局和占位。
-  Widget _picture(String path, {required String? lib, required bool preview}) {
     final url = cfg.mediaUrl(path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
@@ -16503,9 +16493,7 @@ class _PlayerPageState extends State<PlayerPage>
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
     // G12：图片加载失败（弱网/文件损坏）给出重试，而不是空白
-    Widget retryBox() => preview
-        ? const Icon(Icons.broken_image_outlined, color: Colors.white70)
-        : _MediaRetryBox(
+    Widget retryBox() => _MediaRetryBox(
             message: '图片加载失败',
             onRetry: () async {
               try {
@@ -16542,9 +16530,7 @@ class _PlayerPageState extends State<PlayerPage>
         // owner 2026-11-21：图片不再显示中央缓冲圈；但也不能留空——空的
         // placeholder 会露出舞台黑底，就是「图已经出现过、落页又黑一下」。
         // 这里铺一张已在缓存里的同图底图（与视频海报同一套两级渲染）。
-        placeholder: (_, __) => preview
-            ? const Icon(Icons.image_outlined, color: Colors.white70)
-            : _picPreview(it, path, lib: lib),
+        placeholder: (_, __) => _picPreview(it, path, lib: lib),
         errorWidget: (_, __, ___) => retryBox());
   }
 
@@ -17303,13 +17289,10 @@ class _PlayerPageState extends State<PlayerPage>
   /// 页面级只留不透明任务栏自身控件。进度条的操作仍是全局控制当前视频，
   /// 这里只改变视觉归属。
   Widget _stageProgressOverlay({
-    required dynamic w,
     required bool isV,
     required List<String> pics,
     required int idx,
-    required double progress,
   }) {
-    // 单图也允许横拖预览，空集合没有可选的分段。
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
       // owner 2026-11-18：图文的分段进度条也紧贴任务栏上缘（通栏细条）。
@@ -17318,126 +17301,15 @@ class _PlayerPageState extends State<PlayerPage>
           idx: idx,
           lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0.0);
     }
-    // 非全屏视频：呼出式进度条（贴任务栏上缘、极细、不操作时不可见）。
-    // 全屏保留旧进度条，避免破坏沉浸态已有的呼出/隐藏逻辑。
-    if (isV) {
-      // 全屏时任务栏是浮层，进度条贴它的上缘，而不是屏幕最底。
-      //
-      // owner 2026-11-25：非全屏下移进度层的尝试**已回退**。
-      // 那次把 lift 设成 -kScrubHotZoneHeight，整层被推出舞台 Stack 的
-      // 裁剪范围，Windows 上进度条直接消失。owner：「算了，进度条回退吧」
-      // 「不用改了，原来也挺好的」。
-      // 保持原样：非全屏 lift=0（贴舞台底边，与任务栏上缘重合）。
-      return _scrubOverlay(
-        progress: progress,
-        lift: fs ? _taskbarH : 0.0,
-      );
-    }
-    final pad = MediaQuery.paddingOf(context);
-    final opacity = ChromeFade.opacity(
-        uiVisible: ui, fullscreen: fs, swiping: _pageSwiping);
-    final ms = ChromeFade.durationMs(swiping: _pageSwiping);
-    final chapters = workChapterCount(w);
-    // P0 §3：非全屏进度条距任务栏 8dp（全屏保持旧值 10dp）。
-    final bottom = stageProgressBottomOffset(
-        safeBottom: fs ? pad.bottom : 0, padding: fs ? 10 : kProgressBottomGap);
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      child: IgnorePointer(
-        ignoring: !ui,
-        child: AnimatedOpacity(
-          opacity: opacity,
-          duration: Duration(milliseconds: ms),
-          curve: Curves.easeOut,
-          child: Padding(
-            padding: EdgeInsets.only(
-                left: pad.left + kProgressSideMargin,
-                right: pad.right + kProgressSideMargin,
-                bottom: bottom),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              // 集数标签（视频合集）：随页移动，不再固定在页面级底栏。
-              if (chapters > 1)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Text(
-                      '第 ${_chapter.clamp(0, chapters - 1) + 1}/$chapters 集 · '
-                      '${chapterLabel(workChapters(w)[_chapter.clamp(0, chapters - 1)], _chapter)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: withTabularNumerals(const TextStyle(
-                          fontSize: 10.5, color: Colors.lightBlueAccent))),
-                ),
-              Row(children: [
-                // P0 §3：非全屏时间 11px tabular / 白 90%。
-                // L14：全屏时间与下排计数用同一 11px 等宽数字。
-                if (isV)
-                  Text('${fmt(pos)} / ${fmt(dur)}',
-                      style: fs
-                          ? kProgressTimeStyle
-                          : kProgressTimeStyle.copyWith(
-                              color: kProgressTimeColor))
-                // 多图图文：拖动时计数跟随预览索引（实时），单图不显示。
-                else if (pics.length > 1)
-                  ValueListenableBuilder<int?>(
-                    valueListenable: _picDragVN,
-                    builder: (_, drag, __) => Text(
-                        '${(drag ?? idx) + 1}/${pics.length}',
-                        style: fs
-                            ? kProgressTimeStyle
-                            : kProgressTimeStyle.copyWith(
-                                color: kProgressTimeColor)),
-                  ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: LayoutBuilder(builder: (ctx, cons) {
-                    if (!isV && pics.length <= 1) {
-                      return const SizedBox.shrink();
-                    }
-                    if (!isV) {
-                      return _picProgressBar(
-                          pics: pics, idx: idx, width: cons.maxWidth);
-                    }
-                    return _videoProgressBar(
-                        progress: progress,
-                        width: cons.maxWidth,
-                        // P0 §3 只改非全屏的进度条视觉与按下/拖动交互。
-                        spec: !fs);
-                  }),
-                ),
-                const SizedBox(width: 8),
-                Text('${cur + 1} / ${widget.works.length}',
-                    style: fs
-                        ? const TextStyle(
-                            fontSize: kProgressTimeFontSize,
-                            color: Color(0xFFEEEEEE),
-                            fontFeatures: kTabularNumerals)
-                        : kProgressTimeStyle),
-              ]),
-            ]),
-          ),
-        ),
-      ),
+    return _scrubOverlay(
+      lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0,
     );
   }
 
-  /// 视频进度条：点击跳转、横向拖动预览；按下暂停、松手才 seek 并恢复。
-  /// J4 语义不变：拖动期间当前视频不切条，松手才落定。
-  /// P0 §3：非全屏（[spec]）按下即暂停；常态 2dp/白 60%/圆角 1dp，
-  /// 按住或拖动 4dp/全白/圆角 2dp；拖动显示 mm:ss 气泡；松手恢复（仅原本在播）。
-  /// 全屏（spec=false）保持旧视觉与旧拖动语义。
-  /// 呼出式进度条浮层：底部 56dp 热区，整条宽度可拖。
-  Widget _scrubOverlay({required double progress, double lift = 0}) {
-    // owner 2026-11-22：全屏下进度条完全跟随功能区——功能区隐藏时，
-    // 进度条与拖动热区都要一起消失，热区也不能再把进度条「呼出」回来。
-    if (fs && !ui) return const SizedBox.shrink();
+  Widget _scrubOverlay({required double lift}) {
+    // Fullscreen scrubbing remains available even when controls were hidden.
+    if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-    // 全屏时进度条要跟功能区一起随时间隐藏；非全屏桌面端才常驻细条。
-    // owner 2026-11-21：全屏下进度条不能常驻——呼出后单击就该收起。
-    // 桌面端常驻只在非全屏保留（那时它是视频与任务栏的分界线）。
-    // owner 2026-11-22：全屏不再用「呼出式」——进度条跟任务栏一起常驻，
-    // 随功能区一起显示、一起在自动隐藏时间到后消失；非全屏保持原样。
     final persistent = ui && (desktop || fs);
     final active = _scrubActive || (_scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
@@ -17507,11 +17379,11 @@ class _PlayerPageState extends State<PlayerPage>
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                  dragStartBehavior: DragStartBehavior.down,
-                  onHorizontalDragStart: start,
-                  onHorizontalDragUpdate: move,
-                  onHorizontalDragEnd: end,
-                  onHorizontalDragCancel: cancel,
+                dragStartBehavior: DragStartBehavior.down,
+                onHorizontalDragStart: start,
+                onHorizontalDragUpdate: move,
+                onHorizontalDragEnd: end,
+                onHorizontalDragCancel: cancel,
               ),
             ),
           ),
@@ -17555,7 +17427,7 @@ class _PlayerPageState extends State<PlayerPage>
     final next = _scrubFractionOf(p, width);
     if (next == null) return;
     final prev = _scrubFrac;
-    if (prev != null && (prev - next).abs() < 0.002) return;
+    if (prev == next) return;
     _scrubFrac = next;
     // 只让进度条重绘；整页 setState 会让播放器/视频树跟着重建，拖动时容易崩。
     _scrubFracVN.value = next;
@@ -17602,165 +17474,6 @@ class _PlayerPageState extends State<PlayerPage>
     });
   }
 
-  Widget _videoProgressBar({
-    required double progress,
-    required double width,
-    bool spec = false,
-  }) {
-    void seekAt(Offset p) {
-      if (dur.inMilliseconds == 0) return;
-      // 换算走 [scrubFractionOf]：宽度未知时它返回 null，而旧写法
-      // `NaN.clamp(0,1)` 返回 1.0 —— 松手直接跳到片尾。
-      final f = scrubFractionOf(p.dx, width);
-      if (f == null) return;
-      player.seek(dur * f);
-    }
-
-    // 按下即进入「按住」态并暂停；只在原本播放时记录松手恢复。
-    void beginSeek(Offset p) {
-      if (_seeking) return;
-      _seeking = true;
-      resumeAfterDrag = !paused;
-      if (!paused) {
-        _userPaused = true;
-        PauseTrace.mark('user:seek-press');
-        Breadcrumb.mark('player:pause', 'L11202');
-        player.pause();
-      }
-      setState(() {
-        dragging = true;
-        dragFrac = scrubFractionOf(p.dx, width);
-      });
-    }
-
-    // 松手：spec 模式里 commit=true 时 seek 并（仅原本在播）恢复播放。
-    void endSeek({bool commit = true}) {
-      if (!_seeking) return;
-      _seeking = false;
-      final f = dragFrac ?? progress;
-      if (commit && dur.inMilliseconds > 0) {
-        player.seek(dur * f);
-        if (resumeAfterDrag) {
-          _userPaused = false;
-          _stallAttempts = 0;
-          player.play();
-        }
-      } else if (resumeAfterDrag) {
-        _userPaused = false;
-        _stallAttempts = 0;
-        player.play();
-      }
-      setState(() {
-        dragging = false;
-        dragFrac = null;
-      });
-    }
-
-    final pressed = spec && (dragging || _seeking);
-    final metrics = stageProgressMetrics(pressed: pressed);
-    final idleH =
-        spec ? kProgressIdleHeight : ((dragging || barHover) ? 7.0 : 3.0);
-    final h = spec ? metrics.height : idleH;
-    final trackColor = spec ? metrics.trackColor : Colors.white24;
-    final playedColor =
-        spec ? metrics.playedColor : (dragging ? Colors.white : Colors.white70);
-    final radius =
-        spec ? BorderRadius.circular(metrics.radius) : BorderRadius.circular(0);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: spec ? (d) => beginSeek(d.localPosition) : null,
-      onTapUp: spec
-          ? (d) {
-              seekAt(d.localPosition);
-              endSeek(commit: false);
-            }
-          : (d) => seekAt(d.localPosition),
-      onTapCancel: spec ? () => endSeek(commit: false) : null,
-      onHorizontalDragStart: (d) {
-        if (spec) {
-          beginSeek(d.localPosition);
-          return;
-        }
-        resumeAfterDrag = !paused;
-        if (!paused) {
-          _userPaused = true;
-          PauseTrace.mark('user:seek-drag');
-          Breadcrumb.mark('player:pause', 'L11265');
-          player.pause();
-        }
-        setState(() {
-          dragging = true;
-          dragFrac = progress;
-        });
-      },
-      onHorizontalDragUpdate: (d) {
-        final f = scrubFractionOf(d.localPosition.dx, width);
-        if (f == null) return;
-        setState(() => dragFrac = f);
-      },
-      onHorizontalDragEnd: spec
-          ? (_) => endSeek()
-          : (_) {
-              final f = dragFrac ?? progress;
-              if (dur.inMilliseconds > 0) {
-                player.seek(dur * f);
-                if (resumeAfterDrag) {
-                  _userPaused = false;
-                  _stallAttempts = 0;
-                  player.play();
-                }
-              }
-              setState(() {
-                dragging = false;
-                dragFrac = null;
-              });
-            },
-      onHorizontalDragCancel: spec ? () => endSeek(commit: false) : null,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => barHover = true),
-        onExit: (_) => setState(() => barHover = false),
-        child: SizedBox(
-          height: 30,
-          child: Stack(
-            // P0：拖动气泡画在轨道上方，不能裁掉。
-            clipBehavior: Clip.none,
-            alignment: Alignment.centerLeft,
-            children: [
-              Container(
-                  height: h,
-                  decoration:
-                      BoxDecoration(color: trackColor, borderRadius: radius)),
-              FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: dragFrac ?? progress,
-                child: Container(
-                    height: h,
-                    decoration: BoxDecoration(
-                        color: playedColor, borderRadius: radius)),
-              ),
-              // P0 §3：拖动气泡（12px / #CC000000 / 圆角 6dp / mm:ss）。
-              if (spec && dragging && dragFrac != null)
-                Positioned(
-                  left: ((dragFrac! * width) - 24)
-                      .clamp(0.0, (width - 48).clamp(0.0, width)),
-                  top: -28,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    decoration: BoxDecoration(
-                        color: kSeekBubbleColor,
-                        borderRadius: BorderRadius.circular(kSeekBubbleRadius)),
-                    child: Text(fmt(dur * (dragFrac ?? 0)),
-                        style: kSeekBubbleTextStyle),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 
   /// 图文分段进度：按图片数量分段，当前张高亮；拖动不震动，松手才切图。
   /// 图文分段进度条（贴任务栏上缘、通栏、细条）。
@@ -17789,8 +17502,7 @@ class _PlayerPageState extends State<PlayerPage>
         return GestureDetector(
           // 命中跟随下层 IgnorePointer，清屏时让出整个热区。
           behavior: HitTestBehavior.deferToChild,
-          // 单图点击仍交给舞台，无需重复提交第 1 张。
-          onTapUp: pics.length == 1 ? null : (d) {
+          onTapUp: (d) {
             stopAuto();
             setState(() => _setPicIndex(picAt(d.localPosition, width)));
             hapticTap();
@@ -17808,11 +17520,10 @@ class _PlayerPageState extends State<PlayerPage>
           },
           onHorizontalDragEnd: (_) {
             final k = _picDragVN.value;
-            // 先提交索引再清预览：反过来会有一帧回到旧图，观感像「回退」。
             setState(() {
               if (k != null) _setPicIndex(k);
+              _picDragVN.value = null;
             });
-            setState(() => _picDragVN.value = null);
             _releaseControls();
           },
           onHorizontalDragCancel: () {
@@ -17872,77 +17583,6 @@ class _PlayerPageState extends State<PlayerPage>
     );
   }
 
-  Widget _picProgressBar({
-    required List<String> pics,
-    required int idx,
-    required double width,
-  }) {
-    // owner 2026-12-14：拖动过程中就按目标段换图（实时），不是松手才切。
-    // 预览索引统一走 `_picDragVN`：图片视图监听它，拖动中只重建图片与分段条，
-    // 不触发整页 setState（整页重建播放器树是以前拖动闪退的根因）。
-    int picAt(Offset p) => picIndexAtFraction(p.dx / width, pics.length);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapUp: (d) {
-        stopAuto();
-        setState(() => _setPicIndex(picAt(d.localPosition)));
-        hapticTap();
-      },
-      onHorizontalDragStart: (d) {
-        stopAuto();
-        _picDragVN.value = picAt(d.localPosition);
-      },
-      onHorizontalDragUpdate: (d) {
-        final f = scrubFractionOf(d.localPosition.dx, width);
-        if (f == null) return;
-        _picDragVN.value = picIndexAtFraction(f, pics.length);
-      },
-      onHorizontalDragEnd: (_) {
-        final k = _picDragVN.value;
-        // 先提交再清预览：反过来会有一帧回到旧图。
-        setState(() {
-          if (k != null) _setPicIndex(k);
-        });
-        _picDragVN.value = null;
-      },
-      onHorizontalDragCancel: () {
-        _picDragVN.value = null;
-      },
-      child: SizedBox(
-        height: 30,
-        child: ValueListenableBuilder<int?>(
-          valueListenable: _picDragVN,
-          builder: (_, drag, __) {
-            final dragging = drag != null;
-            return Row(
-              children: List.generate(pics.length, (k) {
-                final selected = k == (drag ?? idx);
-                final active = k <= (drag ?? idx);
-                return Expanded(
-                  child: Container(
-                    height: 30,
-                    alignment: Alignment.center,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      height: dragging ? (selected ? 7 : 3) : (selected ? 6 : 3),
-                      margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                      decoration: BoxDecoration(
-                        color: active
-                            ? (selected ? Colors.white : Colors.white70)
-                            : Colors.white24,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final w = _workAt(cur);
@@ -17978,9 +17618,6 @@ class _PlayerPageState extends State<PlayerPage>
     final isV = w['t'] == 'v';
     final pics = isV ? <String>[] : workMediaPaths(w);
     final idx = pics.isEmpty ? 0 : img.clamp(0, pics.length - 1);
-    final progress = (isV && dur.inMilliseconds > 0)
-        ? unitFraction(pos.inMilliseconds / dur.inMilliseconds)
-        : (pics.isEmpty ? 0.0 : (idx + 1) / pics.length);
     // H2：iOS 刘海/灵动岛与横屏左右安全区。视频/图片仍全屏出血，
     // 但返回键、图文圆点、作者/标题信息、音量面板与底部控制栏都要避开安全区。
     final pad = MediaQuery.of(context).padding;
@@ -18363,28 +18000,26 @@ class _PlayerPageState extends State<PlayerPage>
                             // owner 2026-11-20：舞台上不再有任何加载圈，
                             // 起播阶段由封面兜住。
                             _stageProgressOverlay(
-                              w: it,
                               isV: true,
                               pics: const <String>[],
                               idx: 0,
-                              progress: progress,
                             ),
                             if (!_draggingProgress && !_locked)
-                            ..._stageOverlayChildren(
-                              w: it,
-                              fs: fs,
-                              broken: false,
-                              pad: pad,
-                              bottom: infoBottomInPage,
-                              viewSize: viewSize,
-                              chromeOpacity: chromeOpacity,
-                              chromeMs: chromeMs,
-                              infoOpacity: infoOpacity,
-                              immersiveFade: immersiveFade,
-                              railOpacity: railOpacity,
-                              railMs: railMs,
-                            ),
-                          ]),
+                              ..._stageOverlayChildren(
+                                w: it,
+                                fs: fs,
+                                broken: false,
+                                pad: pad,
+                                bottom: infoBottomInPage,
+                                viewSize: viewSize,
+                                chromeOpacity: chromeOpacity,
+                                chromeMs: chromeMs,
+                                infoOpacity: infoOpacity,
+                                immersiveFade: immersiveFade,
+                                railOpacity: railOpacity,
+                                railMs: railMs,
+                              ),
+                            ]),
                         );
                       }
                       return GestureDetector(
@@ -18445,28 +18080,26 @@ class _PlayerPageState extends State<PlayerPage>
                             ),
                           if (pics.length > 1)
                             _stageProgressOverlay(
-                              w: it,
                               isV: false,
                               pics: pics,
                               idx: idx,
-                              progress: progress,
                             ),
-                            if (!_draggingProgress && !_locked)
-                          ..._stageOverlayChildren(
-                            w: it,
-                            fs: fs,
-                            broken: false,
-                            pad: pad,
-                            bottom: infoBottomInPage,
-                            viewSize: viewSize,
-                            chromeOpacity: chromeOpacity,
-                            chromeMs: chromeMs,
-                            infoOpacity: infoOpacity,
-                            immersiveFade: immersiveFade,
-                            railOpacity: railOpacity,
-                            railMs: railMs,
-                          ),
-                        ]),
+                          if (!_draggingProgress && !_locked)
+                            ..._stageOverlayChildren(
+                              w: it,
+                              fs: fs,
+                              broken: false,
+                              pad: pad,
+                              bottom: infoBottomInPage,
+                              viewSize: viewSize,
+                              chromeOpacity: chromeOpacity,
+                              chromeMs: chromeMs,
+                              infoOpacity: infoOpacity,
+                              immersiveFade: immersiveFade,
+                              railOpacity: railOpacity,
+                              railMs: railMs,
+                            ),
+                          ]),
                       );
                     },
                     ),
@@ -21693,7 +21326,10 @@ class _AuthorPageState extends State<AuthorPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
-                          child: FilterChip(
+                          child: LibraryFilterChip(
+                              colorFor: () => LibraryBadge.basicColorFor(
+                                  o.option.lib, meta?.unitOfBasic(o.option.lib) ?? '',
+                                  order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-dir-${o.option.key}'),
                               // 多库时才带库名前缀：两个库各有一个同名
                               // `@目录` 时，两条一模一样的词条点哪个都像错的。
