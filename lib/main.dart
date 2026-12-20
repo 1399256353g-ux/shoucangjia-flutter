@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'json_num.dart';
+import 'app_update_page.dart';
 import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
 import 'dart:math' show Random, max, min;
@@ -5492,6 +5493,13 @@ class SettingsHubPage extends StatelessWidget {
         ),
 
         const Divider(),
+        ListTile(
+          leading: const Icon(Icons.system_update_alt),
+          title: const Text('检查更新'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => AppUpdatePage(base: cfg.base),
+          )),
+        ),
         ListTile(
           leading: const Icon(Icons.info_outline),
           title: const Text('关于 Dizi'),
