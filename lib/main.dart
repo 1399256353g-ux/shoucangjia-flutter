@@ -15136,7 +15136,8 @@ class _PlayerPageState extends State<PlayerPage>
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
   // 旋转后 MediaQuery 会更新，按钮图标随之变化。
   Future<void> toggleOrientation() async {
-    final target = toggledMode(screenModeOf(View.of(context).physicalSize));
+    final target = toggledMode(
+        _requestedOrientation ?? screenModeOf(View.of(context).physicalSize));
     await _requestOrientation(target);
     if (mounted) showUi();
   }
@@ -15157,10 +15158,7 @@ class _PlayerPageState extends State<PlayerPage>
     final view = View.maybeOf(context);
     if (view == null || view.physicalSize.isEmpty) return;
     final mode = screenModeOf(view.physicalSize);
-    if (_requestedOrientation == mode) {
-      _requestedOrientation = null;
-      unawaited(SystemChrome.setPreferredOrientations(DeviceOrientation.values));
-    }
+    // metrics 只同步布局，方向锁定到下一次切换或退出。
     if (_lastViewMode == mode) return;
     _lastViewMode = mode;
     final want = modeWantsFullscreen(mode);
@@ -17047,45 +17045,21 @@ class _PlayerPageState extends State<PlayerPage>
       case TaskbarSlot.drop:
         return _taskbarDropButton(fs: fs, tbBtnW: tbBtnW);
       case TaskbarSlot.cover:
-        // owner 2026-12-16：封面入口从页面顶部移到任务栏，与其它按钮同尺寸。
-        return Tooltip(
-          message: '设置封面',
-          child: GestureDetector(
-            key: const ValueKey('taskbar-cover'),
-            behavior: HitTestBehavior.opaque,
-            onTap: _openCoverSheet,
-            child: SizedBox(
-              width: fs ? 46 : tbBtnW,
-              height: 48,
-              child: Icon(Icons.image_outlined,
-                  size: kTaskbarIconSize,
-                  color: fs ? Colors.white70 : kTaskbarInactiveColor),
-            ),
-          ),
+        return StageIconButton(
+          key: const ValueKey('taskbar-cover'),
+          tooltip: '设置封面',
+          width: fs ? 46 : tbBtnW,
+          icon: Icons.image_outlined,
+          onPressed: _openCoverSheet,
         );
       case TaskbarSlot.rotate:
-        // owner 2026-12-20：旋转按钮比任务栏其它按键偏大。
-        // 不用 IconButton：它的默认 48dp 触达框与 Material 按压态会让图标
-        // 看起来比旁边大一圈；与封面/显示按钮同形（GestureDetector + 固定
-        // 槽位），图标收到与「选集/播放设置」一致的 20dp 光学大小。
-        return Tooltip(
-          message: '旋转屏幕',
-          child: Semantics(
-            button: true,
-            label: '旋转屏幕',
-            child: GestureDetector(
-              key: const ValueKey('taskbar-rotate'),
-              behavior: HitTestBehavior.opaque,
-              onTap: toggleOrientation,
-              child: SizedBox(
-                width: fs ? 46 : tbBtnW,
-                height: 48,
-                child: Icon(Icons.screen_rotation,
-                    size: kTaskbarIconSize - 4,
-                    color: fs ? Colors.white70 : kTaskbarInactiveColor),
-              ),
-            ),
-          ),
+        return StageIconButton(
+          key: const ValueKey('taskbar-rotate'),
+          tooltip: '旋转屏幕',
+          width: fs ? 46 : tbBtnW,
+          icon: Icons.screen_rotation,
+          iconSize: kTaskbarIconSize - 4,
+          onPressed: toggleOrientation,
         );
       case TaskbarSlot.display:
         // owner 2026-11-23：移动端点按=全屏、长按=横竖屏；桌面端独立全屏按钮。
@@ -18481,43 +18455,22 @@ class _PlayerPageState extends State<PlayerPage>
                     opacity: chromeOpacity,
                     duration: Duration(milliseconds: chromeMs),
                     curve: Curves.easeOut,
-                    // P0 §6：非全屏改用 24dp/间距 12dp/无圆底的抖音式图标按钮；
-                    // 全屏保留原 IconButton 组合，行为与视觉均不变。
                     child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: fs
-                            ? [
-                                IconButton(
-                                    onPressed: () =>
-                                        Navigator.of(context).maybePop(),
-                                    icon: const Icon(Icons.arrow_back,
-                                        color: Colors.white70),
-                                    style: IconButton.styleFrom(
-                                        overlayColor: Colors.white24)),
-                                // 深页面统一「返回主页」：从作者页/搜索进播放页也能一步回主页。
-                                const HomeOverlayButton(),
-                              ]
-                            : [
-                                StageIconButton(
-                                    tooltip: '返回',
-                                    icon: Icons.arrow_back,
-                                    onPressed: () =>
-                                        Navigator.of(context).maybePop()),
-                                const SizedBox(width: kStageIconSpacing),
-                                StageIconButton(
-                                    tooltip: '返回主页',
-                                    icon: Icons.home_outlined,
-                                    onPressed: () => Navigator.of(context)
-                                        .popUntil((r) => r.isFirst)),
-                              ]),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        StageIconButton(
+                          width: fs ? 46 : tbBtnW,
+                          tooltip: '返回',
+                          icon: Icons.arrow_back,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        const SizedBox(width: kStageIconSpacing),
+                        HomeOverlayButton(width: fs ? 46 : tbBtnW),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              // P0：常驻大播放图标只在全屏保留；非全屏改为 0.8s 淡出提示。
-              // owner 2026-11-22：全屏暂停键与这枚白色三角重叠，删掉三角。
-              // H14：不再弹独立音量模块，仅保留一个轻量读数提示（松手后自动消失）
-              // O2：手机端中央大号播放/暂停圆钮，随控制层淡入淡出。
-              // P0：中央大圆钮只在全屏出现；非全屏暂停只显示 0.8s 播放图标。
               if (fs && _mobileStageTap && isV && !broken)
                 Positioned.fill(
                   child: IgnorePointer(

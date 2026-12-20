@@ -433,7 +433,7 @@ const TextStyle kSeekBubbleTextStyle = TextStyle(
 );
 
 /// §6 左上角图标：24dp、间距 12dp、无背景圆、按压 white24 + scale 0.92/120ms。
-const double kStageIconSize = 24;
+const double kStageIconSize = kTaskbarIconSize;
 const double kStageIconSpacing = 12;
 const double kPressScaleTo = 0.92;
 const int kPressScaleMs = 120;
@@ -481,9 +481,13 @@ class StageIconButton extends StatefulWidget {
     required this.icon,
     required this.onPressed,
     this.tooltip,
-    this.iconColor = Colors.white,
+    this.iconColor = kTaskbarInactiveColor,
+    this.width = kStageButtonExtent,
+    this.iconSize = kStageIconSize,
   });
 
+  final double width;
+  final double iconSize;
   final IconData icon;
   final VoidCallback onPressed;
   final String? tooltip;
@@ -510,8 +514,8 @@ class _StageIconButtonState extends State<StageIconButton> {
       onTapCancel: () => _setDown(false),
       onTap: widget.onPressed,
       child: SizedBox(
-        width: kStageButtonExtent,
-        height: kStageButtonExtent,
+        width: widget.width,
+        height: kStageToolbarRowHeight,
         child: Center(
           child: AnimatedScale(
             scale: _down ? kPressScaleTo : 1.0,
@@ -527,7 +531,7 @@ class _StageIconButtonState extends State<StageIconButton> {
                 color: _down ? kPressOverlayColor : Colors.transparent,
               ),
               child: Icon(widget.icon,
-                  size: kStageIconSize, color: widget.iconColor),
+                  size: widget.iconSize, color: widget.iconColor),
             ),
           ),
         ),

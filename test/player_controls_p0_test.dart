@@ -78,7 +78,7 @@ void main() {
       expect(kPressOverlayColor, const Color(0x24FFFFFF));
     });
 
-    testWidgets('图标 24dp、热区 40dp、常态无圆底', (tester) async {
+    testWidgets('图标 24dp、热区 40×48dp、常态无圆底', (tester) async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: Center(
@@ -91,7 +91,7 @@ void main() {
       expect(icon.size, 24);
       final box = tester.widget<SizedBox>(find.byType(SizedBox).first);
       expect(box.width, 40);
-      expect(box.height, 40);
+      expect(box.height, kStageToolbarRowHeight);
       final deco = tester
           .widget<AnimatedContainer>(find.byType(AnimatedContainer))
           .decoration as BoxDecoration;

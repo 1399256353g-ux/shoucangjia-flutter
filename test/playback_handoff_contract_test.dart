@@ -5,13 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final source = File('lib/main.dart').readAsStringSync();
 
-  test('方向到达即解锁，过渡期间保留最后一次方向变化', () {
+  test('方向到达保持锁定，过渡期间保留最后一次方向变化', () {
     final start = source.indexOf('void _syncFullscreenWithView()');
     final body = source.substring(start, source.indexOf('\n  }', start));
     expect(body, contains('screenModeOf(view.physicalSize)'));
-    expect(body, contains('_requestedOrientation == mode'));
-    expect(body.indexOf('DeviceOrientation.values'),
-        inInclusiveRange(0, body.indexOf('if (_fsBusy)')));
+    expect(body, isNot(contains('setPreferredOrientations')));
+    expect(body, isNot(contains('_requestedOrientation = null')));
     expect(body, contains('_fsPending = want;'));
   });
 
