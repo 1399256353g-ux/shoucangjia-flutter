@@ -12215,7 +12215,22 @@ class _PlayerPageState extends State<PlayerPage>
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
 
-  double _backDistance = 0;
+  late final _backSlide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+
+  Future<void> _settleBack(double velocity) async {
+    final leave = velocity > 600 || (velocity > -600 && _backSlide.value >= .32);
+    try {
+      await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
+      if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
+        await Navigator.of(context).maybePop();
+      }
+    } on TickerCanceled {
+      // 新手势接管或页面已销毁。
+    }
+  }
   bool _appForeground = true;
 
   void _silence() {
@@ -15863,6 +15878,7 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadGen++;
     _cancelVideoPrefetch();
     _videoPrefetch.dispose();
+    _backSlide.dispose();
     // M9：播放页退出时清掉未完成的作者页拖拽控制器
     _authorDrag?.dispose();
     _authorDrag = null;
@@ -17393,7 +17409,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// P0 §3：非全屏（[spec]）按下即暂停；常态 2dp/白 60%/圆角 1dp，
   /// 按住或拖动 4dp/全白/圆角 2dp；拖动显示 mm:ss 气泡；松手恢复（仅原本在播）。
   /// 全屏（spec=false）保持旧视觉与旧拖动语义。
-  /// 呼出式进度条浮层：底部 28dp 热区，整条宽度可拖。
+  /// 呼出式进度条浮层：底部 56dp 热区，整条宽度可拖。
   Widget _scrubOverlay({required double progress, double lift = 0}) {
     // owner 2026-11-22：全屏下进度条完全跟随功能区——功能区隐藏时，
     // 进度条与拖动热区都要一起消失，热区也不能再把进度条「呼出」回来。
@@ -17461,12 +17477,12 @@ class _PlayerPageState extends State<PlayerPage>
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                onHorizontalDragStart: (d) =>
+                onPanStart: (d) =>
                     _scrubStart(d.localPosition, width),
-                onHorizontalDragUpdate: (d) =>
+                onPanUpdate: (d) =>
                     _scrubMove(d.localPosition, width),
-                onHorizontalDragEnd: (_) => _scrubEnd(),
-                onHorizontalDragCancel: () => _scrubEnd(commit: false),
+                onPanEnd: (_) => _scrubEnd(),
+                onPanCancel: () => _scrubEnd(commit: false),
               ),
             ),
           ),
@@ -18029,6 +18045,12 @@ class _PlayerPageState extends State<PlayerPage>
           _silence();
         }
       },
+      child: AnimatedBuilder(
+        animation: _backSlide,
+        builder: (_, child) => Transform.translate(
+          offset: Offset(viewSize.width * _backSlide.value, 0),
+          child: Opacity(opacity: 1 - .35 * _backSlide.value, child: child),
+        ),
       child: Focus(
       focusNode: focus,
       autofocus: true,
@@ -18673,34 +18695,6 @@ class _PlayerPageState extends State<PlayerPage>
                   ),
                 ),
 
-              // owner 2026-11-20：进度条呼出/拖动热区向下跨过分界线，
-              // 视频区与任务栏各占一半；靠近分界线横向拖动也能拖进度条。
-              if (!broken &&
-                  !hideTaskbar &&
-                  ui &&
-                  !fs &&
-                  _workAt(cur)['t'] == 'v')
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: (_taskbarH > 0 ? _taskbarH : kTaskbarHeight) - 8,
-                  height: 18,
-                  child: LayoutBuilder(builder: (_, cc) {
-                    Offset at(double dx) => Offset(dx, kScrubBubbleSpace);
-                    return GestureDetector(
-                      // translucent：拖动归进度条，单击仍能落到任务栏按钮上
-                      behavior: HitTestBehavior.translucent,
-                      onHorizontalDragStart: (d) =>
-                          _scrubStart(at(d.globalPosition.dx), cc.maxWidth),
-                      onHorizontalDragUpdate: (d) =>
-                          _scrubMove(at(d.globalPosition.dx), cc.maxWidth),
-                      onHorizontalDragEnd: (_) => _scrubEnd(),
-                      onHorizontalDragCancel: () => _scrubEnd(commit: false),
-                    );
-                  }),
-                ),
-              // J-A2：顶部固定半透明胶囊（位于顶部工具按钮下沿，
-              // 不随功能区淡出，也绝不进入底部任务栏区域）。
               if (_noticeText != null)
                 _PlayerTopNotice(text: _noticeText!, pad: pad),
               // P1b：评论半屏面板与长按菜单在舞台最顶层（覆盖任务栏），
@@ -18710,13 +18704,11 @@ class _PlayerPageState extends State<PlayerPage>
                   left: 0, top: 0, bottom: 0, width: 20,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onHorizontalDragEnd: (d) {
-                      if (d.primaryVelocity! > 250 || _backDistance > 56) {
-                        Navigator.of(context).maybePop();
-                      }
-                    },
-                    onHorizontalDragStart: (_) => _backDistance = 0,
-                    onHorizontalDragUpdate: (d) => _backDistance += d.delta.dx,
+                    onHorizontalDragStart: (_) => _backSlide.stop(),
+                    onHorizontalDragUpdate: (d) =>
+                        _backSlide.value += d.delta.dx / viewSize.width,
+                    onHorizontalDragEnd: (d) => _settleBack(d.primaryVelocity ?? 0),
+                    onHorizontalDragCancel: () => _settleBack(-600),
                   ),
                 ),
               if (_commentVisible) _commentPanelOverlay(viewSize),
@@ -18724,6 +18716,7 @@ class _PlayerPageState extends State<PlayerPage>
             ]),
           ),
         ),
+      ),
       ),
       ),
     );
