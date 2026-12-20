@@ -3618,6 +3618,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withHue(v);
                     current = argbOfColor(hsv.toColor());
+                    // 用全色盘调色同样是「自定义色」：不切来源的话
+                    // 保存时 source 仍是继承/自动，argb 被丢弃，选好的颜色不生效。
+                    source = BadgeColorSource.fixedCustom;
                     reset = false;
                   }),
                 ),
@@ -3632,6 +3635,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withSaturation(v);
                     current = argbOfColor(hsv.toColor());
+                    source = BadgeColorSource.fixedCustom;
                     reset = false;
                   }),
                 ),
@@ -3646,6 +3650,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   onChanged: (v) => setLocal(() {
                     hsv = hsv.withValue(v);
                     current = argbOfColor(hsv.toColor());
+                    source = BadgeColorSource.fixedCustom;
                     reset = false;
                   }),
                 ),

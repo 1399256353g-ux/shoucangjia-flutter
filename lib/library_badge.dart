@@ -34,7 +34,7 @@ import 'label_fallback.dart';
 import 'lib_id.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
-import 'unit_library.dart' show isMediaRootId, UnitBadgeRegistry;
+import 'unit_library.dart' show isMediaRootId;
 
 /// 词条种类：**四种**（媒体库 / 单元库 / 基础库 / 作者）。
 ///
@@ -1194,9 +1194,18 @@ class LibBadgeChip extends StatelessWidget {
   }
 
   Widget _paint() {
-    final color = kind == LibEntryKind.top && unitId.isNotEmpty && !preview
-        ? LibraryBadge.colorForUnit(unitId, order: UnitBadgeRegistry.order)
-        : this.color;
+    // 媒体库词条：设置页改了自定义色后，静态 Map 变了但调用方传进来的
+    // `color` 是上一帧算好的；这里只重读「本层自定义色」这一点，不用
+    // `colorForUnit(..., order: UnitBadgeRegistry.order)` 整条重算——
+    // 各页面的配色顺序与全局注册表不一定相同（owner 2026-12-20：播放页/
+    // 作者主页媒体库词条全变成调色板绿色），重算会把页面算好的颜色覆盖掉。
+    var color = this.color;
+    if (kind == LibEntryKind.top && unitId.isNotEmpty && !preview) {
+      if (LibraryBadge.sourceFor(unitId) != BadgeColorSource.autoAssign) {
+        final live = LibraryBadge.colorValueAt(unitId);
+        if (live != null) color = live;
+      }
+    }
     final text = label.startsWith('+')
         ? label
         : () {
