@@ -463,7 +463,139 @@ final _authorDetailAvatars = <String, String>{};
 String _detailAvatarKey(String name) =>
     scopedKey(authorAvatarScopeKey, authorMatchKey(name));
 
-bool _authorAvatarLoading = false;
+  Future<List<String>> _libsWithMounts(String name, List<String> base, String primaryLib, LibMeta? meta) async {
+
+    final seen = <String>{...base};
+    final lib = primaryLib.isNotEmpty
+        ? primaryLib
+        : (base.isEmpty ? cfg.lib : base.first);
+    // owner 2026-12-04：「不要跨单元库」。与服务端 mounts 同一个作用域：
+    // 只问作者所在单元库，不拿整个注册库去问（否则同名作者在其它单元库
+    // 的目录也会被并进作品集）。
+    var unitRel = '';
+    final m0 = meta;
+    if (m0 != null) {
+      final unitId = m0.unitOfBasic(lib);
+      for (final u in m0.units) {
+        if (u.id == unitId) {
+          unitRel = u.rel;
+          break;
+        }
+      }
+    }
+    try {
+      final r = await http
+          .get(
+              Uri.parse(authorMountsUrl(cfg.baseFor(lib), name,
+                  unitRel: unitRel)),
+              headers: cfg.headersFor(lib))
+          .timeout(kTimeoutRead);
+      if (r.statusCode != 200) return base;
+      final m = AuthorMounts.fromJson(jsonOf(r));
+
+      // owner 2026-12-05：「现在按uid自动了，单元库内限制就去掉吧」。
+      //
+      // 合并只认 uid（平台 uid 优先，没有时用本地指纹），不再限制在同一个
+      // 单元库内：同一个 uid 出现在哪几个基础库，就把那几个库的作品并起来。
+      // 手动挂载/拆分面板已从界面移除，这里不再看 `m.groups`。
+      if (m.items.length < 2) return base;
+      for (final it in m.items) {
+        if (it.lib.isNotEmpty) seen.add(it.lib);
+      }
+    } catch (_) {
+      // 挂载信息拿不到就按原样加载：宁可少合并，也不要空白页。
+    }
+    return seen.toList();
+  }
+
+Future<List<_AuthorLibFetch>> _fetchAuthorRows(String name, List<String> loadLibs) {
+    return mapConcurrent<String, _AuthorLibFetch>(loadLibs, 4,
+        (lib) async {
+      try {
+        final r = await http
+            .get(cfg.u('/api/authors.json', lib: lib),
+                headers: cfg.headersFor(lib))
+            .timeout(kTimeoutReadHeavy);
+        if (r.statusCode != 200) return _AuthorLibFetch.failed(lib);
+        final idx = jsonMapOf(r);
+        // 服务端作者索引存在 `作者` / `@作者` 两种键；名字可能来自作品 `a`
+        // 或媒体路径里的 `%40作者`。统一按裸名匹配，避免「进页后空白」。
+        final info = authorInfoFromIndex(idx, name);
+        if (info == null) return _AuthorLibFetch.failed(lib);
+        final d = await http
+            .get(cfg.u('/api/a/${info['i']}.json', lib: lib),
+                headers: cfg.headersFor(lib))
+            .timeout(kTimeoutReadHeavy);
+        if (d.statusCode != 200) return _AuthorLibFetch.failed(lib);
+        final m = jsonOf(d);
+        // 本库作品打上 `_lib` 后整批交给合并器；去重与顺序由它保证。
+        //
+        // 头像/简介的「最优最新」判据取自**本库索引**（服务端已下发）：
+        // `avManual` 表示本库是否设了手动头像，`avAt` 是它的时间；
+        // 简介用 `src`（manual/crawler）与 `srcAt`。
+        return _AuthorLibFetch(
+          lib: lib,
+          works: [
+            for (final w in listOf(m is Map ? m['works'] : null))
+              if (w is Map) withWorkLib(w, lib),
+          ],
+          uid: '${info['uid'] ?? ''}'.trim(),
+          uidSrc: '${info['uidSrc'] ?? ''}'.trim(),
+          bio: '${m is Map ? (m['bio'] ?? '') : ''}',
+          av: scopedAvatarPath(
+              pickAuthorAvatar(av: '${info['av'] ?? ''}',
+                  fallback: '${m is Map ? (m['av'] ?? '') : ''}'), lib),
+          avManual: boolOf(info['avManual']),
+          avAt: intOf(info['avAt']),
+          bioSrc: '${info['src'] ?? ''}'.trim(),
+          bioAt: intOf(info['srcAt']),
+        );
+      } catch (_) {
+        return _AuthorLibFetch.failed(lib);
+      }
+    });
+
+}
+
+String _bestAvatar(List<_AuthorLibFetch> fetched) {
+  var av = '';
+  var hasAv = false;
+  var avManualBest = false;
+  var avAtBest = 0;
+  for (final f in fetched) {
+      // 头像：手动优先，同级比时间，都没时间时先到先得。
+      if (f.av.trim().isNotEmpty) {
+        final better = !hasAv ||
+            (f.avManual != avManualBest
+                ? f.avManual
+                : f.avAt > avAtBest);
+        if (better) {
+          av = f.av;
+          hasAv = true;
+          avManualBest = f.avManual;
+          avAtBest = f.avAt;
+        }
+      }
+
+  }
+  return av;
+}
+
+String _detailFallback(List works, String primaryLib) {
+    final rows = works.whereType<Map>();
+    var fallbackAv = rows
+        .map((w) => scopedAvatarPath('${w['av'] ?? ''}', workLibOf(w, fallback: primaryLib)))
+        .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    if (fallbackAv.isEmpty) {
+      fallbackAv = rows
+          .map((w) => scopedAvatarPath(workAvatarFallbackPath(w), workLibOf(w, fallback: primaryLib)))
+          .firstWhere((path) => path.isNotEmpty, orElse: () => '');
+    }
+
+  return fallbackAv;
+}
+
+final _avatarLoads = <String, Future<void>>{};
 
 /// 索引来源（`<base>␁<user>`）：空串＝尚未加载。
 String _authorAvatarScope = '';
@@ -546,8 +678,14 @@ void setAuthorAvatarIndex(String name, String av) {
 final ValueNotifier<int> authorAvatarRevision = ValueNotifier<int>(0);
 
 Future<void> ensureAuthorAvatarsLoaded() async {
-  if (_authorAvatarLoaded || _authorAvatarLoading) return;
-  _authorAvatarLoading = true;
+  if (_authorAvatarLoaded) return;
+  final key = authorAvatarScopeKey;
+  await (_avatarLoads[key] ??= _loadAvatarIndex().whenComplete(() {
+    _avatarLoads.remove(key);
+  }));
+}
+
+Future<void> _loadAvatarIndex() async {
   // 连接已变：旧索引属于另一台服务器，留着就是串头像（同名作者带上别人
   // 机器上的图，或本机有、对方没有的条目永远不消失）。
   if (_authorAvatarScope.isNotEmpty) authorAvatarIndex.clear();
@@ -591,7 +729,7 @@ Future<void> ensureAuthorAvatarsLoaded() async {
   } catch (_) {
     // 失败保持未加载，下次进播放页再试。
   } finally {
-    _authorAvatarLoading = false;
+
     // 索引有变化才通知，避免无谓重建。
     if (_authorAvatarLoaded) authorAvatarRevision.value++;
   }
@@ -12471,7 +12609,27 @@ class _PlayerPageState extends State<PlayerPage>
   // 只有用户操作、切后台、判失败才允许把 paused 置真；播放器自己报
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
+  bool _stoppedInBackground = false;
+  double _backDistance = 0;
   bool _appForeground = true;
+
+  void _silence() {
+    _fadeGen++;
+    _fadeTimer?.cancel();
+    player.setVolume(0);
+    player.pause();
+  }
+
+  void _returnFromAuthor(bool resume) {
+    if (!mounted || !resume) return;
+    _userPaused = false;
+    _stallAttempts = 0;
+    if (_appForeground) {
+      _resumeFromBackground();
+    } else {
+      _pausedByBackground = true;
+    }
+  }
   int _stallAttempts = 0;
   static const int _stallMaxAttempts = 3;
   // 当前挂着的健康检查允许几次自救（起播确认 2 次、播放中掉线 3 次）。
@@ -12933,80 +13091,33 @@ class _PlayerPageState extends State<PlayerPage>
     } catch (_) {}
   }
 
-  // 作者 → 兜底头像缓存。此前每次 build 都全量扫作品列表，
-  // 播放中位置每秒 setState 会把「作品数 × 4 次调用」重复扫一遍，
-  // 上万条列表时会明显卡住主线程（iOS 上尤其明显）。
-  String _workFallback(dynamic work) =>
-      scopedAvatarPath(workAvatarFallbackPath(work), _libFor(work));
-  Map<String, String>? _avatarFallbackIndex;
-  // 0.9.77：索引对应的作品列表指纹（条数 + 首个作品 id）。
-  // 只看条数会漏掉「同一位置换了一批作品」（切筛选/换排序），旧索引会张冠李戴。
-  String _avatarFallbackKey = '';
-  // 已建索引的作品条数：分页追加时只补新批次，避免每页都全量重扫。
-  int _avatarFallbackBuilt = 0;
-
-  /// 作品列表指纹：条数 + 首个作品 id（id 缺失时退回标题/类型）。
-  String _worksFingerprint() {
-    final n = widget.works.length;
-    if (n == 0) return '0|';
-    String keyOf(Map w) => '${w['id'] ?? w['i'] ?? w['t'] ?? ''}';
-    return '$n|${keyOf(widget.works.first)}';
-  }
-
-  /// 指纹里「首个作品」的部分（去掉条数），用于判断是否为尾部追加。
-  static String _fingerprintHead(String fp) {
-    final i = fp.indexOf('|');
-    return i < 0 ? '' : fp.substring(i + 1);
-  }
-
-  /// 播放页头像优先级：手动覆盖 > 作者级头像（`authors.json`）> 作品自带 `av`
-  /// > 作品缩略图兜底。
-  ///
-  /// 兜底索引按「作者 → 首张可用图」预建一次，只在作品列表变化时重建/补新批次；
-  /// 结果按作者名缓存，单次 build 内的多次调用都是 O(1)。
-  /// 统一取作者名：作品字段缺失时（部分作品没有 `a`）从媒体路径里
-  /// 的 `@作者` 段回退，避免「没头像、点头像也进不去作者页」。
   String authorNameOf(Map w) => authorNameFromWork(w);
 
-  String avatarFor(Map w) {
-    final name = authorNameOf(w);
-    final av = '${w['av'] ?? ''}';
-    // 作品没带作者名时无从查手动/作者级头像，只能用作品自带 `av`。
-    if (name.isEmpty) return av;
-    // 统一头像来源：与作者主页共用 AuthorAvatarStore（同一份作者头像）。
-    // 只有作者确实没有头像时，才退到作品缩略图。
-    //
-    // `manualAvatarFor` 而不是 `pathFor(name)`：手动头像有 uid 时是按
-    // `uid:` 键存的，播放页原先只按名字查，作者改名后这里就退回爬虫图
-    // （作者页却还认得）。名字→uid 的翻译收在 `author_uid_index` 一处。
-    // 与作者卡/基础库页共用同一个来源顺序（手动 → 作者级索引 → 作品 av）。
-    final crawled = authorAvatarPathFor(name, workAv: av);
-    // 有手动/索引/作品自带头像就不用建兜底索引。
-    if (crawled.isNotEmpty) return crawled;
-    // 先确保索引与当前作品列表一致，再查缓存：否则列表换了一批后
-    // 旧缓存会先命中，索引永远不会被纠正（0.9.77 修复）。
-    final fp = _worksFingerprint();
-    if (_avatarFallbackIndex == null || _avatarFallbackKey != fp) {
-      final n = widget.works.length;
-      // 同一批作品只在尾部追加：保留旧索引，只补新作者，缓存也留着。
-      final appended = _avatarFallbackIndex != null &&
-          n > _avatarFallbackBuilt &&
-          _fingerprintHead(fp) == _fingerprintHead(_avatarFallbackKey);
-      if (appended) {
-        addFirstThumbPerAuthor(
-          _avatarFallbackIndex!,
-          widget.works.skip(_avatarFallbackBuilt),
-          thumbOf: _workFallback,
-        );
-      } else {
-        _avatarFallbackIndex = <String, String>{};
-        addFirstThumbPerAuthor(_avatarFallbackIndex!, widget.works,
-            thumbOf: _workFallback);
-      }
-      _avatarFallbackBuilt = n;
-      _avatarFallbackKey = fp;
+  String avatarFor(Map w) => authorAvatarPathFor(authorNameOf(w));
+
+  String _portraitKey = '';
+  late Future<void> _portrait;
+
+  Future<void> _resolvePortrait(String name, String lib) async {
+    final key = _detailAvatarKey(name);
+    await ensureAuthorAvatarsLoaded();
+    if (!mounted || key != _detailAvatarKey(name) ||
+        authorAvatarPathFor(name).isNotEmpty || name.isEmpty) return;
+    final libs = await _libsWithMounts(name, [lib], lib, null);
+    if (!mounted || key != _detailAvatarKey(name)) return;
+    final rows = await _fetchAuthorRows(name, libs);
+    if (!mounted || key != _detailAvatarKey(name) ||
+        authorAvatarPathFor(name).isNotEmpty) return;
+    var path = _bestAvatar(rows);
+    if (path.isEmpty) {
+      path = _detailFallback(mergeAuthorWorks([
+        for (final row in rows) if (row.ok) row.works,
+      ]), lib);
     }
-    return resolveAuthorAvatarPath(fallback: _avatarFallbackIndex![name]);
+    if (path.isNotEmpty) {
+      _authorDetailAvatars[key] = path;
+      authorAvatarRevision.value++;
+    }
   }
 
   /// 把槽位上「已经发生过的」视频参数同步到页面状态。
@@ -13532,14 +13643,23 @@ class _PlayerPageState extends State<PlayerPage>
 
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // G16：切后台/最小化时自动暂停（先落盘位置），回前台再恢复；
-    // O3：移动端仅 paused 暂停——iOS 的 inactive 会被控制中心、通知横幅、
-    // 本地网络授权弹窗瞬时触发，不再采信。
+    // 移动端 inactive 立即静音，真正 paused 才释放媒体。
     final isMobile = Platform.isAndroid || Platform.isIOS;
     if (shouldPauseInBackground(state: state.name, isMobile: isMobile)) {
+      if (_appForeground) _silence();
       _appForeground = false;
       _stallTimer?.cancel();
       _pauseForBackground(reason: state.name);
       // L13：退出/关闭进程时 pause 不一定来得及生效，直接停掉所有槽位避免尾音。
+      if (isMobile && state == AppLifecycleState.paused && !_stoppedInBackground) {
+        _stoppedInBackground = true;
+        ++_openToken;
+        _mediaToken = -1;
+        _unbindPlayer();
+        _loadTimeout?.cancel();
+        _blackGuard?.cancel();
+        player.stop();
+      }
       if (state.name == 'detached') {
         for (final s in _slots) {
           try {
@@ -13553,6 +13673,12 @@ class _PlayerPageState extends State<PlayerPage>
       _appForeground = true;
       _stallAttempts = 0;
       PauseTrace.mark('lifecycle:resumed');
+      if (_stoppedInBackground) {
+        _stoppedInBackground = false;
+        open(cur, saveProgress: false);
+      } else if (paused && !_pausedByBackground) {
+        player.setVolume(_commentVisible ? 0 : volume);
+      }
       if (_mobileStageTap) _syncFullscreenWithView();
       // 从后台/模拟器切回时焦点可能丢失，方向键会失效；恢复时重新拿回焦点
       focus.requestFocus();
@@ -13589,10 +13715,7 @@ class _PlayerPageState extends State<PlayerPage>
     _userPaused = false;
     pauseAuto();
     PauseTrace.mark('background:$reason');
-    try {
-      Breadcrumb.mark('player:pause', 'L7706');
-      player.pause();
-    } catch (_) {}
+
     _feed(PlaybackEvent.pause);
     if (mounted) setState(() => _pausedIntent = true);
   }
@@ -13605,6 +13728,7 @@ class _PlayerPageState extends State<PlayerPage>
     final isV = _workAt(cur)['t'] == 'v';
     _feed(PlaybackEvent.play);
     setState(() => _pausedIntent = false);
+    player.setVolume(_commentVisible ? 0 : volume);
     if (_opening) return;
     _requestPlayState(playing: true);
     _schedulePreload();
@@ -14446,7 +14570,7 @@ class _PlayerPageState extends State<PlayerPage>
     _fadeTimer?.cancel();
     _fadeGen++;
     try {
-      await player.setVolume(fadeIn ? 0 : volume);
+      await player.setVolume(fadeIn || !_appForeground ? 0 : volume);
       if (my != _openToken) return;
       await player.setRate(speed);
     } catch (_) {}
@@ -15303,10 +15427,9 @@ class _PlayerPageState extends State<PlayerPage>
     _authorDragResume = !paused;
     _userPaused = true;
     PauseTrace.mark('user:author-drag');
-    try {
-      Breadcrumb.mark('player:pause', 'L9245');
-      player.pause();
-    } catch (_) {}
+    _silence();
+    pauseAuto();
+    setState(() => _pausedIntent = true);
     final c = AuthorDragController();
     final route = AuthorDragRoute(
       drag: c,
@@ -15317,13 +15440,7 @@ class _PlayerPageState extends State<PlayerPage>
       final ac = _authorDrag;
       _authorDrag = null;
       ac?.dispose();
-      if (_authorDragResume && mounted && !fs) {
-        _userPaused = false;
-        _stallAttempts = 0;
-        try {
-          player.play();
-        } catch (_) {}
-      }
+      _returnFromAuthor(_authorDragResume);
     });
   }
 
@@ -15435,19 +15552,12 @@ class _PlayerPageState extends State<PlayerPage>
     final resume = !paused;
     _userPaused = true;
     PauseTrace.mark('user:open-author');
-    try {
-      Breadcrumb.mark('player:pause', 'L9308');
-      player.pause();
-    } catch (_) {}
+    _silence();
+    pauseAuto();
+    setState(() => _pausedIntent = true);
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => AuthorPage(name: name, libs: [_curLib])));
-    if (resume && mounted && !fs) {
-      _userPaused = false;
-      _stallAttempts = 0;
-      try {
-        player.play();
-      } catch (_) {}
-    }
+    _returnFromAuthor(resume);
   }
 
   // M2：任务栏横竖屏切换（仅移动端）。以当前实际方向为准反转到另一侧，
@@ -16134,6 +16244,7 @@ class _PlayerPageState extends State<PlayerPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _silence();
     PauseTrace.mark('page:dispose');
     ++_openToken;
     _stallTimer?.cancel();
@@ -16378,7 +16489,14 @@ class _PlayerPageState extends State<PlayerPage>
                   onLongPress: _showWorkMenu,
                   child: Row(children: [
                     // B2：作者级头像索引异步到位后要重新解析，否则会一直显示人形占位。
-                    AnimatedBuilder(
+                    FutureBuilder<void>(
+                      future: _portrait,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done &&
+                            avatarFor(w).isEmpty) {
+                          return const SizedBox.square(dimension: kAvatarPlayerSize);
+                        }
+                        return AnimatedBuilder(
                       animation: Listenable.merge(
                           [AuthorAvatarStore.instance, authorAvatarRevision]),
                       builder: (context, _) {
@@ -16406,6 +16524,8 @@ class _PlayerPageState extends State<PlayerPage>
                                 cfg.mediaUrl(path, lib: lib),
                             headersOf: ([String? lib]) => cfg.headersFor(lib),
                           ),
+                        );
+                      },
                         );
                       },
                     ),
@@ -18187,6 +18307,12 @@ class _PlayerPageState extends State<PlayerPage>
   @override
   Widget build(BuildContext context) {
     final w = _workAt(cur);
+    final name = authorNameOf(w);
+    final portraitKey = scopedKey(_detailAvatarKey(name), _curLib);
+    if (_portraitKey != portraitKey) {
+      _portraitKey = portraitKey;
+      _portrait = _resolvePortrait(name, _curLib);
+    }
     final broken = !workPlayable(w);
     // M3：任务栏平台策略——桌面端无横竖屏按钮，播放/暂停常驻。
     final taskbar =
@@ -18302,7 +18428,15 @@ class _PlayerPageState extends State<PlayerPage>
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
     _neighborPages.removeWhere((k, _) => k.index < cur - 2 || k.index > cur + 2);
-    return Focus(
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _appForeground = false;
+          ++_openToken;
+          _silence();
+        }
+      },
+      child: Focus(
       focusNode: focus,
       autofocus: true,
       onKeyEvent: onKey,
@@ -18999,11 +19133,26 @@ class _PlayerPageState extends State<PlayerPage>
                 _PlayerTopNotice(text: _noticeText!, pad: pad),
               // P1b：评论半屏面板与长按菜单在舞台最顶层（覆盖任务栏），
               // 自带手势域，不与 PageView 竖向翻页抢手势。
+              if (_mobileStageTap)
+                Positioned(
+                  left: 0, top: 0, bottom: 0, width: 20,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragEnd: (d) {
+                      if (d.primaryVelocity! > 250 || _backDistance > 56) {
+                        Navigator.of(context).maybePop();
+                      }
+                    },
+                    onHorizontalDragStart: (_) => _backDistance = 0,
+                    onHorizontalDragUpdate: (d) => _backDistance += d.delta.dx,
+                  ),
+                ),
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
             ]),
           ),
         ),
+      ),
       ),
     );
   }
@@ -21153,50 +21302,7 @@ class _AuthorPageState extends State<AuthorPage> {
   /// 这里只做一件服务端已经算好的事：问它「这位作者在哪些库里有目录」，
   /// 把同一单元库内的那些库并进来。挂载不跨单元库（owner 硬规则），所以
   /// 不会把别的媒体库的作品混进来。
-  Future<List<String>> _libsWithMounts() async {
-    final base = _libs;
-    final seen = <String>{...base};
-    final lib = primaryLib.isNotEmpty
-        ? primaryLib
-        : (base.isEmpty ? cfg.lib : base.first);
-    // owner 2026-12-04：「不要跨单元库」。与服务端 mounts 同一个作用域：
-    // 只问作者所在单元库，不拿整个注册库去问（否则同名作者在其它单元库
-    // 的目录也会被并进作品集）。
-    var unitRel = '';
-    final m0 = meta;
-    if (m0 != null) {
-      final unitId = m0.unitOfBasic(lib);
-      for (final u in m0.units) {
-        if (u.id == unitId) {
-          unitRel = u.rel;
-          break;
-        }
-      }
-    }
-    try {
-      final r = await http
-          .get(
-              Uri.parse(authorMountsUrl(cfg.baseFor(lib), widget.name,
-                  unitRel: unitRel)),
-              headers: cfg.headersFor(lib))
-          .timeout(kTimeoutRead);
-      if (r.statusCode != 200) return base;
-      final m = AuthorMounts.fromJson(jsonOf(r));
 
-      // owner 2026-12-05：「现在按uid自动了，单元库内限制就去掉吧」。
-      //
-      // 合并只认 uid（平台 uid 优先，没有时用本地指纹），不再限制在同一个
-      // 单元库内：同一个 uid 出现在哪几个基础库，就把那几个库的作品并起来。
-      // 手动挂载/拆分面板已从界面移除，这里不再看 `m.groups`。
-      if (m.items.length < 2) return base;
-      for (final it in m.items) {
-        if (it.lib.isNotEmpty) seen.add(it.lib);
-      }
-    } catch (_) {
-      // 挂载信息拿不到就按原样加载：宁可少合并，也不要空白页。
-    }
-    return seen.toList();
-  }
 
   Future<void> load() async {
     final avatarScope = authorAvatarScopeKey;
@@ -21223,53 +21329,10 @@ class _AuthorPageState extends State<AuthorPage> {
     // 白等到最慢那个库，而每个库的请求彼此独立。`mapConcurrent` 保序，
     // 因此下面「先到先得」的 `bio/av/uid/primaryLib` 仍由 `_libs` 顺序决定。
     // 库清单先问一次挂载：同单元库下挂到这位作者的基础库也要拉。
-    final loadLibs = await _libsWithMounts();
+    final loadLibs = await _libsWithMounts(widget.name, _libs, primaryLib, meta);
     if (!mounted) return;
-    final fetched = await mapConcurrent<String, _AuthorLibFetch>(loadLibs, 4,
-        (lib) async {
-      try {
-        final r = await http
-            .get(cfg.u('/api/authors.json', lib: lib),
-                headers: cfg.headersFor(lib))
-            .timeout(kTimeoutReadHeavy);
-        if (r.statusCode != 200) return _AuthorLibFetch.failed(lib);
-        final idx = jsonMapOf(r);
-        // 服务端作者索引存在 `作者` / `@作者` 两种键；名字可能来自作品 `a`
-        // 或媒体路径里的 `%40作者`。统一按裸名匹配，避免「进页后空白」。
-        final info = authorInfoFromIndex(idx, widget.name);
-        if (info == null) return _AuthorLibFetch.failed(lib);
-        final d = await http
-            .get(cfg.u('/api/a/${info['i']}.json', lib: lib),
-                headers: cfg.headersFor(lib))
-            .timeout(kTimeoutReadHeavy);
-        if (d.statusCode != 200) return _AuthorLibFetch.failed(lib);
-        final m = jsonOf(d);
-        // 本库作品打上 `_lib` 后整批交给合并器；去重与顺序由它保证。
-        //
-        // 头像/简介的「最优最新」判据取自**本库索引**（服务端已下发）：
-        // `avManual` 表示本库是否设了手动头像，`avAt` 是它的时间；
-        // 简介用 `src`（manual/crawler）与 `srcAt`。
-        return _AuthorLibFetch(
-          lib: lib,
-          works: [
-            for (final w in listOf(m is Map ? m['works'] : null))
-              if (w is Map) withWorkLib(w, lib),
-          ],
-          uid: '${info['uid'] ?? ''}'.trim(),
-          uidSrc: '${info['uidSrc'] ?? ''}'.trim(),
-          bio: '${m is Map ? (m['bio'] ?? '') : ''}',
-          av: scopedAvatarPath(
-              pickAuthorAvatar(av: '${info['av'] ?? ''}',
-                  fallback: '${m is Map ? (m['av'] ?? '') : ''}'), lib),
-          avManual: boolOf(info['avManual']),
-          avAt: intOf(info['avAt']),
-          bioSrc: '${info['src'] ?? ''}'.trim(),
-          bioAt: intOf(info['srcAt']),
-        );
-      } catch (_) {
-        return _AuthorLibFetch.failed(lib);
-      }
-    });
+    final fetched = await _fetchAuthorRows(widget.name, loadLibs);
+    av = _bestAvatar(fetched);
     final perLib = <List<Map<String, dynamic>>>[];
     // owner 2026-11-30：头像/简介改为「最优最新」，不再先到先得。
     //
@@ -21280,10 +21343,7 @@ class _AuthorPageState extends State<AuthorPage> {
     // 判据由服务端下发（仅在 `?lib=<库>` 的按库索引里有）：
     //   头像： avManual（本库是否手动） > avAt（时间）
     //   简介： src == manual 优先 > srcAt（时间）
-    bool hasAv = false;
     bool hasBio = false;
-    bool avManualBest = false;
-    int avAtBest = 0;
     String bioSrcBest = '';
     int bioAtBest = 0;
     for (final f in fetched) {
@@ -21295,19 +21355,7 @@ class _AuthorPageState extends State<AuthorPage> {
         uidIsManual = f.uidSrc == 'manual';
       }
       if (primaryLib.isEmpty) primaryLib = f.lib;
-      // 头像：手动优先，同级比时间，都没时间时先到先得。
-      if (f.av.trim().isNotEmpty) {
-        final better = !hasAv ||
-            (f.avManual != avManualBest
-                ? f.avManual
-                : f.avAt > avAtBest);
-        if (better) {
-          av = f.av;
-          hasAv = true;
-          avManualBest = f.avManual;
-          avAtBest = f.avAt;
-        }
-      }
+
       // 简介：manual > crawler，同级比时间。
       if (f.bio.trim().isNotEmpty) {
         final candManual = f.bioSrc == 'manual';
@@ -21333,15 +21381,7 @@ class _AuthorPageState extends State<AuthorPage> {
         meta = await LibMeta.load(primaryLib);
       } catch (_) {}
     }
-    final rows = works.whereType<Map>();
-    fallbackAv = rows
-        .map((w) => scopedAvatarPath('${w['av'] ?? ''}', _libOfWork(w)))
-        .firstWhere((path) => path.isNotEmpty, orElse: () => '');
-    if (fallbackAv.isEmpty) {
-      fallbackAv = rows
-          .map((w) => scopedAvatarPath(workAvatarFallbackPath(w), _libOfWork(w)))
-          .firstWhere((path) => path.isNotEmpty, orElse: () => '');
-    }
+    fallbackAv = _detailFallback(works, primaryLib);
     if (mounted && avatarScope == authorAvatarScopeKey) {
       final key = _detailAvatarKey(widget.name);
       final previous = _authorDetailAvatars.remove(key);

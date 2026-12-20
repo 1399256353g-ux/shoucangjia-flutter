@@ -60,10 +60,10 @@ void main() {
       // `mapConcurrent` 闭包里，`perLib` 只做汇总、不再发请求。
       // 因此断言必须盯**发请求那一段**，而不是汇总段。
       final start = main.indexOf(
-          'final fetched = await mapConcurrent<String, _AuthorLibFetch>(');
+          'return mapConcurrent<String, _AuthorLibFetch>(');
       expect(start, greaterThan(0), reason: '找不到作者页多库取数块');
       final end = main.indexOf(
-          'final perLib = <List<Map<String, dynamic>>>[];', start);
+          'String _bestAvatar(', start);
       expect(end, greaterThan(start), reason: '找不到取数块结尾');
       final body = main.substring(start, end);
       expect(_currentLibHeaderUses(body), 0,

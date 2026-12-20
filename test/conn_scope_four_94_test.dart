@@ -62,7 +62,7 @@ void main() {
 
     test('作者页取数仍按各自库的连接取头（不串连接）', () {
       final main = _code('lib/main.dart');
-      final body = _body(main, 'Future<List<String>> _libsWithMounts() async {',
+      final body = _body(main, 'Future<List<String>> _libsWithMounts(',
           'Future<void> load() async {');
       expect(body.contains('cfg.baseFor(lib)'), isTrue,
           reason: '地址必须与 headersFor(lib) 同源');
