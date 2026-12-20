@@ -929,3 +929,7 @@ class ScrubBar extends StatelessWidget {
     );
   }
 }
+
+/// 快速反向松手撤销，慢拖按页面宽度比例判断。
+bool shouldCompletePlayerBack(double fraction, double velocity) =>
+    velocity > 600 || (velocity > -600 && fraction >= .32);

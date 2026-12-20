@@ -12176,12 +12176,15 @@ class _PlayerPageState extends State<PlayerPage>
     duration: const Duration(milliseconds: 220),
   );
 
-  Future<void> _settleBack(double velocity) async {
-    final leave = velocity > 600 || (velocity > -600 && _backSlide.value >= .32);
+  Future<void> _settleBack(double velocity, {bool cancelled = false}) async {
+    final leave = !cancelled && shouldCompletePlayerBack(_backSlide.value, velocity);
     try {
       await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
       if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
         await Navigator.of(context).maybePop();
+      }
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _backSlide.value = 0;
       }
     } on TickerCanceled {
       // 新手势接管或页面已销毁。
@@ -18657,12 +18660,12 @@ class _PlayerPageState extends State<PlayerPage>
                 Positioned(
                   left: 0, top: 0, bottom: 0, width: 20,
                   child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                    behavior: HitTestBehavior.translucent,
                     onHorizontalDragStart: (_) => _backSlide.stop(),
                     onHorizontalDragUpdate: (d) =>
                         _backSlide.value += d.delta.dx / viewSize.width,
                     onHorizontalDragEnd: (d) => _settleBack(d.primaryVelocity ?? 0),
-                    onHorizontalDragCancel: () => _settleBack(-600),
+                    onHorizontalDragCancel: () => _settleBack(0, cancelled: true),
                   ),
                 ),
               if (_commentVisible) _commentPanelOverlay(viewSize),

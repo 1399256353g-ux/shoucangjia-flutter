@@ -5,6 +5,13 @@ import 'package:shoucangjia/stage_tap.dart';
 
 /// P0：非全屏抖音式手感（数值见 DOUYIN_VISUAL_SPEC.md §3/§5）。
 void main() {
+  test('侧滑按距离或甩动速度完成，快速反向松手撤销', () {
+    expect(shouldCompletePlayerBack(.31, 0), isFalse);
+    expect(shouldCompletePlayerBack(.32, 0), isTrue);
+    expect(shouldCompletePlayerBack(.05, 700), isTrue);
+    expect(shouldCompletePlayerBack(.75, -700), isFalse);
+  });
+
   group('§5 舞台点击：双击点赞移除后只剩单一路径', () {
     test('stageTapAction 无双击：单击即呼出/收起/暂停', () {
       expect(
