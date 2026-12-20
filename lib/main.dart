@@ -5518,17 +5518,6 @@ class SettingsHubPage extends StatelessWidget {
           )),
         ),
         ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: const Text('关于 Dizi'),
-          subtitle: Text(appVersion.isEmpty
-              ? '本地媒体库客户端'
-              : '本地媒体库客户端 $appVersion'),
-          onTap: () => showAboutDialog(
-            context: context,
-            applicationName: 'Dizi',
-            applicationVersion: appVersion,
-            children: [const Text('本地媒体库客户端'),
-        ListTile(
           leading: const Icon(Icons.workspace_premium_outlined),
           title: const Text('作者等级'),
           // 0.9.348：此前这里写「门槛可调」，而点进去那一页从头到尾没有
@@ -5538,7 +5527,17 @@ class SettingsHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const AuthorGradeSettingsPage())),
         ),
-            ],
+        ListTile(
+          leading: const Icon(Icons.info_outline),
+          title: const Text('关于 Dizi'),
+          subtitle: Text(appVersion.isEmpty
+              ? '本地媒体库客户端'
+              : '本地媒体库客户端 $appVersion'),
+          onTap: () => showAboutDialog(
+            context: context,
+            applicationName: 'Dizi',
+            applicationVersion: appVersion,
+            children: const [Text('本地媒体库客户端')],
           ),
         ),
       ]),
@@ -8912,7 +8911,8 @@ class _HomePageState extends State<HomePage> {
             setState(() => _libEpoch++);
           },
         ),
-        title: const Text('媒体库'),
+        centerTitle: false,
+        title: const Text('Dizi'),
         // 手机版顶部排布：总刷新常驻、搜索次之，其余收进「⋯」；
         // 可见按钮数量由可用宽度算出（≤4 个），触达区 44dp。
         actions: [
