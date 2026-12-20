@@ -12175,7 +12175,10 @@ class _PlayerPageState extends State<PlayerPage>
   );
 
   Future<void> _settleBack(double velocity, {bool cancelled = false}) async {
-    final leave = !cancelled && shouldCompletePlayerBack(_backSlide.value, velocity);
+    final leave = !cancelled &&
+        (_returningLeft
+            ? AuthorDrag.completes(progress: _backSlide.value, velocity: velocity)
+            : shouldCompletePlayerBack(_backSlide.value, velocity));
     try {
       await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
       if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
@@ -14943,88 +14946,126 @@ class _PlayerPageState extends State<PlayerPage>
     setState(() => ui = false);
   }
 
-  // M9：作者页跟手拖拽。拖动开始时透明路由即入栈（进度 0），位移由手指驱动。
-  AuthorDragController? _authorDrag;
-  double _authorDragDx = 0;
-  bool _authorDragResume = false;
-  bool _authorDragClosing = false;
-
-  /// 触发「左滑进入作者主页」的右侧边缘宽度。
-  /// owner 2026-11-20：只在右侧边缘起手，避免在画面中间滑动误开作者页。
-  static const double kAuthorDragEdge = 48;
-
-  /// owner 2026-11-22：从作者页点进来的作品，左滑进作者页与点头像都要关掉
-  /// （否则原地绕回同一个作者）。来源在 initState 里定格。
   late bool _fromAuthor;
+  bool _returningLeft = false;
+  AuthorDragPreview? _authorPreview;
+  bool _authorDragResume = false;
+  StageSwipe? _swipe;
+  int _swipeWork = -1;
+  int _swipeIndex = 0;
+  double _swipeDx = 0;
+  bool _backEdge = false;
 
-  void _authorDragStart(double startDx, double width, {double startDy = -1}) {
-    // 起手判定集中在 authorDragAllowed（来源 + 边缘 + 任务栏排除），
-    // 不在这里另写一套条件。判定通过才取消单击判定，避免吞掉正常点击。
-    final pad = MediaQuery.paddingOf(context);
-    final allowed = authorDragAllowed(
-      fromAuthor: _fromAuthor,
-      fullscreen: fs,
-      startDx: startDx,
-      startDy: startDy,
-      width: width,
-      screenHeight: MediaQuery.sizeOf(context).height,
-      taskbarHeight: _liveTaskbarHeight(pad),
-      taskbarVisible: ui,
-      edgeWidth: kAuthorDragEdge,
-    );
-    if (!allowed) return;
-    // 左滑起手后指针位移已超过单击阈值，不会再落到单击路径。
-    if (_authorDrag != null) return;
-    final name = '${_workAt(cur)['a'] ?? ''}';
-    if (name.isEmpty) return;
-    _authorDragDx = 0;
-    _authorDragClosing = false;
-    _authorDragResume = _pauseForRoute('user:author-drag');
-    final c = AuthorDragController();
-    final route = AuthorDragRoute(
-      drag: c,
-      builder: (_) => AuthorPage(name: name, libs: [_ownerLib(_workAt(cur))]),
-    );
-    _authorDrag = c;
-    Navigator.of(context).push(route).whenComplete(() {
-      final ac = _authorDrag;
-      _authorDrag = null;
-      ac?.dispose();
-      _returnFromRoute(_authorDragResume);
-    });
-  }
+  // 舞台作为 PageView 的祖先参加横轴竞争，进度条子控件先赢。
+  // 按下时定格图片位置，首个有效横移锁定方向，松手只提交一次。
+  Widget _stageGestures({
+    required Widget child,
+    required bool video,
+    required int index,
+    required int count,
+    required double width,
+  }) =>
+      GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragDown: (d) {
+          _swipeWork = cur;
+          _swipeIndex = index;
+          _backEdge = _mobileStageTap && d.localPosition.dx < 20;
+          _swipeDx = 0;
+          final blocked = _authorPreview != null ||
+              _picZoom.isZoomed ||
+              _pinching ||
+              pointers > 0 ||
+              _backSlide.isAnimating;
+          _swipe = blocked ? StageSwipe.none : null;
+        },
+        onHorizontalDragUpdate: (d) {
+          if (_swipeWork != cur || _pageSwiping || _scrubActive ||
+              _picZoom.isZoomed || _pinching || pointers > 1) {
+            _finishSwipe(0, cancelled: true);
+            return;
+          }
+          final dx = d.delta.dx;
+          if (dx == 0) return;
+          if (_swipe == null) {
+            _swipe = stageSwipe(
+              dx: dx,
+              video: video,
+              index: _swipeIndex,
+              count: count,
+              backEdge: _backEdge,
+              fromAuthor: _fromAuthor,
+            );
+            switch (_swipe!) {
+              case StageSwipe.author:
+                final work = _workAt(cur);
+                final name = authorNameOf(work);
+                if (name.isEmpty) {
+                  _swipe = StageSwipe.none;
+                  return;
+                }
+                _authorDragResume = _pauseForRoute('user:author-drag');
+                _authorPreview = AuthorDragPreview(
+                  context,
+                  AuthorPage(name: name, libs: [_ownerLib(work)]),
+                );
+              case StageSwipe.back:
+              case StageSwipe.returnToAuthor:
+                _returningLeft = _swipe == StageSwipe.returnToAuthor;
+              case StageSwipe.next:
+              case StageSwipe.previous:
+                stopAuto();
+              case StageSwipe.none:
+                return;
+            }
+          }
+          _swipeDx += dx;
+          if (_swipe == StageSwipe.back) {
+            _backSlide.value += dx / width;
+          } else if (_swipe == StageSwipe.returnToAuthor) {
+            _backSlide.value = AuthorDrag.progress(dx: -_swipeDx, width: width);
+          } else if (_swipe == StageSwipe.author) {
+            _authorPreview!.drag.progress =
+                AuthorDrag.progress(dx: -_swipeDx, width: width);
+          }
+        },
+        onHorizontalDragEnd: (d) => _finishSwipe(d.primaryVelocity ?? 0),
+        onHorizontalDragCancel: () => _finishSwipe(0, cancelled: true),
+        child: child,
+      );
 
-  void _authorDragUpdate(double dx, double width) {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    _authorDragDx += dx;
-    c.progress = AuthorDrag.progress(dx: _authorDragDx, width: width);
-  }
-
-  void _authorDragEnd(double velocity) {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    if (AuthorDrag.completes(progress: c.progress, velocity: velocity)) {
-      c.settleTo(1, opening: true);
-    } else {
-      _authorDragCancel();
+  Future<void> _finishSwipe(double velocity, {bool cancelled = false}) async {
+    final action = _swipe;
+    _swipe = StageSwipe.none;
+    final abort = cancelled || _swipeWork != cur || _pageSwiping;
+    switch (action) {
+      case StageSwipe.back:
+      case StageSwipe.returnToAuthor:
+        await _settleBack(velocity, cancelled: abort);
+      case StageSwipe.next:
+      case StageSwipe.previous:
+        final step = action == StageSwipe.next ? 1 : -1;
+        if (!abort && (-velocity * step > 100 || -_swipeDx * step >= 48)) {
+          setState(() => _setPicIndex(_swipeIndex + step));
+        }
+      case StageSwipe.author:
+        final preview = _authorPreview!;
+        final resume = _authorDragResume;
+        if (!abort && AuthorDrag.completes(
+            progress: preview.drag.progress, velocity: velocity)) {
+          _authorPreview = null;
+          await preview.open(context);
+        } else {
+          await preview.drag.settleTo(0, opening: false);
+          if (!mounted) return;
+          _authorPreview = null;
+          preview.cancel();
+        }
+        _returnFromRoute(resume);
+      case null:
+      case StageSwipe.none:
+        return;
     }
-  }
-
-  void _authorDragCancel() {
-    final c = _authorDrag;
-    if (c == null || _authorDragClosing) return;
-    _authorDragClosing = true;
-    c.settleTo(0, opening: false).then((_) {
-      if (!mounted) return;
-      final nav = Navigator.of(context);
-      final route = ModalRoute.of(context);
-      if (nav.canPop()) {
-        nav.pop();
-      } else if (route != null) {
-        nav.removeRoute(route);
-      }
-    });
   }
 
   /// 作者点击链路取证（0.9.144）。
@@ -15836,9 +15877,8 @@ class _PlayerPageState extends State<PlayerPage>
     _cancelVideoPrefetch();
     _videoPrefetch.dispose();
     _backSlide.dispose();
-    // M9：播放页退出时清掉未完成的作者页拖拽控制器
-    _authorDrag?.dispose();
-    _authorDrag = null;
+    _authorPreview?.cancel();
+    _authorPreview = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
     if (_requestedOrientation != null) {
       try {
@@ -17982,7 +18022,10 @@ class _PlayerPageState extends State<PlayerPage>
       child: AnimatedBuilder(
         animation: _backSlide,
         builder: (_, child) => Transform.translate(
-          offset: Offset(viewSize.width * _backSlide.value, 0),
+          offset: Offset(
+            viewSize.width * _backSlide.value * (_returningLeft ? -1 : 1),
+            0,
+          ),
           child: Opacity(opacity: 1 - .35 * _backSlide.value, child: child),
         ),
       child: Focus(
@@ -18012,6 +18055,7 @@ class _PlayerPageState extends State<PlayerPage>
             pointers++;
             _stagePointers[e.pointer] = e.localPosition;
             if (pointers == 2) {
+              _finishSwipe(0, cancelled: true);
               _twoFingerAt = DateTime.now();
               _twoFingerMoved = false;
               _twoFingerStarts
@@ -18111,7 +18155,12 @@ class _PlayerPageState extends State<PlayerPage>
                     }
                     return false;
                   },
-                  child: PageView.builder(
+                  child: _stageGestures(
+                    video: isV,
+                    index: idx,
+                    count: pics.length,
+                    width: viewSize.width,
+                    child: PageView.builder(
                     controller: pc,
                     pageSnapping: false,
                     // Windows 桌面端由 onWheel 统一翻页；关闭 PageView 自带滚动，
@@ -18181,17 +18230,6 @@ class _PlayerPageState extends State<PlayerPage>
                           // handler，点击被直接吞掉。opaque 让整块舞台都算命中。
                           behavior: HitTestBehavior.opaque,
                           onTapUp: (d) => onStageTap(d.localPosition),
-                          // M9：抖音式跟手拖拽——向左拖作者页随手指从右侧滑入，
-                          // 松手 ≥30% 屏宽或左向速度足够则进入，否则回弹。
-                          onHorizontalDragStart: (d) => _authorDragStart(
-                              d.globalPosition.dx,
-                              MediaQuery.sizeOf(context).width,
-                              startDy: d.globalPosition.dy),
-                          onHorizontalDragUpdate: (d) => _authorDragUpdate(
-                              d.delta.dx, MediaQuery.sizeOf(context).width),
-                          onHorizontalDragEnd: (d) =>
-                              _authorDragEnd(d.primaryVelocity ?? 0),
-                          onHorizontalDragCancel: _authorDragCancel,
                           // G2：2 倍速只在全屏保留；非全屏长按改为 §8 菜单
                           // （500ms / 位移 ≤12px，由舞台 Listener 统一判定，不暂停）。
                           onLongPressStart:
@@ -18294,19 +18332,6 @@ class _PlayerPageState extends State<PlayerPage>
                         // G11：图文区没有 2 倍速手势，长按同样弹出播放菜单
                         // G14：放大查看时禁用长按菜单，避免平移误触
                         onLongPress: _picZoom.isZoomed ? null : _showWorkMenu,
-                        onHorizontalDragEnd: (d) {
-                          // G14：放大后横向拖动是平移图片，不换图
-                          if (_picZoom.isZoomed) return;
-                          stopAuto();
-                          final v = d.primaryVelocity ?? 0;
-                          setState(() {
-                            if (v < -100) {
-                              _setPicIndex((idx + 1).clamp(0, pics.length - 1));
-                            } else if (v > 100) {
-                              _setPicIndex((idx - 1).clamp(0, pics.length - 1));
-                            }
-                          });
-                        },
                         child: Stack(fit: StackFit.expand, children: [
                           // G14：双指缩放 + 放大后单指拖动查看；单击恢复原大小
                           LayoutBuilder(builder: (_, cons) {
@@ -18394,6 +18419,7 @@ class _PlayerPageState extends State<PlayerPage>
                         ]),
                       );
                     },
+                    ),
                   ),
                 ),
               ),
@@ -18633,18 +18659,6 @@ class _PlayerPageState extends State<PlayerPage>
                 _PlayerTopNotice(text: _noticeText!, pad: pad),
               // P1b：评论半屏面板与长按菜单在舞台最顶层（覆盖任务栏），
               // 自带手势域，不与 PageView 竖向翻页抢手势。
-              if (_mobileStageTap)
-                Positioned(
-                  left: 0, top: 0, bottom: 0, width: 20,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onHorizontalDragStart: (_) => _backSlide.stop(),
-                    onHorizontalDragUpdate: (d) =>
-                        _backSlide.value += d.delta.dx / viewSize.width,
-                    onHorizontalDragEnd: (d) => _settleBack(d.primaryVelocity ?? 0),
-                    onHorizontalDragCancel: () => _settleBack(0, cancelled: true),
-                  ),
-                ),
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
             ]),
