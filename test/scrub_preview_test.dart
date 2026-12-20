@@ -46,6 +46,26 @@ void main() {
     expect(seen, [two, three]);
   });
 
+  testWidgets('单图预览显示序号且不遮挡舞台手势', (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Stack(children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => tapped = true,
+          ),
+        ),
+        const Center(
+          child: ScrubBubble(label: '1/1', preview: Icon(Icons.image)),
+        ),
+      ]),
+    ));
+    expect(find.text('1/1'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.byIcon(Icons.image)));
+    expect(tapped, isTrue);
+  });
+
   testWidgets('时间与画面共用进度值，浮层不拦截点击', (tester) async {
     final progress = ValueNotifier<double>(.2);
     addTearDown(progress.dispose);
