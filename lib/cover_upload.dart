@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter/widgets.dart' show State;
 
 import 'cover_admin.dart';
+import 'cover_history.dart';
 import 'error_text.dart';
 import 'toast.dart';
 import 'http_json.dart';
@@ -181,7 +182,10 @@ Future<CoverUploadResult> uploadCoverBytes({
         false,
         '${failureLine('上传', kNetworkAbnormalText)}，请检查连接后重试');
   }
-  return parseCoverUpload(r, unit: unitRel.isNotEmpty);
+  final result = parseCoverUpload(r, unit: unitRel.isNotEmpty);
+  if (!result.ok) return result;
+  return confirmUploadedCover(result, upload: Uri.parse(url),
+      headers: headers, libId: libId, unitRel: unitRel);
 }
 
 CoverUploadResult parseCoverUpload(http.Response r, {required bool unit}) {
@@ -196,4 +200,45 @@ CoverUploadResult parseCoverUpload(http.Response r, {required bool unit}) {
   }
   return CoverUploadResult(true, unit ? '单元库封面已更新' : '封面已更新',
       url: path);
+}
+
+/// 文件上传和当前指针是两种状态。只激活刚上传的版本，绝不猜测首条历史。
+Future<CoverUploadResult> confirmUploadedCover(CoverUploadResult result, {
+  required Uri upload,
+  required Map<String, String> headers,
+  required String libId,
+  String unitRel = '',
+  http.Client? client,
+}) async {
+  final scope = coverScopeBody(lib: libId, unitRel: unitRel);
+  final versions = upload.resolve('versions').replace(queryParameters: {
+    ...upload.queryParameters,
+    for (final e in scope.entries) e.key: e.value.toString(),
+  });
+  Future<CoverListResult> read() =>
+      fetchCoverVersions(url: versions, headers: headers, client: client);
+  final history = await read();
+  if (!history.ok) {
+    return CoverUploadResult(false, '图片已上传，无法核对当前封面：${history.message}');
+  }
+  final matches = history.versions.where((v) => v.url == result.url);
+  if (matches.isEmpty) {
+    return const CoverUploadResult(false, '图片已上传，但该库历史中没有对应封面版本');
+  }
+  final version = matches.first;
+  if (version.current) return result;
+  if (history.versions.any((v) => v.current && v.at > version.at)) {
+    return const CoverUploadResult(false, '该库已有更新的封面，本次未覆盖');
+  }
+  final selected = await restoreCoverVersion(
+    url: upload.resolve('restore').replace(queryParameters: upload.queryParameters),
+    headers: headers, libId: libId, unitRel: unitRel,
+    version: version.version, ext: version.ext, client: client,
+  );
+  if (!selected.ok) return CoverUploadResult(false, selected.message);
+  final updated = await read();
+  if (!updated.versions.any((v) => v.current && v.url == result.url)) {
+    return const CoverUploadResult(false, '已生成封面，但无法确认该库当前封面指针');
+  }
+  return result;
 }
