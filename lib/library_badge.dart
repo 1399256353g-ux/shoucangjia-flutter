@@ -34,7 +34,7 @@ import 'label_fallback.dart';
 import 'lib_id.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
-import 'unit_library.dart' show isMediaRootId;
+import 'unit_library.dart' show isMediaRootId, UnitBadgeRegistry;
 
 /// 词条种类：**四种**（媒体库 / 单元库 / 基础库 / 作者）。
 ///
@@ -239,6 +239,14 @@ class LibraryBadge {
     }
     _bump();
     await _saveSources();
+    if (src != BadgeColorSource.fixedCustom) {
+      if (basic) {
+        await saveBasic();
+      } else {
+        await save();
+        await saveTop();
+      }
+    }
   }
 
   /// 顶级单元库（SECRET）与无归属词条的固定灰色。
@@ -823,24 +831,8 @@ class LibraryBadge {
 
   /// 设置/清除顶级单元库颜色。清空即撤销该顶级单元库的向下继承。
   static Future<void> setTopColor(String topId, int? argb) async {
-    if (topId.isEmpty) return;
-    if (topColorFor(topId) == argb) return;
-    removeByLibId(topCustom, topId);
-    if (argb != null) {
-      // 写端只认自己的表，键取 [mediaRootKeyOf]（与读端同一个归一口）。
-      // 传入非媒体库根的 id（设置页曾这么传过）时写进 [custom]，
-      // 免得读端按归属判据读不到、界面「设了色不生效」。
-      final root = mediaRootKeyOf(topId);
-      if (root.isEmpty) {
-        // 历史调用方会传非媒体库根的 id；它不是「媒体库根」，就没有
-        // 顶级色可言——不写进另一张表（写进去只会被 [colorValueAt] 当成
-        // 这一层自己的颜色，界面上却显示在媒体库那一行）。
-        return;
-      }
-      topCustom[root] = argb;
-    }
-    _bump();
-    await saveTop();
+    if (!ownsTopTable(topId)) return;
+    await setColor(topId, argb);
   }
 
   static String encodeTop({Map<String, int>? source}) {
@@ -1091,7 +1083,8 @@ class LibraryBadge {
   /// 清除时把同一单元库的 `rel` / `node:rel` 两种键一起删掉。
   static Future<void> setColor(String libId, int? argb) async {
     if (libId.isEmpty) return;
-    if (customColorFor(libId) == argb) return;
+    if (customColorFor(libId) == argb &&
+        !(ownsTopTable(libId) && lookupByLibId(custom, libId) != null)) return;
     removeByLibId(custom, libId);
     // 媒体库根的色归 [topCustom]（与 [colorValueAt] 同一归属），其余写 [custom]；
     // 两张表都清一次，切来源时不留残留（[removeByLibId] 是空操作安全的）。
@@ -1106,6 +1099,7 @@ class LibraryBadge {
     }
     _bump();
     await save();
+    if (root.isNotEmpty) await saveTop();
   }
 
   static Future<void> saveEmoji() =>
@@ -1177,11 +1171,14 @@ class LibBadgeChip extends StatelessWidget {
   /// 两级词条会换行、压到头像上——不是字太长的问题，是**卡片放不下两行**。
   final double maxWidth;
 
+  final bool preview;
+
   const LibBadgeChip(
       {super.key,
       required this.label,
       required this.color,
       this.unitId = '',
+      this.preview = false,
       this.kind = LibEntryKind.unit,
       this.emoji,
 
@@ -1197,6 +1194,9 @@ class LibBadgeChip extends StatelessWidget {
   }
 
   Widget _paint() {
+    final color = kind == LibEntryKind.top && unitId.isNotEmpty && !preview
+        ? LibraryBadge.colorForUnit(unitId, order: UnitBadgeRegistry.order)
+        : this.color;
     final text = label.startsWith('+')
         ? label
         : () {

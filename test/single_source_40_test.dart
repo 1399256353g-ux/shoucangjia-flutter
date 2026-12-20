@@ -234,7 +234,7 @@ void main() {
       final main = _code('main.dart');
       expect(main.contains('sumSat(WorkPlaysStore.countsFor'), isFalse,
           reason: 'main 又自己算了一遍整库播放量');
-      expect(main.contains('topPlayedBasicOf'), isTrue,
+      expect(main.contains('unitCoverUrl(u,'), isTrue,
           reason: 'main 必须转发同一个判定');
       expect(_code('unit_library_view.dart').contains('topPlayedBasicOf'), isTrue);
     });

@@ -215,8 +215,7 @@ BasicLib? topPlayedBasicOf(UnitLibrary unit) {
   for (final b in unit.allBasics) {
     // 饱和求和：prefs 里一条写成 int 上限的记录会让 `max+max` 回绕成负数，
     // 该基础库被当成「没播过」——封面从「最高播放」退化成首张图。
-    final plays =
-        sumSat(WorkPlaysStore.countsFor(b.id).values.map((p) => p.count));
+    final plays = _basicPlays(b);
     if (plays > bestPlays) {
       bestPlays = plays;
       best = b;
@@ -278,8 +277,10 @@ String hostLabelOf(String serverBase) {
 String unitManualCoverUrl(UnitLibrary unit, {
   String Function(String path, String? libId)? route,
   bool ignoreSelf = false,
+  bool selfOnly = false,
 }) {
   final hit = unit.manualCoverSource(
+    selfOnly: selfOnly,
     localOf: (u) => ignoreSelf && identical(u, unit) ? '' : UnitCoverStore.rawOf(
         UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)),
   );
@@ -310,6 +311,7 @@ String unitCoverUrl(
   String Function(BasicLib basic, String thumb)? thumbUrlOf,
   String firstThumb = '',
   bool ignoreManual = false,
+  String Function(String path, String? libId)? route,
 }) {
   final preset = customUrl.trim();
   // 调用方已解析好的地址（自定义封面，鉴权/路由由调用方掌握）优先。
@@ -317,52 +319,59 @@ String unitCoverUrl(
   // 0.9.35：owner 手动设的单元库封面（服务端 `cover.u`）。
   // 解析（trim / 确认媒体路径 / 取库段）只有 `lib_cover.manualCoverUrl` 一处；
   // 本函数只负责拿所在连接拼绝对地址。
-  final manual = unitManualCoverUrl(unit, ignoreSelf: ignoreManual);
+  final key = UnitCoverStore.unitKey(unit.rel, serverId: unit.node.serverId);
+  final auto = ignoreManual || UnitCoverStore.isAuto(key);
+  final manual = unitManualCoverUrl(unit, ignoreSelf: auto, selfOnly: true,
+      route: route);
   if (manual.isNotEmpty) return manual;
-  final top = topPlayedInUnit(unit);
-  // owner 2026-12-08：「卡片封面改手动后，上级卡片如果正好自动取的是该改动
-  // 下级卡片的封面则不更新，还是原先的自动封面」。
-  //
-  // 自动链取的是下级基础库里的**作品缩略图**；下级改成手动封面后，那张
-  // `_cover/` 版本不在作品缩略图里，上级自然还显示旧图。历史里能看到新封面
-  // 是因为它已落盘，只是自动链没去查。
-  // 现在：自动链选中的那个基础库若有手动封面（本机意见优先，其次服务端
-  // `_cover/` 版本），上级就用它——正是「上级正好取的是那个下级」的情形。
-  final tb = top?.basic;
-  if (tb != null) {
-    final local = UnitCoverStore.rawOf(
-        UnitCoverStore.basicKey(tb.id, serverId: tb.serverId));
-    if (local != null) {
-      if (local.isNotEmpty) return local;
-    } else if (tb.coverVersion.trim().isNotEmpty) {
-      final url = basicCoverUrl(tb);
+  final owner = unit.coverLib;
+  String resolve(BasicLib b, String path) {
+    if (thumbUrlOf != null) return thumbUrlOf(b, path);
+    final base = b.serverBase.isEmpty ? unit.node.serverBase : b.serverBase;
+    return absoluteMediaUrl(base, lib: b.id, path: path);
+  }
+
+  final own = resolveUnitCover(unitRel: unit.rel,
+      version: auto ? '' : unit.node.coverVersion, ext: unit.node.coverExt);
+  if (own.path.isNotEmpty && owner != null) return resolve(owner, own.path);
+
+  for (final child in rankedCoverChildren(unit, _basicPlays)) {
+    if (child is UnitLibrary) {
+      final url = unitCoverUrl(child, thumbUrlOf: thumbUrlOf, route: route);
+      if (url.isNotEmpty) return url;
+    } else {
+      final b = child as BasicLib;
+      final local = UnitCoverStore.rawOf(
+          UnitCoverStore.basicKey(b.id, serverId: b.serverId));
+      if (local != null && local.isNotEmpty) return local;
+      final url = basicCoverUrl(b, ignoreCustom: local != null,
+          resolve: (path) => resolve(b, path));
       if (url.isNotEmpty) return url;
     }
   }
-  final hit = resolveUnitCover(
-    unitRel: unit.rel,
-    version: ignoreManual ? '' : unit.node.coverVersion,
-    ext: unit.node.coverExt,
-    // 爬虫封面：子树里第一个有 `cv` 的基础库。扫描本体在
-    // `UnitLibrary.firstCrawlerCover`（与 `main._unitCoverUrl` 同一处）。
-    crawlerThumb: unit.firstCrawlerCover,
-    bestThumb: top?.thumb ?? '',
-    // 首张作品封面始终作为「最后一级」传入：有播放记录但那张记录的缩略图
-    // 不可用（视频路径/空）时，仍能落到库内第一张作品的图上，而不是空白卡片。
-    firstThumb: firstThumb,
-  );
-  if (hit.path.isEmpty) return '';
-  final basics = unit.allBasics;
-  final basic = top?.basic ?? (basics.isEmpty ? null : basics.first);
-  if (basic == null) return '';
-  if (thumbUrlOf != null) return thumbUrlOf(basic, hit.path);
-  final base = basic.serverBase.trim().isNotEmpty
-      ? basic.serverBase
-      : unit.node.serverBase;
-  return absoluteMediaUrl(base, lib: basic.id, path: hit.path);
+  final alias = unitManualCoverUrl(unit, ignoreSelf: true, route: route);
+  if (alias.isNotEmpty) return alias;
+  return owner == null || firstThumb.isEmpty ? '' : resolve(owner, firstThumb);
 }
 
-/// 单元库卡片的鉴权头：媒体按基础库路由，用子树第一个基础库的连接。
+int _basicPlays(BasicLib b) =>
+    sumSat(WorkPlaysStore.countsFor(b.id).values.map((p) => p.count));
+
+/// 只比较直属下级。单元库按其子树累计，同分保留目录顺序。
+List<Object> rankedCoverChildren(UnitLibrary unit, int Function(BasicLib) plays) {
+  final rows = <({Object child, int count, int index})>[];
+  for (final child in unit.children) {
+    rows.add((child: child, count: sumSat(child.allBasics.map(plays)),
+        index: rows.length));
+  }
+  for (final b in unit.basics) {
+    rows.add((child: b, count: plays(b), index: rows.length));
+  }
+  rows.sort((a, b) => a.count == b.count
+      ? a.index.compareTo(b.index) : b.count.compareTo(a.count));
+  return [for (final row in rows) row.child];
+}
+
 Map<String, String> unitHeadersOf(
   UnitLibrary unit,
   Map<String, String> Function([String? lib])? headersOf,
@@ -379,10 +388,12 @@ Map<String, String> unitHeadersOf(
 ///  4. 服务端下发的首张作品封面 `fc`（[BasicLib.firstCover]）；
 ///  5. 空串 → 卡片回退默认图标。
 String basicCoverUrl(BasicLib basic,
-    {String preset = '', String firstThumb = '', bool ignoreCustom = false}) {
+    {String preset = '', String firstThumb = '', bool ignoreCustom = false,
+      String Function(String path)? resolve}) {
   final p = ignoreCustom ? '' : preset.trim();
   if (p.isNotEmpty) return p;
   if (!ignoreCustom && basic.coverUrl.isNotEmpty) {
+    if (resolve != null) return resolve(basic.coverUrl);
     return absoluteMediaUrl(basic.serverBase, lib: basic.id, path: basic.coverUrl);
   }
   final top = topPlayed(WorkPlaysStore.countsFor(basic.id));
@@ -399,6 +410,7 @@ String basicCoverUrl(BasicLib basic,
     firstThumb: fb,
   );
   if (hit.path.isEmpty) return '';
+  if (resolve != null) return resolve(hit.path);
   return absoluteMediaUrl(basic.serverBase, lib: basic.id, path: hit.path);
 }
 
@@ -558,7 +570,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
       // 会先把**每一张**卡片的封面链跑一遍（几百个基础库 = 几百次
       // `basicCoverUrl`），再只用前 8 张的结果。
       items: units.map((u) => (
-            cover: widget.unitCoverOf?.call(u) ?? '',
+            cover: widget.topCoverOf?.call(u) ?? '',
             headers: unitHeadersOf(u, widget.headersOf),
           )),
     );
@@ -636,19 +648,13 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
                 final coverLib = u.coverLib?.id ?? '';
                 // P3：首页卡片＝顶级单元库卡片。只用 owner 设过的封面，
                 // 未设则用该顶级单元库的词条色块占位，不再拿作品图冒充库封面。
-                // 顶级卡片色块：与设置页/词条同一条链（colorForUnit 已内含
-                // 顶级自定义色）。这里再写 `topColorFor(...) ??` 是第二处口径，
-                // 顶级选「自动分配」时会继续拿到残留 topCustom 旧色。
-                final tint = LibraryBadge.colorForUnit(u.id,
-                    order: UnitBadgeRegistry.order);
                 return UnitLibraryCard(
                   unit: u,
                   topCard: true,
-                  fallbackTint: tint,
                   online: widget.statusOf?.call(u),
                   coverUrl:
-                      (widget.topCoverOf ?? widget.unitCoverOf)?.call(u) ?? '',
-                  coverUrlOf: widget.topCoverOf ?? widget.unitCoverOf,
+                      widget.topCoverOf?.call(u) ?? '',
+                  coverUrlOf: widget.topCoverOf,
                   headers: unitHeadersOf(u, widget.headersOf),
                   starred: liveStars.contains(u.id),
                   onToggleStar: () => widget.onToggleUnitStar(u),
@@ -807,7 +813,7 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
       items: units.map((u) => (
             // 顶级卡与主页同一条封面链（见 [topCoverOf]）。
             cover: (u.rel.trim().isEmpty
-                    ? (widget.topCoverOf ?? widget.unitCoverOf)
+                    ? widget.topCoverOf
                     : widget.unitCoverOf)
                     ?.call(u) ??
                 '',
@@ -856,15 +862,11 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
                     // 否则星标页会走通用自动封面，两处图不一样（第 28 条）。
                     final isTop = u.rel.trim().isEmpty;
                     final coverOf = isTop
-                        ? (widget.topCoverOf ?? widget.unitCoverOf)
+                        ? widget.topCoverOf
                         : widget.unitCoverOf;
                     return UnitLibraryCard(
                       unit: u,
                       topCard: isTop,
-                      fallbackTint: isTop
-                          ? LibraryBadge.colorForUnit(u.id,
-                              order: UnitBadgeRegistry.order)
-                          : null,
                       coverUrl: coverOf?.call(u) ?? '',
                       coverUrlOf: coverOf,
                       headers: unitHeadersOf(u, widget.headersOf),
@@ -930,11 +932,8 @@ class UnitLibraryCard extends StatefulWidget {
   final CoverMenuActions? coverMenu;
 
   /// P3：首页顶级单元库卡片。为 true 时**不使用自动封面**，
-  /// 未设置封面就用词条色块占位（[fallbackTint]），避免首页拿作品图充当库封面。
+  /// 未设置封面就用词条色块占位，避免首页拿作品图充当库封面。
   final bool topCard;
-
-  /// 无封面时的占位底色（顶级单元库＝词条色）；为空则回退通用灰。
-  final int? fallbackTint;
 
   /// 连接状态（三态）：`null` 不画圆点，`true` 绿点，`false` 红点。
   final bool? online;
@@ -956,7 +955,6 @@ class UnitLibraryCard extends StatefulWidget {
     this.onSetCover,
     this.coverMenu,
     this.topCard = false,
-    this.fallbackTint,
     this.online,
     this.onQuickRefresh,
   });
@@ -1027,7 +1025,13 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
   Widget build(BuildContext context) =>
       // 0.9.55：每张卡片单独一层重绘边界——网格滚动、悬停涟漪、
       // 播放次数变化（WorkPlaysStore）只重绘当前卡片，不带动整块网格。
-      RepaintBoundary(child: _buildCard(context));
+      RepaintBoundary(
+        child: widget.topCard
+            ? ValueListenableBuilder<int>(
+                valueListenable: LibraryBadge.revision,
+                builder: (_, __, ___) => _buildCard(context))
+            : _buildCard(context),
+      );
 
   /// P3：顶级单元库词条色块（无文字，避免与标题重复）。
   ///
@@ -1101,7 +1105,9 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
                     url: _coverUrlNow(),
                     headers: widget.headers,
                     fallbackIcon: Icons.folder_copy_outlined,
-                    tint: widget.topCard ? widget.fallbackTint : null,
+                    tint: widget.topCard
+                        ? LibraryBadge.colorForUnit(unit.id, order: UnitBadgeRegistry.order)
+                        : null,
                     libId: unit.coverLib?.id ?? '',
                   ),
                 ),
@@ -1247,13 +1253,9 @@ class _UnitCoverFill extends StatelessWidget {
       key: t == null ? null : const ValueKey('unit-cover-tint'),
       color: t == null
           ? scheme.surfaceContainerHighest
-          : Color(t).withValues(alpha: 0.55),
+          : Color(t),
       alignment: Alignment.center,
-      child: Icon(fallbackIcon,
-          size: 34,
-          color: t == null
-              ? scheme.primary
-              : colorFromArgb(LibraryBadge.textColorOn(t)).withValues(alpha: 0.75)),
+      child: t == null ? Icon(fallbackIcon, size: 34, color: scheme.primary) : null,
     );
     if (url.isEmpty) return fallback;
     // 登记「URL → 库」，刷新该库时才能精确删掉它的封面缓存。

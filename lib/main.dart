@@ -3514,6 +3514,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 LibBadgeChip(
+                    preview: true,
                     label: name,
                     color: current,
                     // 后缀只在**这一层真正设过**时才回传自己：`emojiFor` 会
@@ -6588,12 +6589,6 @@ class _LibraryPageState extends State<LibraryPage> {
     return withCoverRev(cfg.mediaUrl(hit.path, lib: b.id));
   }
 
-  /// 0.9.9 自动生成规则：单元库取整棵子树里本机播放量最高的基础库。
-  /// 判定只有 `unit_library_view.topPlayedBasicOf` 一处（与单元库页卡片同一个
-  /// 答案）：此前本函数用「整库次数之和」、卡片那边用「单条作品最大次数」，
-  /// 同一个单元库在两个页面会给出不同的「最高播放基础库」。
-  BasicLib? _topPlayedBasic(UnitLibrary u) => topPlayedBasicOf(u);
-
   Uri _u(String path, [String? lib, String? atBase]) {
     // 第十四批：拼接规则统一在 api_url（补协议、去尾斜杠、path 带 `?` 用 `&`）。
     return Uri.parse(
@@ -7048,10 +7043,6 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// G：单元库子树里第一个非空的 `fc`（第一张作品封面）。
-  /// 「第一个非空」只有 `UnitLibrary.firstWorkCover` 一处实现。
-  ({String lib, String path})? _firstFcOfUnit(UnitLibrary u) => u.firstWorkCover;
-
   /// P3：顶级单元库卡片的连接状态。只按节点自带的连接标识查当前连接表，
   /// 不看任何目录名文本；查不到就不显示（不猜）。
   ///
@@ -7085,12 +7076,7 @@ class _LibraryPageState extends State<LibraryPage> {
       version: u.node.coverVersion,
       ext: u.node.coverExt,
     );
-    if (hit.path.isEmpty) {
-      // 根卡上传时 unitRel 为空，服务端写入承载基础库的手动指针。
-      final b = u.coverLib;
-      if (b == null || (b.coverUrl.isEmpty && b.coverVersion.isEmpty)) return '';
-      return _basicCoverUrl(b);
-    }
+    if (hit.path.isEmpty) return '';
     return withCoverRev(cfg.mediaUrl(hit.path, lib: u.coverLib?.id));
   }
 
@@ -7099,50 +7085,9 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
     u = _latestUnits[UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)] ?? u;
-    final manual = withCoverRev(unitManualCoverUrl(u,
-        route: (path, libId) => cfg.mediaUrl(path, lib: libId)));
-    if (manual.isNotEmpty) return manual;
-    // owner 2026-11-21：单元库以前只传 firstThumb（服务端 `fc`，常指向视频），
-    // 从没把「爬虫封面 cv」传进来 —— 而 cv 才是真正有图片的那条链路。
-    // 这就是单元库卡片长期灰着的原因。
-    // 爬虫封面：整棵子树里第一个非空 `cv`，扫描本体在 `UnitLibrary.firstCrawlerCover`
-    // （`unit_library_view.unitCoverUrl` 走同一个属性）。
-    final top = _topPlayedBasic(u);
-    // 单元库的 `_cover/` 在节点目录下（`resolveUnitCover` 包住 rel 语义）；
-    // 旧写法自己传 `rel: u.rel` 并在注释里解释“哪个入口用 rel”，
-    // 与 `basicCoverUrl` 的 `rel: ''` 只靠注释区分。
-    final hit = resolveUnitCover(
-      unitRel: u.rel,
-      version: u.node.coverVersion,
-      ext: u.node.coverExt,
-      crawlerThumb: u.firstCrawlerCover,
-      firstThumb: _firstFcOfUnit(u)?.path ?? '',
-    );
-    if (hit.path.isNotEmpty) {
-      // 子树第一张作品封面按所属基础库路由；自定义 `_cover/` 保持原解析。
-      final custom = hit.source == CoverSource.custom;
-      final fc = _firstFcOfUnit(u);
-      return withCoverRev(custom
-          ? cfg.mediaUrl(hit.path)
-          : cfg.mediaUrl(hit.path,
-              lib: fc != null && hit.path == fc.path ? fc.lib : null));
-    }
-    // 自动生成：整棵子树里本机播放量最高的基础库，走该基础库完整封面链
-    // （手动 > 爬虫 > 自动），并按基础库所属连接解析媒体地址。
-    if (top != null) {
-      final fallback = _basicCoverUrl(top);
-      if (fallback.isNotEmpty) return fallback;
-    }
-    // 新设备/没播放记录时 `_topPlayedBasic` 会给出一个空封面；
-    // 继续在子树里找第一个真的有封面的基础库（自定义/爬虫/作品图），
-    // 否则单元库卡片会一直是默认图标。
-    for (final b in u.allBasics) {
-      if (identical(b, top)) continue;
-      final fallback = _basicCoverUrl(b);
-      if (fallback.isNotEmpty) return fallback;
-    }
-    CrashLog.instance.record('cover-unit rel=${u.rel} EMPTY', kind: 'cover');
-    return '';
+    return withCoverRev(unitCoverUrl(u,
+        route: (path, id) => cfg.mediaUrl(path, lib: id),
+        thumbUrlOf: (b, path) => cfg.mediaUrl(path, lib: b.id)));
   }
 
   void _openStars() {

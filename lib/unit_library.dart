@@ -203,10 +203,12 @@ class UnitLibrary {
   /// 路径和所属连接必须在同一次树遍历中选定。普通目录继承所属节点的连接。
   ({UnitLibrary owner, String path, bool local})? manualCoverSource({
     String? Function(UnitLibrary unit)? localOf,
+    bool selfOnly = false,
   }) {
     final local = localOf?.call(this);
     final own = (local ?? node.coverUrl).trim();
     if (own.isNotEmpty) return (owner: this, path: own, local: local != null);
+    if (selfOnly) return null;
     for (final child in children) {
       final hit = child.manualCoverSource(localOf: localOf);
       if (hit != null) return hit;
