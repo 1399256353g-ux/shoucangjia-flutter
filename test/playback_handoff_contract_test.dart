@@ -33,7 +33,10 @@ void main() {
 
   test('旧槽位停靠结束后先确认打开序号，再提交媒体身份', () {
     final park = source.indexOf('await old.player.pause();');
-    expect(park, greaterThanOrEqualTo(0));
+    final mute = source.indexOf('await old.player.setVolume(0);');
+    final swap = source.indexOf('_slotActive = _slots.indexOf(target);');
+    expect(mute, inInclusiveRange(0, park - 1));
+    expect(swap, greaterThan(park));
     final commit = source.indexOf('_mediaToken = my;', park);
     expect(commit, greaterThan(park));
     expect(source.substring(park, commit), contains('if (my != _openToken) return;'));

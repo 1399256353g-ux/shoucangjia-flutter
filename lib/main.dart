@@ -12312,6 +12312,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 记住播放器比例；与已有值相差 <2% 时不覆盖，避免来回抖动。
   void _rememberPlayerAspect(dynamic w, double a) {
     if (a <= 0 || !a.isFinite) return;
+    _syncPortraitVideo(a);
     final key = _workKeyFor(w);
     final old = _playerAspectByWork[key];
     if (old != null && old > 0 && (old - a).abs() / old < 0.02) return;
@@ -12369,6 +12370,7 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _noticeTimer;
   int _noticeSeq = 0;
   // M2：是否由播放页主动锁定过屏幕方向（退出时需恢复系统默认）。
+  bool _portraitVideo = false;
   ScreenMode? _requestedOrientation;
   ScreenMode? _lastViewMode;
   bool dragging = false;
@@ -13935,7 +13937,10 @@ class _PlayerPageState extends State<PlayerPage>
     _cancelVideoPrefetch();
     // J5：切到其他作品时回到第一集
     if (i != cur) _chapter = 0;
+    _fadeTimer?.cancel();
+    _fadeGen++;
     final w = _workAt(i);
+    _syncPortraitVideo(w['t'] == 'v' ? _videoAspectFor(w) : null);
     final wl = _libFor(w);
     _ensureMetaFor(wl);
     // G20：单条作品数据异常时不再调用播放器（避免未捕获异常卡死整页），
@@ -13968,6 +13973,10 @@ class _PlayerPageState extends State<PlayerPage>
         dur = Duration.zero;
       });
       try {
+        final outgoing = player;
+        final generation = _openToken;
+        await outgoing.setVolume(0);
+        if (generation != _openToken) return;
         await player.stop();
       } catch (_) {}
       return;
@@ -14038,34 +14047,29 @@ class _PlayerPageState extends State<PlayerPage>
       final old = _active;
       final parkOld = _canParkMedia(_workAt(fromIndex));
       final target = cachedSlot;
-      _slotActive = _slots.indexOf(target);
-      // 活动条也登记进账本：池计划只看账本判断常驻，活动槽位不入账就会
-      // 被当成空槽，预载可能往它上面 open（或把它算成不存在）。
-      _markSlotResident(target.sid, i, key);
-      // 预缓冲槽位已解出首帧：把已有的视频参数同步过来（见 _seedVideoParams）。
-      _bindPlayer(seedVideoParams: true);
-      // 旧活动槽位不再 stop()：stop 会卸载媒体，它立刻变成池外空槽，下一轮
-      // 预载又得为同一条重新 open（每次切条多一个解码器 + 一次 open，回滑的
-      // 「秒开」只能等下一次预载）。改为停靠：暂停 + 静音，媒体留在解码器里，
-      // 账本按它自己的序号/键登记，回滑直接命中。释放仍走 _releaseSlots()。
       if (!identical(old, target)) {
-        // 不按 cur 推断旧槽位内容，未完成的冷开没有有效登记。
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
+          await old.player.setVolume(0);
+          if (my != _openToken) return;
           await old.player.pause();
-          if (mounted && my == _openToken && !identical(old, _active)) {
-            await old.player.setVolume(0);
-            if (Platform.isIOS && mounted && my == _openToken && !identical(old, _active)) {
-              if (parkOld) {
-                await old.selectAudio(false);
-              } else {
-                await old.player.stop();
-              }
+          if (my != _openToken) return;
+          if (Platform.isIOS) {
+            if (parkOld) {
+              await old.selectAudio(false);
+            } else {
+              await old.player.stop();
             }
           }
-        } catch (_) {}
+        } catch (error) {
+          if (my == _openToken) _showFailure(classifyPlaybackError(error));
+          return;
+        }
       }
       if (my != _openToken) return;
+      _slotActive = _slots.indexOf(target);
+      _markSlotResident(target.sid, i, key);
+      _bindPlayer(seedVideoParams: true);
       if (Platform.isIOS) {
         try {
           await target.selectAudio(true);
@@ -14089,6 +14093,8 @@ class _PlayerPageState extends State<PlayerPage>
       PauseTrace.mark('open:stop-current');
       _preloadCache.removeSlot(_active.sid);
       try {
+        await player.setVolume(0);
+        if (my != _openToken) return;
         await player.stop();
       } catch (_) {}
     }
@@ -14673,9 +14679,6 @@ class _PlayerPageState extends State<PlayerPage>
     if (_commentVisible) {
       _commentVisible = false;
       _commentFraction = kCommentPanelClosedFraction;
-      try {
-        player.setVolume(volume);
-      } catch (_) {}
     }
     // P2：即使面板正在上滑动画中也立即收起，不带进下一条。
     _commentAnim.stop();
@@ -15193,6 +15196,17 @@ class _PlayerPageState extends State<PlayerPage>
         _requestedOrientation ?? screenModeOf(View.of(context).physicalSize));
     await _requestOrientation(target);
     if (mounted) showUi();
+  }
+
+  // A manual orientation request owns the policy until the page closes.
+  void _syncPortraitVideo(double? aspect) {
+    if (!_mobileStageTap || _requestedOrientation != null) return;
+    final portrait = aspect != null && aspect > 0 && aspect < 1;
+    if (portrait == _portraitVideo) return;
+    _portraitVideo = portrait;
+    unawaited(SystemChrome.setPreferredOrientations(portrait
+        ? orientationsFor(ScreenMode.portrait)
+        : DeviceOrientation.values));
   }
 
   Future<void> _requestOrientation(ScreenMode target) async {
@@ -15921,7 +15935,7 @@ class _PlayerPageState extends State<PlayerPage>
     _authorPreview?.cancel();
     _authorPreview = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
-    if (_requestedOrientation != null) {
+    if (_requestedOrientation != null || _portraitVideo) {
       try {
         SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       } catch (_) {}
@@ -18707,6 +18721,7 @@ class _PlayerPageState extends State<PlayerPage>
             ]),
           ),
               ),
+              ),
               if (!_draggingProgress && (_locked || ui))
                 Positioned(
                   right: pad.right + 8,
@@ -18727,7 +18742,6 @@ class _PlayerPageState extends State<PlayerPage>
                 ),
             ]),
         ),
-      ),
       ),
       ),
     );
