@@ -10,7 +10,7 @@ import 'cover_admin.dart';
 import 'error_text.dart';
 import 'toast.dart';
 import 'http_json.dart';
-import 'media_path.dart';
+import 'lib_cover.dart' show coverUrlOf;
 import 'api_timeout.dart';
 
 /// C2：库卡片「本地选图上传封面」的结果。
@@ -181,20 +181,19 @@ Future<CoverUploadResult> uploadCoverBytes({
         false,
         '${failureLine('上传', kNetworkAbnormalText)}，请检查连接后重试');
   }
-  if (r.statusCode != 200) {
-    // 状态码文案的归类只有一个出口（与作者头像/封面历史同源）：
-    // 此前这里手拼 `HTTP n`，同一个 413 在封面上传显示「HTTP 413」、
-    // 在头像上传显示「图片过大」。
-    final msg = apiFailureText(r.statusCode, jsonObjectOrEmpty(r),
-        requireOk: false, statusText: coverErrorText);
-    return CoverUploadResult(false, failureLine('上传', msg!));
+  return parseCoverUpload(r, unit: unitRel.isNotEmpty);
+}
+
+CoverUploadResult parseCoverUpload(http.Response r, {required bool unit}) {
+  final data = jsonObjectOrEmpty(r);
+  final error = apiFailureText(r.statusCode, data,
+      requireOk: false, statusText: coverErrorText);
+  if (error != null) return CoverUploadResult(false, failureLine('上传', error));
+  final nested = coverUrlOf(data['cover']);
+  final path = nested.isEmpty ? coverUrlOf(data) : nested;
+  if (path.isEmpty) {
+    return const CoverUploadResult(false, '服务端未返回有效封面地址，无法确认保存');
   }
-  var coverPath = '';
-  try {
-    final j = jsonOf(r);
-    if (j is Map) coverPath = '${j['u'] ?? ''}'.trim();
-  } catch (_) {}
-  return CoverUploadResult(
-      true, unitRel.isEmpty ? '封面已更新' : '单元库封面已更新',
-      url: isMediaPath(coverPath) ? coverPath : '');
+  return CoverUploadResult(true, unit ? '单元库封面已更新' : '封面已更新',
+      url: path);
 }

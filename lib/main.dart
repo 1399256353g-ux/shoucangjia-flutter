@@ -16613,84 +16613,82 @@ class _PlayerPageState extends State<PlayerPage>
     showUi();
   }
 
-  /// 封面请求：视频带当前播放位置（秒）由服务端截帧；图文/单图带当前图序号。
-  CoverRequest _coverRequestFor(Map<String, dynamic> w, CoverScope scope) {
-    final isv = w['t'] == 'v';
-    return CoverRequest.set(
-      lib: _ownerLib(w),
-      work: '${w['id'] ?? ''}',
-      scope: scope,
-      at: isv ? pos.inMilliseconds / 1000.0 : null,
-      index: isv ? null : img,
-    );
-  }
-
-  /// 打开固定比例截取框，确认后按选框提交封面（owner 2026-11-21 要求）。
-  ///
-  /// 预览图就是「即将被截取的那一帧」——视频取播放器当前帧
-  /// （`player.screenshot`），图文取当前这张图；都拿不到时退回海报封面
-  /// （与视频同帧比例）。拿不到任何预览就直接按整帧提交（旧行为）。
-  /// 比例常量与库卡片共用 [kLibraryCoverAspect]，入库后 `BoxFit.cover`
-  /// 刚好铺满，不会再被裁一次。
+  /// 预览和上传共用同一帧，避免服务端按时间二次取帧。
   Future<void> _cropAndApplyCover(dynamic w0, CoverScope scope) async {
     final w = w0 as Map<String, dynamic>;
-    // `at` / `index` 在打开截取框这一刻定格，选框期间播放位置前进也不影响。
-    final base = _coverRequestFor(w, scope);
-    final lib = _libFor(w);
-    final isv = w['t'] == 'v';
-    ImageProvider? preview;
-    if (isv) {
-      try {
-        final bytes = await player.screenshot();
-        if (bytes != null && bytes.isNotEmpty) preview = MemoryImage(bytes);
-      } catch (_) {}
-    } else {
-      final paths = workMediaPaths(w);
-      if (img >= 0 && img < paths.length && paths[img].isNotEmpty) {
-        preview = CachedNetworkImageProvider(
-          cfg.mediaUrl(paths[img], lib: lib),
-          headers: cfg.headersFor(lib),
-          cacheManager: DiziCache.manager,
-        );
-      }
-    }
-    // 0.9.293：裁切预览与海报同源（同一张图、同一解码宽度），
-    // 因此点「裁切封面」时那张大图通常已解码完成，预览不空等。
-    final posterImg = PlayerImage(
-      cover: _posterCoverUrl(w),
-      lib: lib,
-      headers: cfg.headersFor(lib),
-      decodeWidth: _posterDecodeWidth(context),
-    );
-    preview ??= posterImg.isEmpty
-        ? null
-        : posterImg.provider(cacheManager: DiziCache.manager);
-    if (!mounted) return;
-    if (preview == null) {
-      await _applyCover(base);
+    final lib = _ownerLib(w);
+    final current = _workAt(cur);
+    if (lib.isEmpty || lib != _ownerLib(current) || w['id'] != current['id']) {
+      _toast('当前作品已变化或缺少所属库，请重新选择');
       return;
     }
     final resume = _pauseForRoute('user:cover-crop');
-    final res = await Navigator.of(context).push<CoverCropResult>(
-      MaterialPageRoute(builder: (_) => CoverCropPage(image: preview!)),
-    ).whenComplete(() => _returnFromRoute(resume));
-    if (res == null || !mounted) return;
-    await _applyCover(CoverRequest.set(
-      lib: base.lib,
-      work: base.work,
-      scope: base.scope,
-      at: base.at,
-      index: base.index,
-      rect: res.rect,
-    ));
+    Uint8List? png;
+    try {
+      final ImageProvider preview;
+      if (w['t'] == 'v') {
+        final bytes = await player.screenshot();
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          _toast('播放器没有返回画面，请在视频显示后截图');
+          return;
+        }
+        preview = MemoryImage(bytes);
+      } else {
+        final paths = workMediaPaths(w);
+        if (img < 0 || img >= paths.length || paths[img].isEmpty) {
+          _toast('当前图片地址无效');
+          return;
+        }
+        final source = _libFor(w);
+        preview = CachedNetworkImageProvider(
+          cfg.mediaUrl(paths[img], lib: source),
+          headers: cfg.headersFor(source),
+          cacheManager: DiziCache.manager,
+        );
+      }
+      if (!mounted) return;
+      png = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(builder: (_) => CoverCropPage(image: preview)),
+      );
+    } catch (_) {
+      if (mounted) _toast('无法截取当前画面，请检查播放状态');
+      return;
+    } finally {
+      if (mounted) _returnFromRoute(resume);
+    }
+    if (png == null || !mounted) return;
+    try {
+      final sid = cfg.serverIdFor(lib);
+      String rel = '';
+      if (scope == CoverScope.unit) {
+        final meta = await LibMeta.load(lib);
+        final id = meta.unitOfBasic(lib);
+        rel = meta.units.firstWhere((u) => u.id == id).rel;
+        if (rel.trim().isEmpty) throw StateError('unit');
+      }
+      final result = await uploadCoverBytes(
+        bytes: png,
+        url: cfg.u('/api/cover/upload', lib: lib).toString(),
+        headers: cfg.headersFor(lib),
+        libId: lib,
+        unitRel: rel,
+      );
+      if (result.ok) {
+        DiziCache.evictLib(lib);
+        LibMeta.invalidate(lib);
+        coverRevision.value++;
+        UnitCoverStore.set(scope == CoverScope.basic
+            ? UnitCoverStore.basicKey(lib, serverId: sid)
+            : UnitCoverStore.unitKey(rel, serverId: sid),
+            withCoverRev(cfg.mediaUrl(result.url, lib: lib)));
+      }
+      if (mounted) _toast(result.message);
+    } catch (_) {
+      if (mounted) _toast('无法确定封面所属库，请刷新媒体库后重试');
+    }
   }
 
-  /// 可见的封面入口：**全 App 唯一的封面菜单**（基础库 / 单元库四项）。
-  ///
-  /// 0.9.191（owner 2026-11-24）：以前长按信息区菜单里另有两条封面项
-  /// （设/清基础库封面），与封面按钮里的面板说法不一、重叠两套；
-  /// 现在长按菜单只留一个「封面…」入口，四项全部收起在
-  /// [ _openCoverSheet ] 里，任何入口弹出的都是同一份菜单。
   void _openCoverSheet() {
     final w = _workAt(cur);
     final lib = _ownerLib(w);

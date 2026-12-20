@@ -1,25 +1,13 @@
-/// 封面截取框页面：固定宽高比（库卡片比例）、可拖动/缩放，
-/// 确认后返回归一化 `[x, y, w, h]`（0..1）。
-///
-/// 结构性做法（无兜底）：
-///  - 预览图直接就是「即将被截取的那一帧」——视频用播放器当前帧截图，
-///    图文用当前这张图；因此选框里看到什么，服务端 ffmpeg `crop` 就出什么；
-///  - 比例常量和卡片共用 [kLibraryCoverAspect]，入库后卡片 `BoxFit.cover`
-///    刚好铺满、不会再被裁一次；
-///  - 几何全在 [CoverCropBox] 纯函数里，页面只负责把指针增量喂进去。
+/// 将用户确认的预览图选区直接编码为封面。
 library;
 
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import 'cover_crop.dart';
-
-/// 确认结果：`rect` 为 null 表示「整帧使用」。
-class CoverCropResult {
-  final List<double>? rect;
-  const CoverCropResult(this.rect);
-}
 
 class CoverCropPage extends StatefulWidget {
   /// 预览图（视频当前帧 / 图文当前图 / 封面兜底）。
@@ -55,6 +43,7 @@ class _CoverCropPageState extends State<CoverCropPage> {
     _listener = ImageStreamListener(
       (info, _) {
         if (!mounted) return;
+        _image?.dispose();
         setState(() => _image = info.image);
       },
       onError: (e, _) {
@@ -69,6 +58,7 @@ class _CoverCropPageState extends State<CoverCropPage> {
     if (_stream != null && _listener != null) {
       _stream!.removeListener(_listener!);
     }
+    _image?.dispose();
     super.dispose();
   }
 
@@ -88,12 +78,47 @@ class _CoverCropPageState extends State<CoverCropPage> {
         .resized(corner, delta, display));
   }
 
-  void _confirm() {
-    final display = _displaySize;
-    final box = _box;
-    Navigator.of(context).pop(
-      CoverCropResult(box == null ? null : box.normalized(display)),
-    );
+  bool _encoding = false;
+
+  Future<void> _confirm({bool whole = false}) async {
+    final image = _image;
+    if (image == null || _encoding) return;
+    final size = Size(image.width.toDouble(), image.height.toDouble());
+    final crop = whole ? null : _box?.normalized(_displaySize);
+    if (!whole && crop == null) return;
+    final src = crop == null
+        ? Offset.zero & size
+        : Rect.fromLTWH(crop[0] * size.width, crop[1] * size.height,
+            crop[2] * size.width, crop[3] * size.height);
+    final scale = math.min(1.0, 1536 / src.longestSide);
+    final width = math.max(1, (src.width * scale).round());
+    final height = math.max(1, (src.height * scale).round());
+    setState(() => _encoding = true);
+    try {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawImageRect(image, src,
+          Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+          Paint()..filterQuality = FilterQuality.high);
+      final picture = recorder.endRecording();
+      final frame = picture.toImageSync(width, height);
+      picture.dispose();
+      ByteData? data;
+      try {
+        data = await frame.toByteData(format: ui.ImageByteFormat.png);
+      } finally {
+        frame.dispose();
+      }
+      if (data == null) throw StateError('PNG');
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(data.buffer.asUint8List(
+            data.offsetInBytes, data.lengthInBytes));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _encoding = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('封面编码失败，请重新选择画面')));
+    }
   }
 
   @override
@@ -107,15 +132,14 @@ class _CoverCropPageState extends State<CoverCropPage> {
         title: Text(widget.title),
         actions: [
           TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(const CoverCropResult(null)),
+            onPressed: img == null || _encoding ? null : () => _confirm(whole: true),
             child: const Text('整帧使用'),
           ),
         ],
       ),
       body: _error != null
           ? const Center(
-              child: Text('预览图加载失败，可直接「整帧使用」',
+              child: Text('画面解码失败，请返回重新截图或选图',
                   style: TextStyle(color: Colors.white70)))
           : img == null
               ? const Center(
@@ -197,7 +221,7 @@ class _CoverCropPageState extends State<CoverCropPage> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: FilledButton(
-                              onPressed: _confirm,
+                              onPressed: _encoding ? null : () => _confirm(),
                               child: const Text('按此框设置'),
                             ),
                           ),
