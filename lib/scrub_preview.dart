@@ -124,6 +124,9 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
         decoder = player.platform as NativePlayer;
         _decoder = decoder;
         // No texture, audio device or disk cache. Scale before JPEG encoding.
+        // NativePlayer defaults to vid=no until a VideoController attaches.
+        // This offscreen player has no controller.
+        await decoder.setProperty('vid', 'auto');
         await decoder.setProperty('aid', 'no');
         await decoder.setProperty('cache-on-disk', 'no');
         await decoder.setProperty('vf', 'scale=256:-2');

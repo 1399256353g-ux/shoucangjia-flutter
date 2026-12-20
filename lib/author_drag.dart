@@ -84,7 +84,7 @@ StageSwipe stageSwipe({
   if (dx > 0 && backEdge) return StageSwipe.back;
   if (!video && (index < 0 || index >= count)) return StageSwipe.none;
   if (dx > 0) {
-    return !video && index > 0 ? StageSwipe.previous : StageSwipe.none;
+    return !video && index > 0 ? StageSwipe.previous : StageSwipe.back;
   }
   if (!video && index < count - 1) return StageSwipe.next;
   return fromAuthor ? StageSwipe.returnToAuthor : StageSwipe.author;

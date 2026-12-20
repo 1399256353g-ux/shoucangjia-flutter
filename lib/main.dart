@@ -12389,6 +12389,23 @@ class _PlayerPageState extends State<PlayerPage>
   set dur(Duration v) => _durVN.value = v;
 
   // owner 2026-11-18：呼出式进度条——常态不可见，触底才在指下放大。
+  bool _locked = false;
+  bool _seekBand = false;
+  bool _stageSeeking = false;
+  bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
+
+  void _holdControls() {
+    hideTimer?.cancel();
+    hideTimer = null;
+    _hideDeadline.clear();
+    _lpTimer?.cancel();
+    _lpTracker.cancel();
+  }
+
+  void _releaseControls() {
+    if (fs && ui && !_draggingProgress && pointers == 0) showUi();
+  }
+
   bool _scrubActive = false;
   // 桌面端鼠标悬停：细条放大成可拖状态（owner 2026-11-18）。
   bool _scrubHover = false;
@@ -14974,8 +14991,11 @@ class _PlayerPageState extends State<PlayerPage>
       GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
         onHorizontalDragDown: (d) {
+          _stageSeeking = false;
           _swipeWork = cur;
           _swipeIndex = index;
+          _seekBand = d.localPosition.dy >=
+              MediaQuery.sizeOf(context).height - _taskbarH - 96;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
           _swipeDx = 0;
           final blocked = _authorPreview != null ||
@@ -14986,6 +15006,10 @@ class _PlayerPageState extends State<PlayerPage>
           _swipe = blocked ? StageSwipe.none : null;
         },
         onHorizontalDragUpdate: (d) {
+          if (_stageSeeking) {
+            _scrubMove(d.localPosition, width);
+            return;
+          }
           if (_swipeWork != cur || _pageSwiping || _scrubActive ||
               _picZoom.isZoomed || _pinching || pointers > 1) {
             _finishSwipe(0, cancelled: true);
@@ -14994,6 +15018,11 @@ class _PlayerPageState extends State<PlayerPage>
           final dx = d.delta.dx;
           if (dx == 0) return;
           if (_swipe == null) {
+            if (video && (fs || (_seekBand && !_backEdge))) {
+              _stageSeeking = true;
+              _scrubStart(d.localPosition, width);
+              return;
+            }
             _swipe = stageSwipe(
               dx: dx,
               video: video,
@@ -15041,6 +15070,11 @@ class _PlayerPageState extends State<PlayerPage>
       );
 
   Future<void> _finishSwipe(double velocity, {bool cancelled = false}) async {
+    if (_stageSeeking) {
+      _stageSeeking = false;
+      _scrubEnd(commit: !cancelled && _swipeWork == cur);
+      return;
+    }
     final action = _swipe;
     _swipe = StageSwipe.none;
     final abort = cancelled || _swipeWork != cur || _pageSwiping;
@@ -15574,6 +15608,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 可见时不再重建，只顺延自动隐藏的截止时刻。
     if (!ui) setState(() => ui = true);
     // P2：任何呼出功能区都重置非全屏沉浸计时（全屏内部会取消）。
+    if (_draggingProgress || (fs && pointers > 0)) return;
     _scheduleImmersive();
     if (!UiAutoHidePolicy.shouldSchedule(fullscreen: fs, uiVisible: ui)) {
       hideTimer?.cancel();
@@ -16054,7 +16089,7 @@ class _PlayerPageState extends State<PlayerPage>
     final authorLabel = stripDirAtPrefix(authorName);
     return [
       // P1 §2：非全屏左侧信息区走独立的抖音式面板；全屏保留旧信息行。
-      if (!broken)
+      if (!broken && !fs)
         Positioned(
           left: pad.left + 14,
           right: pad.right + 80,
@@ -17276,7 +17311,7 @@ class _PlayerPageState extends State<PlayerPage>
     required double progress,
   }) {
     // 单图也允许横拖预览，空集合没有可选的分段。
-    if (!isV && pics.isEmpty) return const SizedBox.shrink();
+    if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
       // owner 2026-11-18：图文的分段进度条也紧贴任务栏上缘（通栏细条）。
       return _picProgressFlush(
@@ -17473,36 +17508,24 @@ class _PlayerPageState extends State<PlayerPage>
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                onHorizontalDragStart: start,
-                onHorizontalDragUpdate: move,
-                onHorizontalDragEnd: end,
-                onHorizontalDragCancel: cancel,
-                onVerticalDragStart: desktop ? null : start,
-                onVerticalDragUpdate: desktop ? null : move,
-                onVerticalDragEnd: desktop ? null : end,
-                onVerticalDragCancel: desktop ? null : cancel,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onHorizontalDragStart: start,
+                  onHorizontalDragUpdate: move,
+                  onHorizontalDragEnd: end,
+                  onHorizontalDragCancel: cancel,
               ),
             ),
           ),
         ]);
       });
-    if (fade >= 1) {
-      return Positioned(
-        left: 0,
-        right: 0,
-        bottom: lift,
-        height: kScrubHotZoneHeight + kScrubBubbleSpace,
-        child: layer,
-      );
-    }
     return Positioned(
       left: 0,
       right: 0,
       bottom: lift,
       height: kScrubHotZoneHeight + kScrubBubbleSpace,
       child: AnimatedOpacity(
-        opacity: fade,
-        duration: Duration(milliseconds: fadeMs),
+        opacity: _scrubActive ? 1 : fade,
+        duration: _scrubActive ? Duration.zero : Duration(milliseconds: fadeMs),
         curve: Curves.easeOut,
         child: layer,
       ),
@@ -17521,6 +17544,7 @@ class _PlayerPageState extends State<PlayerPage>
   void _scrubStart(Offset p, double width) {
     final f = _scrubFractionOf(p, width);
     if (f == null) return;
+    _holdControls();
     _scrubThinTimer?.cancel();
     _scrubFrac = f;
     _scrubFracVN.value = f;
@@ -17571,6 +17595,7 @@ class _PlayerPageState extends State<PlayerPage>
       _scrubFrac = null;
       _scrubThin = true;
     });
+    _releaseControls();
     _scrubThinTimer?.cancel();
     _scrubThinTimer = Timer(const Duration(milliseconds: kScrubThinHoldMs), () {
       if (!mounted) return;
@@ -17755,6 +17780,7 @@ class _PlayerPageState extends State<PlayerPage>
     final fade = ChromeFade.infoOpacity(
         uiVisible: true, fullscreen: fs, swiping: _pageSwiping);
     return Positioned(
+      key: const ValueKey('picture-progress'),
       left: 0,
       right: 0,
       bottom: lift,
@@ -17772,7 +17798,8 @@ class _PlayerPageState extends State<PlayerPage>
           },
           onHorizontalDragStart: (d) {
             stopAuto();
-            _picDragVN.value = picAt(d.localPosition, width);
+            _holdControls();
+            setState(() => _picDragVN.value = picAt(d.localPosition, width));
           },
           onHorizontalDragUpdate: (d) {
             final k = picAt(d.localPosition, width);
@@ -17786,10 +17813,12 @@ class _PlayerPageState extends State<PlayerPage>
             setState(() {
               if (k != null) _setPicIndex(k);
             });
-            _picDragVN.value = null;
+            setState(() => _picDragVN.value = null);
+            _releaseControls();
           },
           onHorizontalDragCancel: () {
-            _picDragVN.value = null;
+            setState(() => _picDragVN.value = null);
+            _releaseControls();
           },
           // owner 2026-11-18：全屏清屏时图文/图片合集的进度条必须跟任务栏
           // 一起消失；非全屏与拖动中保持可见。
@@ -17812,19 +17841,6 @@ class _PlayerPageState extends State<PlayerPage>
                       const Positioned.fill(
                         child: ColoredBox(color: Colors.transparent),
                       ),
-                      if (drag != null && drag >= 0 && drag < pics.length)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: kPictureProgressHotZoneHeight,
-                          child: Center(
-                            child: ScrubBubble(
-                              label: '${drag + 1}/${pics.length}',
-                              preview: _picture(pics[drag],
-                                  lib: _curLib, preview: true),
-                            ),
-                          ),
-                        ),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: List.generate(pics.length, (k) {
@@ -18036,27 +18052,15 @@ class _PlayerPageState extends State<PlayerPage>
           );
     // T：进度层贴在本页舞台底边（PageView 子页 Stack 内）；作者/标题信息行
     // 在进度层上方避让，避免压住进度条。
-    final progressBottom =
-        stageProgressBottomOffset(safeBottom: fs ? pad.bottom : 0);
     final chapterCount = workChapterCount(w);
-    // 页内浮层坐标：舞台已让掉任务栏（stageInset），这里不能再加一次。
-    final noProgressLayer = !isV && pics.isEmpty;
-    // 非全屏进度条真正可命中的是贴底 kScrubHotZoneHeight 的条带（气泡预留
-    // 区只做绘制，见 _scrubOverlay）。信息区必须让开「条带」而不是 2.5dp
-    // 细线，否则头像下半截落在热区里，点击被整块吞掉（0.9.144 实测：
-    // 头像位置完全没有指针事件）。
-    final infoBottomInPage = stageInfoBottom(
-      fullscreen: fs,
-      hasProgressLayer: !noProgressLayer,
-      hasChapter: chapterCount > 1,
-      progressBottom: progressBottom,
-      hitStripHeight: isV ? kScrubHotZoneHeight : kPictureProgressHotZoneHeight,
-    );
+    const infoBottomInPage = 16.0;
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
     _neighborPages.removeWhere((k, _) => k.index < cur - 2 || k.index > cur + 2);
     return PopScope(
+      canPop: !_locked && !fs,
       onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && fs && !_locked) toggleFs();
         if (didPop) {
           _appForeground = false;
           ++_openToken;
@@ -18078,12 +18082,16 @@ class _PlayerPageState extends State<PlayerPage>
       onKeyEvent: onKey,
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Listener(
+            body: Stack(fit: StackFit.expand, children: [
+              AbsorbPointer(
+                absorbing: _locked,
+                child: Listener(
           onPointerSignal: onWheel,
           // 双指轻触/捏合：清屏（再次双指恢复功能区）
           // G14：改为松手时判定「轻触」，捏合缩放过程中不会误切清屏。
           onPointerDown: (e) {
             // 点击画面时确保键盘焦点仍在播放页，避免模拟器丢焦点后方向键失效
+                if (fs) _holdControls();
             if (!focus.hasFocus) focus.requestFocus();
             // P2：记下按下瞬间的沉浸态；暂停计时，抬起后统一恢复。
             if (!fs) {
@@ -18150,6 +18158,7 @@ class _PlayerPageState extends State<PlayerPage>
               _twoFingerStarts.clear();
             }
             if (pointers > 0) pointers--;
+                _releaseControls();
           },
           onPointerCancel: (e) {
             _lpTracker.cancel();
@@ -18162,6 +18171,7 @@ class _PlayerPageState extends State<PlayerPage>
             _twoFingerAt = null;
             _twoFingerStarts.clear();
             if (pointers > 0) pointers--;
+                _releaseControls();
           },
           child: MouseRegion(
             // owner 2026-11-28：「全屏下鼠标也随任务栏一定时间后一起隐藏」。
@@ -18343,6 +18353,14 @@ class _PlayerPageState extends State<PlayerPage>
                               ),
                             // owner 2026-11-20：舞台上不再有任何加载圈，
                             // 起播阶段由封面兜住。
+                            _stageProgressOverlay(
+                              w: it,
+                              isV: true,
+                              pics: const <String>[],
+                              idx: 0,
+                              progress: progress,
+                            ),
+                            if (!_draggingProgress && !_locked)
                             ..._stageOverlayChildren(
                               w: it,
                               fs: fs,
@@ -18356,14 +18374,6 @@ class _PlayerPageState extends State<PlayerPage>
                               immersiveFade: immersiveFade,
                               railOpacity: railOpacity,
                               railMs: railMs,
-                            ),
-                            // T：进度条/集数标签贴本页舞台底边，随 PageView 位移。
-                            _stageProgressOverlay(
-                              w: it,
-                              isV: true,
-                              pics: const <String>[],
-                              idx: 0,
-                              progress: progress,
                             ),
                           ]),
                         );
@@ -18393,25 +18403,12 @@ class _PlayerPageState extends State<PlayerPage>
                                       _picZoom.scale, _picZoom.scale, 1)
                                     ..setTranslationRaw(_picZoom.offset.dx,
                                         _picZoom.offset.dy, 0),
-                                  // owner 2026-12-14：「图文进度条划到哪里就放哪张，
-                                  // 是实时切换的」。旧实现只在松手时切图，拖动中
-                                  // 只重画分段条。这里让图片本身监听拖动目标：
-                                  // 拖到哪一段就渲染哪一张，松手再提交索引。
-                                  // 只重建图片子树，不触发整页 setState。
-                                  child: ValueListenableBuilder<int?>(
-                                    valueListenable: _picDragVN,
-                                    builder: (_, drag, __) {
-                                      final shown = ((drag ?? idx) % pics.length)
-                                          .clamp(0, pics.length - 1);
-                                      return picView(pics[shown],
-                                          lib: _curLib);
-                                    },
-                                  ),
+                                  child: picView(pics[idx], lib: _curLib),
                                 ),
                               ),
                             );
                           }),
-                          if (pics.length > 1)
+                          if (pics.length > 1 && !_draggingProgress && !_locked)
                             Positioned(
                               top: pad.top + 2,
                               right: pad.right + 4,
@@ -18437,6 +18434,15 @@ class _PlayerPageState extends State<PlayerPage>
                                             ))),
                               ),
                             ),
+                          if (pics.length > 1)
+                            _stageProgressOverlay(
+                              w: it,
+                              isV: false,
+                              pics: pics,
+                              idx: idx,
+                              progress: progress,
+                            ),
+                            if (!_draggingProgress && !_locked)
                           ..._stageOverlayChildren(
                             w: it,
                             fs: fs,
@@ -18451,15 +18457,6 @@ class _PlayerPageState extends State<PlayerPage>
                             railOpacity: railOpacity,
                             railMs: railMs,
                           ),
-                          // 预览绘制在信息层上方，只有贴底条带参与命中。
-                          if (pics.isNotEmpty)
-                            _stageProgressOverlay(
-                              w: it,
-                              isV: false,
-                              pics: pics,
-                              idx: idx,
-                              progress: progress,
-                            ),
                         ]),
                       );
                     },
@@ -18470,6 +18467,7 @@ class _PlayerPageState extends State<PlayerPage>
               // owner 2026-11-20：去掉中央「网络较慢，正在缓冲…」提示，
               // 缓冲态只在诊断里记录，不再占用画面中心。
               // G12：加载超时/解码失败/网络失败 —— 给出重试入口
+                if (!_draggingProgress && !_locked) ...[
               if (_failure != null) _failureOverlay(),
               Positioned(
                 // P0 §6：非全屏左边距 12dp（全屏保持旧值 8dp）。
@@ -18486,9 +18484,9 @@ class _PlayerPageState extends State<PlayerPage>
                       children: [
                         StageIconButton(
                           width: fs ? 46 : tbBtnW,
-                          tooltip: '返回',
+                          tooltip: fs ? '退出全屏' : '返回',
                           icon: Icons.arrow_back,
-                          onPressed: () => Navigator.of(context).maybePop(),
+                          onPressed: fs ? toggleFs : () => Navigator.of(context).maybePop(),
                         ),
                         const SizedBox(width: kStageIconSpacing),
                         HomeOverlayButton(width: fs ? 46 : tbBtnW),
@@ -18611,7 +18609,7 @@ class _PlayerPageState extends State<PlayerPage>
                           decoration: BoxDecoration(
                             // 全屏：半透明浮层（保留旧观感）；非全屏：不透明实底。
                             color: fs
-                                ? Colors.black.withValues(alpha: 0.35)
+                                ? Colors.transparent
                                 : kTaskbarColor,
                             border: fs
                                 ? null
@@ -18705,8 +18703,29 @@ class _PlayerPageState extends State<PlayerPage>
               // 自带手势域，不与 PageView 竖向翻页抢手势。
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
+                ],
             ]),
           ),
+              ),
+              if (!_draggingProgress && (_locked || ui))
+                Positioned(
+                  right: pad.right + 8,
+                  top: pad.top + kStageToolbarTopOffset + 38,
+                  child: IconButton(
+                    tooltip: _locked ? '解锁' : '锁屏',
+                    color: Colors.white,
+                    icon: Icon(_locked ? Icons.lock : Icons.lock_open),
+                    onPressed: () {
+                      setState(() => _locked = !_locked);
+                      if (_locked) {
+                        _holdControls();
+                      } else {
+                        showUi();
+                      }
+                    },
+                  ),
+                ),
+            ]),
         ),
       ),
       ),
