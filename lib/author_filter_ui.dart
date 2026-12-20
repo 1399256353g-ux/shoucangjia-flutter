@@ -31,6 +31,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
   /// 是否显示「作品类型」分节。owner 2026-12-08：「作者排行榜筛选里就不该有
   /// 作品筛选」——排行榜每行是作者，没有作品类型，勾了只会把整张榜筛空。
   bool showWorkTypes = true,
+  Set<String>? availableWorkTypes,
   required int Function(AuthorFilterState)? count,
 }) {
   return showModalBottomSheet<AuthorFilterState>(
@@ -51,6 +52,7 @@ Future<AuthorFilterState?> showAuthorFilterSheet({
       treeRoots: treeRoots,
       mediaName: mediaName,
       showWorkTypes: showWorkTypes,
+      availableWorkTypes: availableWorkTypes,
       count: count,
     ),
   );
@@ -80,6 +82,7 @@ class _AuthorFilterSheet extends StatefulWidget {
   final List<LibTreeEntry> treeRoots;
   final String mediaName;
   final bool showWorkTypes;
+  final Set<String>? availableWorkTypes;
   final int Function(AuthorFilterState)? count;
 
   const _AuthorFilterSheet({
@@ -94,6 +97,7 @@ class _AuthorFilterSheet extends StatefulWidget {
     this.treeRoots = const [],
     this.mediaName = '媒体库',
     this.showWorkTypes = true,
+    this.availableWorkTypes,
     required this.count,
   });
 
@@ -290,7 +294,8 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
     final typeChips = [
       if (widget.showWorkTypes)
         for (final t in workFilterOrder)
-          _chip(workFilterLabel(t), f.types.contains(t), () => f.toggleType(t)),
+          if (widget.availableWorkTypes?.contains(t) ?? true)
+            _chip(workFilterLabel(t), f.types.contains(t), () => f.toggleType(t)),
     ];
 
     return SafeArea(
@@ -339,11 +344,11 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 太多了，摊在一起不好找」。库维度统一收进目录树面板：
                   // 媒体库（库根）→ 单元库 → 基础库，展开着找。
                   _libTreeInline(),
-                  _section('作者等级', gradeChips),
+                  if (gradeChips.isNotEmpty) _section('作者等级', gradeChips),
                   // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选……
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单
                   // 没有作品类型数据，由调用方关掉这一节。
-                  if (widget.showWorkTypes) _section('作品类型', typeChips),
+                  if (typeChips.isNotEmpty) _section('作品类型', typeChips),
                 ],
               ),
             ),

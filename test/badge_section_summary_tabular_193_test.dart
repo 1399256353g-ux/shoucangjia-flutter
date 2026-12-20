@@ -40,13 +40,13 @@ void main() {
           reason: '摘要没走 withTabularNumerals（位数一变整行就横挪）');
     });
 
-    test('三个读数入口原样保留（自定义项 / 后缀 / 外观档）', () {
+    test('自定义项与后缀入口保留，外观档已移除', () {
       expect(src.contains("'已自定义 \${customized.length} 项'"), isTrue,
           reason: '自定义项入口丢了');
       expect(src.contains("'\${emojiCount > 0 ? ' · 后缀 \$emojiCount' : ''}'"), isTrue,
           reason: '后缀入口丢了');
-      expect(src.contains("'\${styleCount > 0 ? ' · 外观 \$styleCount 档' : ''}'"), isTrue,
-          reason: '外观入口丢了');
+      expect(src.contains('styleCount'), isFalse,
+          reason: '词条外观设置已删除，摘要不能再有外观档');
     });
 
     test('11px / 灰色原样传入（不改字号颜色）', () {

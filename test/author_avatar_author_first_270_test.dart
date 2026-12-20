@@ -31,7 +31,7 @@ void main() {
     // 作者卡与播放页都必须走这个函数，不能各拼一套。
     expect(src.contains('authorAvatarPathFor(name, workAv: mediaPath)'), isTrue);
     expect(
-      src.contains('authorAvatarPathFor(name, workAv: av)'),
+      src.contains('authorAvatarPathFor(authorNameOf(w))'),
       isTrue,
       reason: '播放页 avatarFor 也必须走同一入口',
     );

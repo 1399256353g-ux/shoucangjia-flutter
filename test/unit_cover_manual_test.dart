@@ -6,6 +6,12 @@ import 'package:shoucangjia/unit_library_view.dart';
 import 'package:shoucangjia/cover_admin.dart';
 
 void main() {
+  test('基础库只给出 cover.u 时优先于自动缩图', () {
+    final basic = BasicLib(id: 'b', rel: 'a', name: 'a', bigId: '',
+        authors: 0, works: 1, serverBase: 'http://nas',
+        coverUrl: '/media/b/_cover/v.jpg', firstCover: '/media/b/1.jpg');
+    expect(basicCoverUrl(basic), contains('_cover/v.jpg'));
+  });
   group('coverUrlOf / libOfMediaPath', () {
     test('节点 cover.u 是唯一认的单元库封面写法', () {
       expect(coverUrlOf({'u': '/media/lib-008/a/b.jpg'}), '/media/lib-008/a/b.jpg');

@@ -91,13 +91,14 @@ void main() {
           reason: '文案里的库名必须与列表行同一出口');
     });
 
-    test('搜索页库筛选 chip 不再裸拼 name / id', () {
+    test('搜索页库筛选改走目录树，不再裸拼 name / id', () {
       final code = codeOnly(mainSrc);
       expect(code.contains("Text('\${l['name'] ?? l['id']}')"), isFalse);
-      expect(
-          RegExp(r"label: Text\(libraryDisplayName\(\s*'\$\{l\['id'\] \?\? ''\}'")
-              .hasMatch(code),
-          isTrue);
+      final from = code.indexOf('class _SearchPageState');
+      expect(from, greaterThan(0));
+      final body = code.substring(from);
+      expect(body.contains('treeRoots: libTreeRootsWithFallback(metas.values)'), isTrue);
+      expect(body.contains('showAuthorFilterSheet('), isTrue);
     });
 
     test('出口语义：空名回落 id、旧「抖音收藏」收敛为 id', () {

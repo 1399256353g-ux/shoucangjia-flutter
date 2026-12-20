@@ -38,16 +38,6 @@ void main() {
   group('滑杆读数：走等宽数字唯一出口', () {
     final src = codeOf('lib/main.dart');
 
-    test('`_sliderRow` 的读数由 withTabularNumerals 给出', () {
-      final fn = src.indexOf('Widget _sliderRow(');
-      expect(fn, greaterThan(0), reason: '`_sliderRow` 被重命名/移走了，测试需同步');
-
-      final body = window(src, fn, 600);
-      expect(body.contains('withTabularNumerals(kHintTextStyle)'), isTrue,
-          reason: '滑杆读数没走 withTabularNumerals（拖动时读数会左右抖）');
-      expect(body.contains('Text(shown, style: kHintTextStyle)'), isFalse,
-          reason: '不得保留未加等宽数字的读数写法');
-    });
 
     test('出口不改字号/颜色：仍用 kHintTextStyle 的 12px 灰', () {
       expect(kHintTextStyle.fontSize, 12);

@@ -51,7 +51,6 @@ void main() {
     LibraryBadge.basicCustom.clear();
     LibraryBadge.topOfUnit.clear();
     LibraryBadge.parentOfUnit.clear();
-    LibraryBadge.applyStyleJson(null);
     await LibraryBadge.load();
   });
 
@@ -139,7 +138,6 @@ void main() {
   group('3. 显式选过 vs 从未设过（后缀 / 外观）', () {
     test('新装都不是显式', () {
       expect(LibraryBadge.isEmojiExplicit('A'), isFalse);
-      expect(LibraryBadge.isStyleExplicit(LibEntryKind.top), isFalse);
     });
 
     test('后缀：选了「无后缀」也能与从未设过区分', () async {
@@ -175,28 +173,6 @@ void main() {
           reason: '旧盘写下过后缀就是显式选过');
     });
 
-    test('外观：选中默认值仍算显式；恢复默认同时撤标记', () async {
-      final d = LibraryBadge.styleFor(LibEntryKind.unit);
-      await LibraryBadge.setStyle(LibEntryKind.unit, d);
-      expect(LibraryBadge.isStyleExplicit(LibEntryKind.unit), isTrue);
-      await LibraryBadge.resetStyle(LibEntryKind.unit);
-      expect(LibraryBadge.isStyleExplicit(LibEntryKind.unit), isFalse);
-      expect(LibraryBadge.styleFor(LibEntryKind.unit), d);
-    });
-
-    test('外观：只落显式档位，读回不把「从未设过」变成「设过」', () async {
-      const thick = EntryStyle(
-          borderWidth: 2.0, borderAlpha: 0.8, fillAlpha: 0.8);
-      await LibraryBadge.setStyle(LibEntryKind.basic, thick);
-      final raw = LibraryBadge.encodeStyle();
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        'lib_entry_style_v1': raw,
-      });
-      await LibraryBadge.load();
-      expect(LibraryBadge.isStyleExplicit(LibEntryKind.basic), isTrue);
-      expect(LibraryBadge.isStyleExplicit(LibEntryKind.author), isFalse);
-      expect(LibraryBadge.styleFor(LibEntryKind.basic).borderWidth, 2.0);
-    });
   });
 
   group('4. 一个库只有一个颜色', () {
@@ -220,11 +196,11 @@ void main() {
   });
 
   group('5. 折叠摘要计数与列表同源', () {
-    test('源码：后缀按显式标记、外观计入摘要', () {
+    test('源码：后缀按显式标记、外观不再计入摘要', () {
       final src = File('lib/main.dart').readAsStringSync();
       expect(src.contains('LibraryBadge.isEmojiExplicit('), isTrue);
-      expect(src.contains('LibraryBadge.isStyleExplicit('), isTrue);
-      expect(src.contains(' · 外观 '), isTrue);
+      expect(src.contains('LibraryBadge.isStyleExplicit('), isFalse);
+      expect(src.contains('styleCount'), isFalse);
     });
   });
 }

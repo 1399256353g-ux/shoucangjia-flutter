@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart'
-    show Border, BorderRadius, BoxDecoration, Color;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/library_badge.dart';
 import 'package:shoucangjia/library_tree.dart';
@@ -8,15 +6,6 @@ import 'package:shoucangjia/unit_library.dart';
 /// 0.9.359：渲染层把底纹与边框拆成两层（边框不参与布局测量），
 /// `LibraryBadge.decorationFor` 已删。测试要「一眼看形状」时用这个本地合成体：
 /// 圆角取两层中任一（两层的圆角必须相同），边框取前景层，底纹取填充层。
-BoxDecoration _entryDeco(LibEntryKind kind, int argb) {
-  final fill = LibraryBadge.fillDecorationFor(kind, argb);
-  final border = LibraryBadge.borderDecorationFor(kind);
-  return BoxDecoration(
-    color: fill.color,
-    borderRadius: fill.borderRadius,
-    border: border.border,
-  );
-}
 
 
 UnitLibrary _tree() {
@@ -150,26 +139,4 @@ void main() {
     expect(LibEntryKind.values.map((e) => e.name), isNot(contains('other')));
   });
 
-  test('三层级词条外观：圆角与内边距一致，只有边框/底纹不同', () {
-    final kinds = LibEntryKind.values;
-    final decos = [
-      for (final k in kinds) _entryDeco(k, 0xFF336699)
-    ];
-    // 圆角完全一致（形状一致）
-    final radii = {
-      for (final d in decos) (d.borderRadius as BorderRadius).topLeft.x
-    };
-    expect(radii.length, 1);
-    // 边框宽度两两不同（媒体库最粗、基础库最细）。
-    // 边框画在 decoration 里（与原始实现同路径）。
-    final widths = [for (final d in decos) (d.border as Border).top.width
-    ];
-    expect(widths[0] > widths[1], isTrue);
-    expect(widths[1] > widths[2], isTrue);
-    // 底纹透明度各不相同
-    final alphas = {
-      for (final d in decos) (d.color as Color).a
-    };
-    expect(alphas.length, kinds.length);
-  });
 }

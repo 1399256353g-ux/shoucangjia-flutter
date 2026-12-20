@@ -1,16 +1,17 @@
 import 'dart:convert';
-import 'dart:ui' as ui;
+
 
 import 'package:flutter/material.dart'
     show
-        Border,
+        Row, MainAxisSize, Flexible,
         BorderRadius,
         BoxConstraints,
         BoxDecoration,
         BuildContext,
-        Color,
+
         ConstrainedBox,
         Container,
+        LayoutBuilder,
         EdgeInsets,
         FontWeight,
         StatelessWidget,
@@ -22,28 +23,14 @@ import 'package:flutter/material.dart'
         ValueNotifier,
         Widget;
 
-import 'package:flutter/painting.dart'
-    show
-        BoxFit,
-        Canvas,
-        DecorationImage,
-        ImageConfiguration,
-        ImageDecoderCallback,
-        ImageInfo,
-        ImageProvider,
-        ImageRepeat,
-        ImageStreamCompleter,
-        Offset,
-        OneFrameImageStreamCompleter,
-        Paint,
-        PaintingStyle;
+import 'library_corner_badge.dart';
 
 import 'app_settings.dart';
 import 'color_codec.dart';
 import 'index_prefix.dart';
 import 'label_fallback.dart';
-import 'unit_fraction.dart';
-import 'json_num.dart';
+
+
 import 'lib_id.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
@@ -63,15 +50,15 @@ import 'unit_library.dart' show isMediaRootId;
 /// 现在第四档是 **author**（作者等级词条），不是那个被删掉的 `other`：
 /// 它有明确的控制对象（作者卡上那一枚等级词条），有独立外观，可单独恢复默认。
 ///
-/// 四种词条**形状与尺寸完全一致**，差异只靠边框粗细/颜色与底纹浓度区分。
+/// 四种词条**形状与尺寸完全一致**，库层级沿用库角标图案。
 enum LibEntryKind {
-  /// 媒体库（连接的根）：最粗边框 + 最亮边框色 + 最浓底纹。
+  /// 媒体库（连接的根）：使用媒体库角标。
   top,
 
-  /// 中间层单元库：中等边框。
+  /// 中间层单元库：使用单元库角标。
   unit,
 
-  /// 末梢基础库：最细边框 + 最淡底纹。
+  /// 末梢基础库：使用基础库角标。
   basic,
 
   /// 作者（等级词条）：挂在作者卡/播放页信息区的 D–S 那一枚。
@@ -84,173 +71,6 @@ const double kEntryRadius = 6;
 /// 单个词条最大宽度（逻辑像素）。超出省略，不撑满信息区。
 const double kBadgeChipMaxWidth = 120;
 
-/// P1「四种词条差异化」的**底纹图案**（owner 2026-11-22 原话：「比如增加边框
-/// 增加底纹等，可在设置中自定义，但形状大小还是保持一致」）。
-///
-/// 与外观（边框粗细/颜色/底纹浓度）同一个口径：**按层级**存一张表，默认值
-/// 四档各不相同，用户可在设置里逐档改。图案画在词条内部（底纹层），不参与
-/// 测量、不改变占位与圆角与字号——形状尺寸一致是硬约束。
-enum EntryPattern {
-  /// 纯色底纹（媒体库默认）。
-  none,
-
-  /// 斜纹（单元库默认）。
-  diagonal,
-
-  /// 水平细线（基础库默认）。
-  lines,
-
-  /// 细点阵（作者默认）。
-  dots,
-}
-
-/// 每种图案在设置页的中文名（唯一一处，界面与测试都读它）。
-const Map<EntryPattern, String> kEntryPatternNames = <EntryPattern, String>{
-  EntryPattern.none: '纯色',
-  EntryPattern.diagonal: '斜纹',
-  EntryPattern.lines: '横线',
-  EntryPattern.dots: '点阵',
-};
-
-/// 四档默认底纹：媒体库纯色、单元库斜纹、基础库横线、作者点阵。
-///
-/// 底色本来就是「按库」的色相，图案只做**同色系微差**——默认强度很低，
-/// 不抢文字，但四种词条并排时能一眼分开（owner：「区分不够明显」）。
-const Map<LibEntryKind, EntryPattern> kDefaultEntryPattern =
-    <LibEntryKind, EntryPattern>{
-  LibEntryKind.top: EntryPattern.none,
-  LibEntryKind.unit: EntryPattern.diagonal,
-  LibEntryKind.basic: EntryPattern.lines,
-  LibEntryKind.author: EntryPattern.dots,
-};
-
-/// P1：单个层级的词条外观（只允许改边框粗细与底纹透明度）。
-///
-/// 刻意不暴露圆角/内边距/字号：形状与尺寸必须三级一致，
-/// 层级差异只体现在边框与底纹上。
-class EntryStyle {
-  /// 边框粗细（逻辑像素），限制在 0–3。
-  final double borderWidth;
-
-  /// 边框不透明度（0–1）。
-  final double borderAlpha;
-
-  /// 底纹不透明度（0–1），即词条底色浓度。
-  final double fillAlpha;
-
-  /// 边框颜色（ARGB）。owner 2026-11-26：「边框颜色调不了」——此前边框色
-  /// 写死在代码里（顶级白、其余黑），用户只能调粗细和透明度，没法调颜色。
-  /// 现在可调；null 表示用该层级的默认色。
-  final int? borderColor;
-
-  const EntryStyle({
-    required this.borderWidth,
-    required this.borderAlpha,
-    required this.fillAlpha,
-    this.borderColor,
-  });
-
-  /// 边框粗细（0–3）。非有限值归 0——`NaN.clamp(0,3)` 实测返回 **3.0**，
-  /// 会把「值损坏」画成最粗边框。
-  static double clampW(double v) =>
-      v.isFinite ? v.clamp(0.0, 3.0).toDouble() : 0.0;
-
-  /// 不透明度（0–1），统一走 [unitFraction]。
-  static double clampA(double v) => unitFraction(v);
-
-  EntryStyle copyWith(
-          {double? borderWidth,
-          double? borderAlpha,
-          double? fillAlpha,
-          int? borderColor,
-          bool clearBorderColor = false}) =>
-      EntryStyle(
-        borderWidth: clampW(borderWidth ?? this.borderWidth),
-        borderAlpha: clampA(borderAlpha ?? this.borderAlpha),
-        fillAlpha: clampA(fillAlpha ?? this.fillAlpha),
-        borderColor:
-            clearBorderColor ? null : (borderColor ?? this.borderColor),
-      );
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'w': borderWidth,
-        'ba': borderAlpha,
-        'fa': fillAlpha,
-        if (borderColor != null) 'bc': borderColor,
-      };
-
-  /// 容错解析：缺失或非法字段保留 [fallback] 的对应值。
-  static EntryStyle fromJson(Object? v, EntryStyle fallback) {
-    if (v is! Map) return fallback;
-    final w = doubleOrNull(v['w']);
-    final ba = doubleOrNull(v['ba']);
-    final fa = doubleOrNull(v['fa']);
-    // `bc` 缺失时必须是 fallback 的边框色，不能用 0 当哨兵：合法的黑色
-    // 边框也是 0x00000000 之外的值，而「没有 bc 字段」与「bc 写了 0」在
-    // intOf 下都得到 0，会把默认白边悄悄变成黑边。
-    final hasBc = v.containsKey('bc');
-    final bc = hasBc ? intOf(v['bc']) : null;
-    return EntryStyle(
-      borderWidth: clampW(w ?? fallback.borderWidth),
-      borderAlpha: clampA(ba ?? fallback.borderAlpha),
-      fillAlpha: clampA(fa ?? fallback.fillAlpha),
-      borderColor: (bc == null || bc == 0) ? fallback.borderColor : bc,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is EntryStyle &&
-      other.borderWidth == borderWidth &&
-      other.borderAlpha == borderAlpha &&
-      other.fillAlpha == fillAlpha &&
-      other.borderColor == borderColor;
-
-  @override
-  int get hashCode =>
-      Object.hash(borderWidth, borderAlpha, fillAlpha, borderColor);
-}
-
-/// 三层级默认外观。
-///
-/// owner 2026-11-26：「各种词条区分不够明显，改方案」。
-///
-/// 旧的差异只有 1.2 / 0.8 / 0.5 的边框粗细，三档挤在一起，同屏几乎看不出；
-/// 边框色还写死成「顶级白、其余黑」，跟底色接近时等于没有边框。
-///
-/// 新方案从**三个维度同时拉开**，任一眼都能分：
-///  1. 边框粗细：2.0 / 1.3 / 0.8（差一倍以上）
-///  2. 边框色：白 / 浅灰 / 极浅灰（与底色形成明确描边，且可自行调色）
-///  3. 底纹浓度：0.96 / 0.90 / 0.80（逐级变透）
-const Map<LibEntryKind, EntryStyle> kDefaultEntryStyle =
-    <LibEntryKind, EntryStyle>{
-  // 2026-11-27 事故复盘：上一版把这里从 1.2/0.8/0.5 改成 2.0/1.3/0.8，
-  // 还把单元库/基础库的边框色从黑改成浅灰 —— 浅灰压在浅底纹上几乎看不见，
-  // 词条发虚、层级也分不出来。默认值恢复到 owner 认可的原观感。
-  LibEntryKind.top: EntryStyle(
-      borderWidth: 1.2,
-      borderAlpha: 0.85,
-      fillAlpha: 0.94,
-      borderColor: 0xFFFFFFFF),
-  LibEntryKind.unit: EntryStyle(
-      borderWidth: 0.8,
-      borderAlpha: 0.35,
-      fillAlpha: 0.90,
-      borderColor: 0xFF000000),
-  LibEntryKind.basic: EntryStyle(
-      borderWidth: 0.5,
-      borderAlpha: 0.18,
-      fillAlpha: 0.86,
-      borderColor: 0xFF000000),
-  // 作者词条要能在同一排里与「基础库」分开，又不能抢过单元库/媒体库：
-  // 边宽取 0.65（介于 0.8 与 0.5 之间），底纹 0.88（介于 0.90 与 0.86 之间）。
-  // 形状/圆角/内边距/字号与其他三档完全相同（形状一致是硬约束）。
-  LibEntryKind.author: EntryStyle(
-      borderWidth: 0.65,
-      borderAlpha: 0.26,
-      fillAlpha: 0.88,
-      borderColor: 0xFF000000),
-};
 
 /// 库词条（作者卡片左上角）的配色与标签逻辑。
 /// 纯函数部分不依赖 UI，便于单元测试；颜色统一用 ARGB int 表示。
@@ -289,10 +109,6 @@ class LibraryBadge {
   static const String _emojiExKey = 'ex';
   static final Set<String> _emojiExplicit = <String>{};
 
-  /// 与外观值同键的「显式选过」标记：用户在设置页选了某档（哪怕选的正是
-  /// 默认值）也记一笔，否则「选了默认值」与「从未设过」在界面上同形。
-  static const String _styleExKey = 'se';
-  static final Set<String> _styleExplicit = <String>{};
 
   /// owner 2026-11-25：「还有默认为什么是继承顶级锁死，好歹给几个选项吧，
   /// 比如自动分配颜色」。
@@ -455,314 +271,7 @@ class LibraryBadge {
   static final Map<String, int> basicCustom = <String, int>{};
   static const String basicPrefsKey = 'lib_basic_colors_v1';
 
-  /// P1：层级 → 自定义外观（边框粗细 / 边框透明度 / 底纹浓度）。
-  /// 没设过的层级走 [kDefaultEntryStyle]。
-  static const String stylePrefsKey = 'lib_entry_style_v1';
-  static final Map<LibEntryKind, EntryStyle> entryStyle =
-      <LibEntryKind, EntryStyle>{...kDefaultEntryStyle};
 
-  /// 某层级的生效外观（未自定义即为默认）。
-  ///
-  /// 统一在这里夹紧范围：即使有人直接写 `entryStyle[k] = EntryStyle(...)`
-  /// 绕过 copyWith，渲染时也不会出现负边宽或超范围透明度。
-  static EntryStyle styleFor(LibEntryKind kind) {
-    final s = entryStyle[kind] ?? kDefaultEntryStyle[kind]!;
-    // borderColor 必须一起带出来：漏掉它会让 `styleFor == kDefaultEntryStyle`
-    // 永远不成立（默认白边被丢成 null），「恢复默认」与「是否自定义」都失灵。
-    return EntryStyle(
-      borderWidth: EntryStyle.clampW(s.borderWidth),
-      borderAlpha: EntryStyle.clampA(s.borderAlpha),
-      fillAlpha: EntryStyle.clampA(s.fillAlpha),
-      borderColor: s.borderColor,
-    );
-  }
-
-  /// 设置某层级外观；传 null 恢复该层默认。
-  ///
-  /// 0.9.398：值没变也分两种情形——此前没显式选过，这一按算「选了它」；
-  /// 已显式且值没变才是空操作。见 [_styleExplicit]。
-  static Future<void> setStyle(LibEntryKind kind, EntryStyle? style) async {
-    final next = style ?? kDefaultEntryStyle[kind]!;
-    final wasExplicit = _styleExplicit.contains(kind.name);
-    if (entryStyle[kind] == next) {
-      if (wasExplicit) return;
-      _styleExplicit.add(kind.name);
-      _bump();
-      await saveStyle();
-      return;
-    }
-    entryStyle[kind] = next;
-    _styleExplicit.add(kind.name);
-    _bump();
-    await saveStyle();
-  }
-
-  /// 恢复某层级外观为默认，同时撤掉显式标记（否则行内仍写「已选过」）。
-  /// 独立方法：`setStyle(kind, null)` 会把「恢复」记成一次显式选择。
-  static Future<void> resetStyle(LibEntryKind kind) async {
-    final hadEx = _styleExplicit.remove(kind.name);
-    entryStyle[kind] = kDefaultEntryStyle[kind]!;
-    if (hadEx) {
-      _bump();
-      await saveStyle();
-    }
-  }
-
-  /// 该层级外观是否被显式选过（含「选了默认值」）。
-  static bool isStyleExplicit(LibEntryKind kind) =>
-      _styleExplicit.contains(kind.name);
-
-  /// 层级 → 底纹图案（私有，原因同 [entryStyle]：取值与落盘必须是同一个
-  /// 写入口）。没设过的层级走 [kDefaultEntryPattern]。
-  static final Map<LibEntryKind, EntryPattern> _pattern =
-      <LibEntryKind, EntryPattern>{...kDefaultEntryPattern};
-
-  /// 某层级的生效图案（未自定义即为默认）。
-  static EntryPattern patternFor(LibEntryKind kind) =>
-      _pattern[kind] ?? kDefaultEntryPattern[kind]!;
-
-  /// 设置某层级底纹图案；与当前生效值相同则静默返回（不通知、不落盘）。
-  static Future<void> setPattern(LibEntryKind kind, EntryPattern p) async {
-    if (patternFor(kind) == p && _pattern.containsKey(kind)) return;
-    _pattern[kind] = p;
-    _bump();
-    await saveStyle();
-  }
-
-  // ---------------------------------------------------------------------
-  // 单个词条（具体某个库）的外观覆盖
-  //
-  // owner 2026-11-22：「新增顶级单元库词条，可自定义颜色……基础库词条改为
-  // 也可自定义颜色」。颜色早已按库存（[topCustom] / [custom] / [basicCustom]），
-  // 外观（边框/底纹/图案）此前只有**按层级**一张表——同一个媒体库与它的
-  // 下级只能长得一样。这里补上「按库」这一层：查到就用，查不到回落到
-  // [styleFor] / [patternFor] 的层级值，再往下才是默认。
-  //
-  // 值表私有、导出时与层级表分开两个键：层级表是「四档模板」，
-  // 按库表是「个体微调」，混进一张表后「恢复本层默认」会连模板一起清掉。
-  // ---------------------------------------------------------------------
-
-  static const String rowStylePrefsKey = 'lib_entry_row_style_v1';
-
-  /// libId → (层级名 → 外观)。键按 [idFormsOf] 的多种写法都能查。
-  static final Map<String, Map<String, EntryStyle>> _rowStyle =
-      <String, Map<String, EntryStyle>>{};
-
-  /// libId → 图案。
-  static final Map<String, EntryPattern> _rowPattern =
-      <String, EntryPattern>{};
-
-  /// 读盘：任何层级缺失/非法都回落层级值，不阻断启动。
-  static void _applyRowStyleJson(Object? v) {
-    _rowStyle.clear();
-    _rowPattern.clear();
-    if (v is! Map) return;
-    final styles = v['style'];
-    if (styles is Map) {
-      for (final e in styles.entries) {
-        final m = e.value;
-        if (m is! Map) continue;
-        final per = <String, EntryStyle>{};
-        for (final k in LibEntryKind.values) {
-          if (!m.containsKey(k.name)) continue;
-          per[k.name] =
-              EntryStyle.fromJson(m[k.name], kDefaultEntryStyle[k]!);
-        }
-        if (per.isNotEmpty) _rowStyle[e.key.toString()] = per;
-      }
-    }
-    final patterns = v['pattern'];
-    if (patterns is Map) {
-      for (final e in patterns.entries) {
-        final p = patternFromWire(e.value);
-        if (p != null) _rowPattern[e.key.toString()] = p;
-      }
-    }
-  }
-
-  /// 某个库上屏用的外观：按库覆盖优先，否则层级值。
-  static EntryStyle styleForId(LibEntryKind kind, String libId) {
-    final own = lookupByLibId(_rowStyle, libId);
-    final s = (libId.isEmpty ? null : own?[kind.name]) ?? styleFor(kind);
-    return EntryStyle(
-      borderWidth: EntryStyle.clampW(s.borderWidth),
-      borderAlpha: EntryStyle.clampA(s.borderAlpha),
-      fillAlpha: EntryStyle.clampA(s.fillAlpha),
-      borderColor: s.borderColor,
-    );
-  }
-
-  /// 某个库上屏用的图案：按库覆盖优先，否则层级值。
-  static EntryPattern patternForId(LibEntryKind kind, String libId) =>
-      (libId.isEmpty ? null : lookupByLibId(_rowPattern, libId)) ??
-      patternFor(kind);
-
-  /// 本库是否有自己的外观或图案覆盖（设置页「恢复本层默认」的判据）。
-  static bool hasRowStyle(String libId) =>
-      libId.isNotEmpty &&
-      (lookupByLibId(_rowStyle, libId)?.isNotEmpty == true ||
-          lookupByLibId(_rowPattern, libId) != null);
-
-  static Future<void> _saveRowStyle() => savePrefString(
-      rowStylePrefsKey,
-      jsonEncode(<String, dynamic>{
-        'style': {
-          for (final e in _rowStyle.entries)
-            e.key: {
-              for (final v in e.value.entries) v.key: v.value.toJson(),
-            },
-        },
-        'pattern': {
-          for (final e in _rowPattern.entries) e.key: e.value.name,
-        },
-      }));
-
-  /// 设置某个库的外观；null 表示清掉本库覆盖（回落层级值）。
-  static Future<void> setRowStyle(
-      LibEntryKind kind, String libId, EntryStyle? style) async {
-    if (libId.isEmpty) return;
-    if (style == null) {
-      final cur = lookupByLibId(_rowStyle, libId);
-      if (cur == null || !cur.containsKey(kind.name)) return;
-      removeByLibId(_rowStyle, libId);
-      if (cur.length > 1) {
-        final rest = Map<String, EntryStyle>.from(cur)..remove(kind.name);
-        _rowStyle[libId] = rest;
-      }
-    } else {
-      if (styleForId(kind, libId) == style && hasRowStyle(libId)) {
-        final cur = lookupByLibId(_rowStyle, libId);
-        if (cur?[kind.name] == style) return;
-      }
-      final cur = lookupByLibId(_rowStyle, libId);
-      removeByLibId(_rowStyle, libId);
-      final next = Map<String, EntryStyle>.from(cur ?? const {});
-      next[kind.name] = style;
-      _rowStyle[libId] = next;
-    }
-    _bump();
-    await _saveRowStyle();
-  }
-
-  /// 设置某个库的底纹图案；null 表示清掉本库覆盖。
-  static Future<void> setRowPattern(
-      LibEntryKind kind, String libId, EntryPattern? p) async {
-    if (libId.isEmpty) return;
-    if (p == null) {
-      if (lookupByLibId(_rowPattern, libId) == null) return;
-      removeByLibId(_rowPattern, libId);
-    } else {
-      if (patternForId(kind, libId) == p &&
-          lookupByLibId(_rowPattern, libId) == p) {
-        return;
-      }
-      removeByLibId(_rowPattern, libId);
-      _rowPattern[libId] = p;
-    }
-    _bump();
-    await _saveRowStyle();
-  }
-
-  /// 清掉某个库的全部外观/图案覆盖。
-  static Future<void> resetRow(String libId) async {
-    if (libId.isEmpty) return;
-    final a = removeByLibId(_rowStyle, libId);
-    final b = removeByLibId(_rowPattern, libId);
-    if (a + b == 0) return;
-    _bump();
-    await _saveRowStyle();
-  }
-
-  /// 恢复某层级图案为默认。
-  static Future<void> resetPattern(LibEntryKind kind) =>
-      setPattern(kind, kDefaultEntryPattern[kind]!);
-
-  /// 该层级的「外观 + 图案」是否都不再是默认——设置页唯一判据。
-  ///
-  /// 0.9.387 删过「显式 || 偏离」的合体谓词；这里不是复活它：外观**没有**
-  /// 显式表（[setStyle] 就是值本身），图案同理。设置页只问「这一行有没有
-  /// 东西可恢复」，恢复默认之后必须立刻变成「默认」，所以只能看偏离。
-  static bool isStyleCustom(LibEntryKind kind) =>
-      styleFor(kind) != kDefaultEntryStyle[kind] ||
-      patternFor(kind) != kDefaultEntryPattern[kind];
-
-  static String encodeStyle() => jsonEncode(<String, dynamic>{
-        'style': {
-          for (final e in entryStyle.entries) e.key.name: e.value.toJson(),
-        },
-        'pattern': {
-          for (final k in LibEntryKind.values) k.name: patternFor(k).name,
-        },
-        // 只落「显式选过」的层级：从未设过的层级不该因为写了一次盘就变成
-        // 「已选过」。
-        if (_styleExplicit.isNotEmpty)
-          _styleExKey: <String>[
-            for (final k in LibEntryKind.values)
-              if (_styleExplicit.contains(k.name)) k.name,
-          ],
-      });
-
-  static Future<void> saveStyle() =>
-      savePrefString(stylePrefsKey, encodeStyle());
-
-  /// 容错读入：任何层级缺失/非法都回落默认，不阻断启动。
-  ///
-  /// 0.9.391：落盘格式由「层级 → 外观」的平铺 Map 改成
-  /// `{style: {...}, pattern: {...}}`（要有图案）。旧格式还在盘上，必须能读：
-  /// 顶层没有 `style` 键时整张表按旧格式解析（图案全默认）。
-  static void applyStyleJson(Object? v) {
-    entryStyle
-      ..clear()
-      ..addAll(kDefaultEntryStyle);
-    _pattern
-      ..clear()
-      ..addAll(kDefaultEntryPattern);
-    _styleExplicit.clear();
-    _bump();
-    if (v is! Map) return;
-    // 0.9.398：`se` 只认字符串项；旧盘（无 `se`）下「偏离默认」的层级视为
-    // 显式——它确实是用户调出来的。
-    final se = v[_styleExKey];
-    if (se is List) {
-      for (final k in se) {
-        if (k is String && LibEntryKind.values.any((e) => e.name == k)) {
-          _styleExplicit.add(k);
-        }
-      }
-    }
-    final legacy = !v.containsKey('style');
-    final stylePart = legacy ? v : v['style'];
-    if (stylePart is Map) {
-      for (final k in LibEntryKind.values) {
-        entryStyle[k] =
-            EntryStyle.fromJson(stylePart[k.name], kDefaultEntryStyle[k]!);
-      }
-    }
-    final patternPart = v['pattern'];
-    if (patternPart is Map) {
-      for (final k in LibEntryKind.values) {
-        _pattern[k] = patternFromWire(patternPart[k.name]) ??
-            kDefaultEntryPattern[k]!;
-      }
-    }
-    if (se is! List) {
-      for (final k in LibEntryKind.values) {
-        if (styleFor(k) != kDefaultEntryStyle[k] ||
-            patternFor(k) != kDefaultEntryPattern[k]) {
-          _styleExplicit.add(k.name);
-        }
-      }
-    }
-  }
-
-  /// 线名 → 图案；未知/缺失返回 null（调用方决定回落）。
-  static EntryPattern? patternFromWire(Object? raw) {
-    if (raw is! String) return null;
-    for (final p in EntryPattern.values) {
-      if (p.name == raw) return p;
-    }
-    return null;
-  }
 
   /// 单元库 → 所属顶级单元库 id。由 `UnitBadgeRegistry.setFrom` 填入，
   /// 只做数据查询，不在这里解析目录名。
@@ -946,156 +455,6 @@ class LibraryBadge {
     return '';
   }
 
-  /// 0.9.359：`decorationFor(kind, argb)` 已删。
-  ///
-  /// 它把底纹与边框合成一个 `BoxDecoration`，而渲染层从 0.9.356 起就分两层
-  /// 画（`fillDecorationFor` 进 `decoration`、`borderDecorationFor` 进
-  /// `foregroundDecoration`）——原因写在 [borderDecorationFor] 里：边框不能
-  /// 参与布局测量。合成版于是成了**第三个入口**：`lib/` 内零调用，只有六个
-  /// 测试文件在读它。留着它的坏处不是「多一个函数」，而是测试对着一个
-  /// 生产路径上不存在的组合体断言「边框在 decoration 里」——真正渲染出来的
-  /// 词条根本没有那条边框，断言永远绿。
-  ///
-  /// 现在测试一律分别断言两层：边框看 [borderDecorationFor]（宽度/颜色/圆角），
-  /// 底纹看 [fillDecorationFor]（浓度/圆角）。
-
-  /// 词条底纹（**不含边框**）。
-  ///
-  /// 拆成两层的唯一理由（owner 2026-11-27）：
-  /// > 「还有叫你不要动词条占用面积的大小，调粗边框占用不就变大了吗」
-  ///
-  /// `Container` 会把 `decoration` 的 `padding`（即 `Border.dimensions`）
-  /// 加到内容内边距上——边框一旦画在 `decoration` 里，边框粗细就同时决定
-  /// 词条占位面积：1.2 与 0.5 三档并排时宽度差 1.4dp，改成设置里的 3.0 会
-  /// 让整排词条跟着变宽、换行位置漂移。边框必须画在不参与测量的层。
-  static BoxDecoration fillDecorationFor(LibEntryKind kind, int argb) {
-    final st = styleFor(kind);
-    return BoxDecoration(
-      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
-      borderRadius: BorderRadius.circular(kEntryRadius),
-    );
-  }
-
-  /// 底纹图案的颜色：与底色同色系、按「底纹浓度」取反后的亮度差。
-  ///
-  /// 图案只是同色系微差（默认很淡），必须随 [fillAlpha] 一起算——把图案
-  /// 画成固定白/黑会让深色词条上出现刺眼条纹；按底色亮度选白或黑再把不
-  /// 透明度压到 8%，则在任何底色上都只是「略深一点的同色」。
-  static int patternColorOn(int argb) {
-    // foregroundArgbOn 给出该底色上文字应当用的黑/白；图案用它、但大幅
-    // 降低不透明度：文字要清、图案只要可见。
-    final base = foregroundArgbOn(argb);
-    final c = colorFromArgb(base).withValues(alpha: 0.10);
-    return argbOfColor(c);
-  }
-
-  /// 把图案画进词条**内部**、裁到同一圆角里。
-  ///
-  /// 用 `DecorationImage` 而不是再包一层 `ClipRRect + CustomPaint`：后者会
-  /// 再插一个 widget 层，且裁剪/尺寸由外层决定，很容易在某个入口漏掉
-  /// （此前三种词条各自画一遍，设置页预览与卡片上的图案对不上）。
-  /// `DecorationImage` 是同一
-  /// 个 `BoxDecoration` 的一部分——占位、圆角、尺寸统统不变。
-  static DecorationImage? patternImageFor(LibEntryKind kind, int argb) {
-    return _patternImage(patternFor(kind), argb);
-  }
-
-  static DecorationImage? _patternImage(EntryPattern p, int argb,
-      {double fillAlpha = 0.90}) {
-    if (p == EntryPattern.none) return null;
-    // 底色必须画进图案块里（见 _EntryPatternImage.fill）：
-    // BoxDecoration.image 会盖住同级的 color。
-    final fillArgb =
-        argbOfColor(colorFromArgb(argb).withValues(alpha: fillAlpha));
-    return DecorationImage(
-      image: _EntryPatternImage(p, patternColorOn(argb), fillArgb),
-      fit: BoxFit.cover,
-      // 图案块很小（8–10 逻辑像素一格），按格重复；不插值，边缘清爽。
-      repeat: ImageRepeat.repeat,
-    );
-  }
-
-  /// 设置页「底纹图案」选项的缩略预览底：复用词条真正用的图案块
-  /// （同一个 `_EntryPatternImage`），只是把浓度压到 55%，让 22×22 的
-  /// 小方块里既看得到底色也看得到纹理。
-  ///
-  /// 不另画一遍：第 135 批的教训就是设置页与卡片各画一套，最后对不上。
-  static BoxDecoration patternSwatchDecoration(EntryPattern p) {
-    const int argb = 0xFF8B5CF6;
-    return BoxDecoration(
-      color: colorFromArgb(argb).withValues(alpha: 0.55),
-      borderRadius: BorderRadius.circular(4),
-      image: _patternImage(p, argb, fillAlpha: 0.55),
-    );
-  }
-
-  /// 把图案合成进底纹（颜色 + 圆角 + 图案三者同一个 decoration）。
-  static BoxDecoration fillDecorationWithPatternFor(
-          LibEntryKind kind, int argb) {
-    final st = styleFor(kind);
-    return BoxDecoration(
-      color: colorFromArgb(argb).withValues(alpha: st.fillAlpha),
-      borderRadius: BorderRadius.circular(kEntryRadius),
-      image: patternImageFor(kind, argb),
-    );
-  }
-
-  /// 按**具体库**取外观/图案的底纹（词条是按库渲染的，入口只这一个）。
-  ///
-  /// 颜色仍按库（上层算好传进来），这里只把「边框/底纹/图案」换成该库的
-  /// 覆盖值——颜色链与外观链**不共用**一张表，否则「恢复本库颜色」会连
-  /// 外观一起清掉。
-  static BoxDecoration fillDecorationForLib(
-      LibEntryKind kind, String libId, int argb,
-      {EntryStyle? overrideStyle, EntryPattern? overridePattern}) {
-    // override 仅供「本库外观」对话框的实时预览用：把正在拖动的候选值直接
-    // 画出来，不走落盘表。真正上屏的词条永远不传 override（读 styleForId /
-    // patternForId），所以两条路径不会出现「预览是 A、卡片是 B」。
-    final st = overrideStyle ?? styleForId(kind, libId);
-    final pat = overridePattern ?? patternForId(kind, libId);
-    final img = _patternImage(pat, argb, fillAlpha: st.fillAlpha);
-    // owner 2026-11-30：「底纹图案没有作用、没有预览」。
-    //
-    // 根因不是图案没画，是画法：BoxDecoration 同时给 color 与 image 时，
-    // image 会先铺满整块、把 color 盖住；而图案块除线条外全透明，用户看到
-    // 的就是「一片什么都没有」。图案块必须自带底色。
-    return BoxDecoration(
-      color: img == null
-          ? colorFromArgb(argb).withValues(alpha: st.fillAlpha)
-          : null,
-      borderRadius: BorderRadius.circular(kEntryRadius),
-      image: img,
-    );
-  }
-
-  /// 按具体库取边框（前景层，不参与测量）。
-  static BoxDecoration borderDecorationForLib(
-      LibEntryKind kind, String libId,
-      {EntryStyle? overrideStyle}) {
-    final st = overrideStyle ?? styleForId(kind, libId);
-    final base = Color(st.borderColor ??
-        (kind == LibEntryKind.top ? 0xFFFFFFFF : 0xFF000000));
-    return BoxDecoration(
-      borderRadius: BorderRadius.circular(kEntryRadius),
-      border: Border.all(
-          color: base.withValues(alpha: st.borderAlpha), width: st.borderWidth),
-    );
-  }
-
-  /// 词条边框（前景层，`Container.foregroundDecoration` 用）。
-  ///
-  /// 前景装饰不参与布局：同一个词条无论边框 0.5 还是 3.0，占位面积与
-  /// 文字位置都不变，只有视觉描边变粗。
-  static BoxDecoration borderDecorationFor(LibEntryKind kind) {
-    final st = styleFor(kind);
-    final base = Color(st.borderColor ??
-        (kind == LibEntryKind.top ? 0xFFFFFFFF : 0xFF000000));
-    return BoxDecoration(
-      borderRadius: BorderRadius.circular(kEntryRadius),
-      border: Border.all(
-          color: base.withValues(alpha: st.borderAlpha), width: st.borderWidth),
-    );
-  }
 
   /// P1：单元库 id → 词条层级（顶级单元库 / 中间单元库 / 其它）。
   ///
@@ -1703,12 +1062,7 @@ class LibraryBadge {
       emoji
         ..clear()
         ..addAll(parseEmoji(await readPrefString(emojiPrefsKey)));
-      // P1：三层级外观（边框粗细/透明度 + 底纹浓度）。
-      // `applyStyleJson` 自己判 `is! Map`（含 null），不需要这里再包一层 try：
-      // 坏 JSON 已经在 `decodePrefJson` 里变成 null，不会抛。
-      applyStyleJson(decodePrefJson(await readPrefString(stylePrefsKey)));
-      // P1：按库的外观/图案覆盖。与层级模板分两个键，坏数据只清这一张。
-      _applyRowStyleJson(decodePrefJson(await readPrefString(rowStylePrefsKey)));
+
     } catch (_) {}
     // 0.9.390：六个 `_apply*` / 直接覆写里，只有外观 `applyStyleJson` 不通知。
     // 于是任何一处**单独** `await LibraryBadge.load()`（作者总览、另一页
@@ -1817,10 +1171,6 @@ class LibBadgeChip extends StatelessWidget {
   /// 已算好的 emoji 后缀；null 表示按 [unitId] 走 [LibraryBadge.emojiFor]。
   final String? emoji;
 
-  /// 预览用候选外观（「本库外观」对话框实时预览）。null = 读落盘表。
-  /// 真正上屏的词条不传这两个值，保持「一个来源」。
-  final EntryStyle? styleOverride;
-  final EntryPattern? patternOverride;
 
   /// 单条词条最大宽度。信息区（播放页/作者头）用 [kBadgeChipMaxWidth]；
   /// 固定尺寸的小卡片（150dp 作者卡）必须传更小的值，否则媒体库+单元库
@@ -1834,8 +1184,7 @@ class LibBadgeChip extends StatelessWidget {
       this.unitId = '',
       this.kind = LibEntryKind.unit,
       this.emoji,
-      this.styleOverride,
-      this.patternOverride,
+
       this.maxWidth = kBadgeChipMaxWidth});
 
   @override
@@ -1855,130 +1204,43 @@ class LibBadgeChip extends StatelessWidget {
             final base = LibraryBadge.stripIndex(label);
             return e.isEmpty ? base : '$base$e';
           }();
-    // owner 2026-11-27：词条在播放页太长。库名最长 42 字、中位 15 字，
-    // 不设上限就会撑满信息区。上限按「一行两三条」取，超出省略。
+    final foreground = colorFromArgb(LibraryBadge.textColorOn(color));
+    final glyph = label.startsWith('+') ? null : switch (kind) {
+      LibEntryKind.top => LibBadgeKind.top,
+      LibEntryKind.unit => LibBadgeKind.unit,
+      LibEntryKind.basic => LibBadgeKind.basic,
+      LibEntryKind.author => null,
+    };
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth),
       child: Container(
-        // 内边距是**固定值**（不是 `decoration.padding`）：边框改粗细时
-        // 占位面积与文字位置都不许变（owner 2026-11-27「调粗边框占用不就
-        // 变大了吗」）。底纹画在 decoration、边框画在 foregroundDecoration，
-        // 后者不参与测量。
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-        // P1 底纹图案：与底色同一个 decoration（`DecorationImage`），占位、
-        // 圆角、尺寸都不变；边框仍在 foregroundDecoration。
-        decoration: LibraryBadge.fillDecorationForLib(kind, unitId, color,
-            overrideStyle: styleOverride, overridePattern: patternOverride),
-        foregroundDecoration: LibraryBadge.borderDecorationForLib(kind, unitId,
-            overrideStyle: styleOverride),
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          // `height: 1`：行高等于字号，文字在上下固定的内边距里自然居中。
-          // 用 1.25 时多出的行距并不均匀分到上下两半，单行文本看起来会
-          // 偏下（owner 2026-11-27：「词条里的文字要放在词条区域的中央」）。
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 9,
-            height: 1.0,
-            fontWeight: FontWeight.w600,
-            color: colorFromArgb(LibraryBadge.textColorOn(color)),
-          ),
+        padding: EdgeInsets.symmetric(horizontal: glyph == null ? 5 : 1, vertical: 1),
+        decoration: BoxDecoration(
+          color: colorFromArgb(color),
+          borderRadius: BorderRadius.circular(kEntryRadius),
         ),
+        child: LayoutBuilder(builder: (context, cons) {
+          // 极窄约束（被邻近内容挤到只剩几像素）时收起角标，避免 Row 溢出；
+          // 正常宽度下角标与文字原样显示。
+          final showGlyph = glyph != null && cons.maxWidth >= 10;
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            if (showGlyph) CornerGlyph(kind: glyph, color: foreground),
+            Flexible(child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              // `height: 1`：行高等于字号，文字在上下固定的内边距里自然居中。
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 9,
+                height: 1.0,
+                fontWeight: FontWeight.w600,
+                color: foreground,
+              ),
+            )),
+          ]);
+        }),
       ),
     );
   }
-}
-
-/// 设置页「底纹图案」选项的缩略预览（owner 2026-12-11 第 41 条：
-/// 「底纹图案无预览」——此前四项只有中文名，选之前看不到纹理）。
-///
-/// 绘制来源与词条同一处（[LibraryBadge.patternSwatchDecoration] →
-/// 同一个 `_EntryPatternImage`）；尺寸固定 22×22，纯预览，不参与测量，
-/// 也不改词条本身的形状/尺寸/圆角。
-class EntryPatternSwatch extends StatelessWidget {
-  final EntryPattern pattern;
-
-  const EntryPatternSwatch(this.pattern, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 22,
-      height: 22,
-      decoration: LibraryBadge.patternSwatchDecoration(pattern),
-    );
-  }
-}
-
-/// P1 底纹图案的**绘制**实现（`DecorationImage` 的 image provider）。
-///
-/// 为什么是 `ImageProvider` 而不包一层 `CustomPaint`：词条底纹必须与底色
-/// 在**同一个** `BoxDecoration` 里（圆角裁剪、占位测量都由它决定），
-/// `DecorationImage` 恰好接受任意 `ImageProvider`，于是图案成为 decoration
-/// 的一部分而不是第二个图层——四种词条各自加边框/底纹时，占位面积仍然一致。
-///
-/// 图案是纯函数（enum + 一个颜色），不读盘、不进图片缓存：`loadImage` 直接
-/// 把合成好的 12×12 块交给 `ImageInfo`，再由 decoration 按格重复。
-class _EntryPatternImage extends ImageProvider<_EntryPatternImage> {
-  final EntryPattern pattern;
-  final int color;
-
-  /// 方块底色（含透明度）。必须由这里画：BoxDecoration 同时给 color 与
-  /// image 时图片会盖住 color，图案块若透明就只剩线条、看不到底纹。
-  final int fill;
-
-  const _EntryPatternImage(this.pattern, this.color, this.fill);
-
-  @override
-  Future<_EntryPatternImage> obtainKey(ImageConfiguration configuration) =>
-      Future<_EntryPatternImage>.value(this);
-
-  @override
-  ImageStreamCompleter loadImage(
-      _EntryPatternImage key, ImageDecoderCallback decode) {
-    return OneFrameImageStreamCompleter(
-      Future<ImageInfo>.value(ImageInfo(image: _paintTile())),
-    );
-  }
-
-  /// 合成 12×12 的图案块（逻辑尺寸由 `BoxDecoration` 按逻辑像素重复）。
-  ui.Image _paintTile() {
-    const int s = 12;
-    final rec = ui.PictureRecorder();
-    final c = Canvas(rec);
-    // 先铺底色再画线条：同一个方块两层，重复铺开就是「有底纹的词条」。
-    c.drawRect(
-        ui.Rect.fromLTWH(0, 0, s.toDouble(), s.toDouble()),
-        Paint()..color = Color(fill));
-    final line = Paint()
-      ..color = Color(color)
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
-    switch (pattern) {
-      case EntryPattern.none:
-        break;
-      case EntryPattern.diagonal:
-        c.drawLine(const Offset(-2, 8), const Offset(8, -2), line);
-        c.drawLine(const Offset(4, 14), const Offset(14, 4), line);
-      case EntryPattern.lines:
-        c.drawLine(const Offset(0, 6), const Offset(12, 6), line);
-      case EntryPattern.dots:
-        final dot = Paint()..color = Color(color);
-        c.drawCircle(const Offset(3, 3), 0.9, dot);
-        c.drawCircle(const Offset(9, 9), 0.9, dot);
-    }
-    return rec.endRecording().toImageSync(s, s);
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is _EntryPatternImage &&
-      other.pattern == pattern &&
-      other.color == color &&
-      other.fill == fill;
-
-  @override
-  int get hashCode => Object.hash(pattern, color);
 }

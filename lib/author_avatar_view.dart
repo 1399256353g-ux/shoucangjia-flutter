@@ -137,7 +137,7 @@ class AuthorAvatarView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final src = mediaPath.trim();
-    // 统一占位：无图/加载中/失败都不空白，用首字母圆形占位（emoji 安全）。
+    // 仅无图或读取失败才显示首字，等待图片时保留尺寸。
     final placeholder = AvatarLetterPlaceholder(name: name, size: size);
     return ClipOval(
       child: SizedBox(
@@ -155,7 +155,7 @@ class AuthorAvatarView extends StatelessWidget {
                 // 预热、不同尺寸的圆形头像与放大图共用缩图解码键。
                 memCacheWidth: kAvatarImageWidth,
                 fadeInDuration: Duration.zero,
-                placeholder: (_, __) => placeholder,
+                placeholder: (_, __) => const SizedBox.expand(),
                 errorWidget: (_, __, ___) => placeholder,
               ),
       ),

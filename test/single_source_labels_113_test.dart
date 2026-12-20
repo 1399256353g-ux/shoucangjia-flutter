@@ -41,8 +41,7 @@ void main() {
           view.contains("'\${units.length} 个\${levelName(LibEntryKind.top)}'"),
           isTrue,
           reason: '计数文案若自立门户，改名后会出现「媒体库 … 3 个单元库」');
-      expect(view.contains("'当前连接下没有可显示的\${levelName(LibEntryKind.top)}"),
-          isTrue);
+      expect(view.contains("'暂无媒体库，请在设置中检查连接和文件结构'"), isTrue);
       // 展开分组标题（单元库 / 基础库）同样读表。
       expect(view.contains('child: Text(levelName(LibEntryKind.basic)'), isTrue);
     });

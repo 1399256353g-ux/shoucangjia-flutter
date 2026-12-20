@@ -10,15 +10,6 @@ import 'package:shoucangjia/library_badge.dart';
 /// 0.9.359：渲染层把底纹与边框拆成两层（边框不参与布局测量），
 /// `LibraryBadge.decorationFor` 已删。测试要「一眼看形状」时用这个本地合成体：
 /// 圆角取两层中任一（两层的圆角必须相同），边框取前景层，底纹取填充层。
-BoxDecoration _entryDeco(LibEntryKind kind, int argb) {
-  final fill = LibraryBadge.fillDecorationFor(kind, argb);
-  final border = LibraryBadge.borderDecorationFor(kind);
-  return BoxDecoration(
-    color: fill.color,
-    borderRadius: fill.borderRadius,
-    border: border.border,
-  );
-}
 
 
 /// 第一百批（0.9.345）：**第四类词条（作者）没有独立外观**、
@@ -55,48 +46,6 @@ void main() {
           <String>['top', 'unit', 'basic', 'author']);
     });
 
-    test('四种圆角完全一致（形状一致是硬约束）', () {
-      final radii = <double>{
-        for (final k in LibEntryKind.values)
-          (_entryDeco(k, 0xFF336699).borderRadius
-                  as BorderRadius)
-              .topLeft
-              .x,
-      };
-      expect(radii, <double>{kEntryRadius});
-    });
-
-    test('作者档的边宽/底纹既不等于单元库也不等于基础库', () {
-      // 「差异化」不是「互不相同就行」：作者词条与单元库/基础库放在同一排里，
-      // 若与其中一档完全相同，用户还是分不出「这是等级还是库归属」。
-      double w(LibEntryKind k) => LibraryBadge.styleFor(k).borderWidth;
-      double fa(LibEntryKind k) => LibraryBadge.styleFor(k).fillAlpha;
-      expect(w(LibEntryKind.author), isNot(w(LibEntryKind.unit)));
-      expect(w(LibEntryKind.author), isNot(w(LibEntryKind.basic)));
-      expect(fa(LibEntryKind.author), isNot(fa(LibEntryKind.unit)));
-      expect(fa(LibEntryKind.author), isNot(fa(LibEntryKind.basic)));
-      // 三档仍然保持「媒体库最粗 → 单元库 → 作者 → 基础库最细」的相对关系，
-      // 这不影响 owner 认可的现有观感，只是把第四档塞进已有的梯度里。
-      expect(w(LibEntryKind.top), greaterThan(w(LibEntryKind.unit)));
-      expect(w(LibEntryKind.unit), greaterThan(w(LibEntryKind.author)));
-      expect(w(LibEntryKind.author), greaterThan(w(LibEntryKind.basic)));
-    });
-
-    test('作者档可以单独自定义，并且不影响其它三档', () async {
-      await LibraryBadge.setStyle(LibEntryKind.author,
-          const EntryStyle(borderWidth: 2.2, borderAlpha: 0.9, fillAlpha: 0.3));
-      expect(LibraryBadge.isStyleCustom(LibEntryKind.author), isTrue);
-      for (final k in <LibEntryKind>[
-        LibEntryKind.top,
-        LibEntryKind.unit,
-        LibEntryKind.basic
-      ]) {
-        expect(LibraryBadge.isStyleCustom(k), isFalse, reason: k.name);
-      }
-      await LibraryBadge.resetStyle(LibEntryKind.author);
-      expect(LibraryBadge.isStyleCustom(LibEntryKind.author), isFalse);
-    });
-
     testWidgets('作者词条行里的等级词条用的是 author 外观', (tester) async {
       await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
@@ -112,27 +61,6 @@ void main() {
       expect(kinds, contains(LibEntryKind.unit));
     });
 
-    test('设置页四种都有可点的行，且层级名是日常叫法', () {
-      final main = libRaw('lib/main.dart');
-      // 0.9.359：层级中文名只允许有一份表（`lib/level_names.dart`）。
-      final names = libRaw('lib/level_names.dart');
-      for (final label in <String>['媒体库', '单元库', '基础库', '作者']) {
-        expect(names.contains("'$label'"), isTrue, reason: label);
-        // 中文名不得在 main.dart 的**层级标签表**里再写一份。页面标题
-        // （首页 AppBar 的「媒体库」）是另一件事，不算层级标签。
-        expect(
-            RegExp("LibEntryKind\\.\\w+:\\s*'$label'").hasMatch(main), isFalse,
-            reason: '$label 的层级标签不得在 main.dart 再写一份');
-        expect(
-            RegExp("LibBadgeKind\\.\\w+:\\s*'$label'").hasMatch(main), isFalse,
-            reason: '$label 的角标标签不得在 main.dart 再写一份');
-      }
-      expect(names.contains('LibEntryKind.author:'), isTrue);
-      // 设置页遍历的必须是全部四档（少一档 = 少一个可点入口）。
-      expect(main.contains('for (final kind in LibEntryKind.values)'), isTrue);
-      // 两处标签入口都读同一份表（角标页与词条外观页）。
-      expect(main.contains('levelName('), isTrue);
-    });
   });
 
   group('继承来源：与分发链同一条（不再只认媒体库根）', () {

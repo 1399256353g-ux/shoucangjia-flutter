@@ -22,7 +22,7 @@ library;
 
 import 'package:flutter/material.dart'
     show
-        BoxConstraints,
+        BoxConstraints, Colors, ButtonStyle,
         EdgeInsets,
         Icon,
         IconButton,
@@ -58,6 +58,7 @@ Widget cardActionButton({
 }) =>
     IconButton(
       key: buttonKey,
+      style: cardOverlayStyle,
       tooltip: tooltip,
       iconSize: kCardActionIconSize,
       visualDensity: VisualDensity.compact,
@@ -67,3 +68,10 @@ Widget cardActionButton({
       icon: Icon(icon),
       onPressed: onPressed,
     );
+
+final ButtonStyle cardOverlayStyle = IconButton.styleFrom(
+        backgroundColor: Colors.black45,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: Colors.black45,
+        disabledForegroundColor: Colors.white70,
+      );

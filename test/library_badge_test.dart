@@ -83,17 +83,13 @@ void main() {
   });
 
   group('词条变更信号（已渲染词条靠它即时生效）', () {
-    test('改色 / 改外观 / 改 emoji 都递增', () async {
+    test('改色 / 改 emoji 都递增', () async {
       final v0 = LibraryBadge.revision.value;
       await LibraryBadge.setColor('unit-a', 0xFF010203);
       final v1 = LibraryBadge.revision.value;
       expect(v1, greaterThan(v0));
-      await LibraryBadge.setStyle(LibEntryKind.basic,
-          const EntryStyle(borderWidth: 2, borderAlpha: 1, fillAlpha: 0.5));
-      final v2 = LibraryBadge.revision.value;
-      expect(v2, greaterThan(v1));
       await LibraryBadge.setEmoji('unit-a', '🔥');
-      expect(LibraryBadge.revision.value, greaterThan(v2));
+      expect(LibraryBadge.revision.value, greaterThan(v1));
     });
 
     test('顶级继承色 / 基础库色 / 清除也递增', () async {
@@ -118,12 +114,8 @@ void main() {
       // 并通知一次（「选了它」与「从未设过」要能区分）；等标记落定后，再写
       // 同一值才是真空操作。
       await LibraryBadge.setEmoji('unit-b', '');
-      await LibraryBadge.setStyle(
-          LibEntryKind.top, LibraryBadge.styleFor(LibEntryKind.top));
       final v2 = LibraryBadge.revision.value;
       await LibraryBadge.setEmoji('unit-b', '');
-      await LibraryBadge.setStyle(
-          LibEntryKind.top, LibraryBadge.styleFor(LibEntryKind.top));
       expect(LibraryBadge.revision.value, v2);
     });
   });

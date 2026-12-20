@@ -137,7 +137,7 @@ Future<CoverMenuOutcome?> showCoverMenu(
       _toastResult(context, ok: r.ok, message: r.message);
       if (!r.ok) return null;
       actions.onChanged?.call();
-      return r.url.isEmpty ? null : CoverMenuOutcome.forUrl(actions.urlOf(r.url));
+      return CoverMenuOutcome.forUrl(r.url.isEmpty ? '' : actions.urlOf(r.url));
     case 'history':
       return _pickHistory(context, actions);
     case 'auto':
@@ -271,7 +271,7 @@ Future<CoverMenuOutcome?> _pickHistory(
   if (!r.ok) return null;
   actions.onChanged?.call();
   final u = r.url.isNotEmpty ? r.url : picked.url;
-  return u.isEmpty ? const CoverMenuOutcome.auto() : CoverMenuOutcome.forUrl(actions.urlOf(u));
+  return CoverMenuOutcome.forUrl(u.isEmpty ? '' : actions.urlOf(u));
 }
 
 /// 清除自定义封面：不可撤销，必须二次确认。

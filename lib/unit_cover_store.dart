@@ -80,6 +80,18 @@ class UnitCoverStore {
   }
 
   /// 写入。[url] 为空串表示「恢复自动」。
+  static void applyResult(String key, {required bool auto, required String url}) {
+    if (!auto && url.isEmpty) {
+      forget(key);
+    } else {
+      set(key, auto ? '' : url);
+    }
+  }
+
+  static void forget(String key) {
+    if (_byKey.remove(key) != null) revision.value++;
+  }
+
   static void set(String key, String url) {
     if (!_isWellFormed(key)) return;
     final v = url.trim();

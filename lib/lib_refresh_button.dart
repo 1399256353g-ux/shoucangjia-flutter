@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'card_action_button.dart';
 import 'error_text.dart';
 import 'toast.dart';
 import 'loading_view.dart';
@@ -59,6 +60,7 @@ class _LibQuickRefreshButtonState extends State<LibQuickRefreshButton> {
   Widget build(BuildContext context) {
     return IconButton(
       key: ValueKey('lib-refresh-${widget.libId}'),
+      style: cardOverlayStyle,
       tooltip: _busy ? '正在刷新' : '快速刷新（重建索引 + 重拉封面）',
       iconSize: 18,
       visualDensity: VisualDensity.compact,

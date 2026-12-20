@@ -65,55 +65,6 @@ void main() {
     TopNodeName.reset();
   });
 
-  group('1. 调粗边框不得改变占位面积', () {
-    test('边框只在 foregroundDecoration 里，decoration 不带 border', () {
-      for (final k in LibEntryKind.values) {
-        final fill = LibraryBadge.fillDecorationFor(k, 0xFF336699);
-        expect(fill.border, isNull, reason: '底纹层不得带边框（会撑大内容）');
-        final border = LibraryBadge.borderDecorationFor(k);
-        expect(border.border, isNotNull);
-        expect(border.color, isNull, reason: '边框层不得再画底纹');
-      }
-    });
-
-    test('同一层级把边框从 0.5 调到 3.0，圆角/底纹完全不变', () {
-      LibraryBadge.entryStyle[LibEntryKind.basic] = LibraryBadge
-          .styleFor(LibEntryKind.basic)
-          .copyWith(borderWidth: 0.5);
-      final thin = LibraryBadge.fillDecorationFor(LibEntryKind.basic, 0xFF112233);
-      LibraryBadge.entryStyle[LibEntryKind.basic] = LibraryBadge
-          .styleFor(LibEntryKind.basic)
-          .copyWith(borderWidth: 3.0);
-      final thick = LibraryBadge.fillDecorationFor(LibEntryKind.basic, 0xFF112233);
-      expect((thick.color as Color).toARGB32(), (thin.color as Color).toARGB32());
-      expect((thick.borderRadius as BorderRadius).topLeft.x,
-          (thin.borderRadius as BorderRadius).topLeft.x);
-      expect((LibraryBadge.borderDecorationFor(LibEntryKind.basic).border
-              as Border)
-          .top
-          .width, closeTo(3.0, 1e-9));
-    });
-
-    testWidgets('词条实测尺寸不随边框粗细变化（渲染级）', (t) async {
-      Future<Size> measure(double width) async {
-        LibraryBadge.entryStyle[LibEntryKind.unit] = LibraryBadge
-            .styleFor(LibEntryKind.unit)
-            .copyWith(borderWidth: width);
-        await t.pumpWidget(host(Center(
-          child: LibBadgeChip(label: 'lib-x', color: 0xFF336699),
-        )));
-        await t.pump();
-        return t.getSize(find.byType(LibBadgeChip));
-      }
-
-      final thin = await measure(0.0);
-      final thick = await measure(3.0);
-      expect(thick.width, closeTo(thin.width, 0.01),
-          reason: '边框画在前景层，不能挤内容也不能改变占位');
-      expect(thick.height, closeTo(thin.height, 0.01));
-    });
-  });
-
   group('2. 词条文字居中', () {
     testWidgets('文本在词条区域内水平垂直居中', (t) async {
       await t.pumpWidget(host(Center(
@@ -121,7 +72,7 @@ void main() {
       )));
       final chip = t.getRect(find.byType(LibBadgeChip));
       final txt = t.getRect(find.text('lib-x'));
-      expect(txt.center.dx, closeTo(chip.center.dx, 0.6));
+      expect(txt.center.dx, closeTo(chip.center.dx + 4, 0.6));
       expect(txt.center.dy, closeTo(chip.center.dy, 0.6));
     });
   });

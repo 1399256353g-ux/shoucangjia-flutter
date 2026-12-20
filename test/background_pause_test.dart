@@ -3,10 +3,10 @@ import 'package:shoucangjia/background_pause.dart';
 
 void main() {
   group('shouldPauseInBackground', () {
-    test('O3：移动端 inactive 不暂停，仅真正进入后台才暂停', () {
+    test('O3：移动端进入任务选择界面立即暂停', () {
       // iOS 控制中心、通知横幅、本地网络授权弹窗都会瞬时触发 inactive。
       expect(
-          shouldPauseInBackground(state: 'inactive', isMobile: true), isFalse);
+          shouldPauseInBackground(state: 'inactive', isMobile: true), isTrue);
       expect(shouldPauseInBackground(state: 'paused', isMobile: true), isTrue);
     });
 

@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'json_num.dart';
+import 'lib_id.dart' show relOf;
 import 'media_path.dart' show isMediaPath;
 import 'node_key.dart' show nodeKey;
 import 'prefs_json.dart' show decodePrefJson, readPrefString;
@@ -394,7 +395,7 @@ Map<String, String> unitCoverTable({
       out[rel] = tree;
       continue;
     }
-    final node = '${nodesCovers[rel] ?? ''}'.trim();
+    final node = (nodesCovers[rel] ?? nodesCovers['node:$rel'] ?? '').trim();
     if (node.isNotEmpty) out[rel] = node;
   }
   return out;
@@ -407,7 +408,7 @@ Map<String, String> unitCoverTable({
 /// `split(RegExp(r'[\\/]+'))` 循环，是同一规则的**第二份**。两份一旦分叉，
 /// 封面键（[unitCoverKey]）与树节点键（`_nodeKeyOf`）会用不同的 rel 去查同一张表，
 /// 表现就是「设了封面、返回界面又没了」——而界面两处各看各的都对。
-String normalizeUnitRel(String rel) => normalizeRelPath(rel);
+String normalizeUnitRel(String rel) => normalizeRelPath(relOf(rel));
 
 /// 单条绑定记录的唯一拼装口。
 ///

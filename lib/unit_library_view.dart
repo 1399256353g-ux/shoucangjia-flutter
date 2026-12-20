@@ -382,6 +382,9 @@ String basicCoverUrl(BasicLib basic,
     {String preset = '', String firstThumb = '', bool ignoreCustom = false}) {
   final p = ignoreCustom ? '' : preset.trim();
   if (p.isNotEmpty) return p;
+  if (!ignoreCustom && basic.coverUrl.isNotEmpty) {
+    return absoluteMediaUrl(basic.serverBase, lib: basic.id, path: basic.coverUrl);
+  }
   final top = topPlayed(WorkPlaysStore.countsFor(basic.id));
   // `fc` 只在调用方没指定时兜底用，保证「库 → 封面」只有一套取値口径。
   final fb = firstThumb.trim().isNotEmpty ? firstThumb : basic.firstCover;
@@ -577,6 +580,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        StarredEntryCard(count: liveStars.length, onTap: widget.onOpenStars),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Row(children: [
@@ -600,11 +604,10 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
                     const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
-        StarredEntryCard(count: liveStars.length, onTap: widget.onOpenStars),
         if (units.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
-            child: Text('当前连接下没有可显示的${levelName(LibEntryKind.top)}',
+            child: Text('暂无媒体库，请在设置中检查连接和文件结构',
                 style: kHintTextStyle),
           ),
         // 与其他卡片一样铺成网格，单元库卡片尺寸更大。
@@ -1017,7 +1020,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
     if (!mounted || out == null) return;
     // 空串＝恢复自动；非空＝用这张图。写入 store 即触发重建，
     // 不再依赖本卡片的 setState（那样页面一重建就丢）。
-    UnitCoverStore.set(_coverKey, out.auto || out.url.isEmpty ? '' : out.url);
+    UnitCoverStore.applyResult(_coverKey, auto: out.auto, url: out.url);
   }
 
   @override
@@ -1297,6 +1300,7 @@ class _StarButtonState extends State<_StarButton> {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: _on ? '取消星标' : '星标单元库',
+      style: cardOverlayStyle,
       iconSize: 22,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
@@ -1695,7 +1699,7 @@ class _BasicLibCardState extends State<BasicLibCard> {
     }
     final out = await showCoverMenu(context, menu);
     if (!mounted || out == null) return;
-    UnitCoverStore.set(_coverKey, out.auto || out.url.isEmpty ? '' : out.url);
+    UnitCoverStore.applyResult(_coverKey, auto: out.auto, url: out.url);
   }
 
   Widget _badge() {
