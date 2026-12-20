@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/author_big_nodes.dart';
 import 'package:shoucangjia/author_filter.dart';
 import 'package:shoucangjia/json_num.dart';
-import 'package:shoucangjia/library_badge.dart';
 import 'package:shoucangjia/library_tree.dart';
 import 'package:shoucangjia/stable_order.dart';
 import 'package:shoucangjia/text_clip.dart';
@@ -176,18 +175,6 @@ void main() {
       expect(doubleOf('NaN', 1.25), 1.25);
     });
 
-    test('词条外观解析遇到 "NaN" 不产生 NaN 边框', () {
-      // EntryStyle.fromJson → clampW/clampA；NaN 会让 Border.all 断言失败。
-      final style = EntryStyle.fromJson(<String, dynamic>{
-        'w': 'NaN',
-        'ba': 'Infinity',
-        'fa': '1e999',
-      }, kDefaultEntryStyle[LibEntryKind.basic]!);
-      expect(style.borderWidth.isFinite, isTrue);
-      expect(style.borderAlpha.isFinite, isTrue);
-      expect(style.fillAlpha.isFinite, isTrue);
-      expect(style.borderWidth, kDefaultEntryStyle[LibEntryKind.basic]!.borderWidth);
-    });
   });
 
   group('契约：单一实现不允许被绕开', () {

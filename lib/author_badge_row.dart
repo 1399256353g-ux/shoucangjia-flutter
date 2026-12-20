@@ -247,12 +247,7 @@ class _BadgeToggleChip extends StatelessWidget {
               color: fg.withValues(alpha: 0.10),
               borderRadius: BorderRadius.circular(kEntryRadius),
             ),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(kEntryRadius),
-              border: Border.all(
-                  color: fg.withValues(alpha: 0.28),
-                  width: LibraryBadge.styleFor(LibEntryKind.basic).borderWidth),
-            ),
+
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(expanded ? Icons.expand_less : Icons.expand_more,
                   size: 11, color: fg.withValues(alpha: 0.75)),

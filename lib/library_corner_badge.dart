@@ -434,3 +434,19 @@ class _CornerGlyphPainter extends CustomPainter {
   bool shouldRepaint(covariant _CornerGlyphPainter old) =>
       old.pattern != pattern || old.color != color;
 }
+
+class CornerGlyph extends StatelessWidget {
+  final LibBadgeKind kind;
+  final Color color;
+  const CornerGlyph({super.key, required this.kind, required this.color});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: LibraryCornerBadge.revision,
+    builder: (_, __, ___) => CustomPaint(
+      size: const Size.square(8),
+      painter: _CornerGlyphPainter(
+        pattern: LibraryCornerBadge.patternFor(kind), color: color),
+    ),
+  );
+}

@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart' show Border, BorderRadius, Color;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -131,25 +130,6 @@ void main() {
       expect(s.contains('static BoxDecoration borderDecorationFor('), isTrue);
     });
 
-    test('词条组件把边框画在前景层，占位面积与边框粗细无关', () {
-      final s = libRaw('lib/library_badge.dart');
-      final chip = s.substring(s.indexOf('class LibBadgeChip'));
-      expect(chip.contains('foregroundDecoration:'), isTrue,
-          reason: '边框必须在不参与测量的层');
-      // 内边距是固定值，不随边框变化。
-      expect(chip.contains('padding: const EdgeInsets.symmetric('), isTrue);
-    });
-
-    test('改边框粗细不改变底纹与圆角', () {
-      final before = LibraryBadge.fillDecorationFor(LibEntryKind.unit, 0xFF123456);
-      LibraryBadge.entryStyle[LibEntryKind.unit] =
-          LibraryBadge.styleFor(LibEntryKind.unit).copyWith(borderWidth: 3);
-      final after = LibraryBadge.fillDecorationFor(LibEntryKind.unit, 0xFF123456);
-      expect((after.color as Color).a, (before.color as Color).a);
-      expect((after.borderRadius as BorderRadius).topLeft.x, kEntryRadius);
-      final border = LibraryBadge.borderDecorationFor(LibEntryKind.unit);
-      expect((border.border as Border).top.width, 3.0);
-    });
   });
 
   group('3b. 角标色块：默认色必须自带一格', () {

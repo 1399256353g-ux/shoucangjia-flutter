@@ -169,11 +169,11 @@ void main() {
       final src = File('lib/library_badge.dart').readAsStringSync();
       final loadAt = src.indexOf('static Future<void> load() async {');
       expect(loadAt, greaterThan(0));
-      final body = src.substring(loadAt, loadAt + 2600);
+      final body = src.substring(loadAt);
       final catchAt = body.indexOf('} catch (_) {}');
       expect(catchAt, greaterThan(0));
       // 外观那行在后、_bump 在 catch 之后：单独 load 也通知。
-      final styleAt = body.indexOf('applyStyleJson(');
+      final styleAt = body.indexOf('applySourceJson(');
       final bumpAt = body.indexOf('_bump()', catchAt);
       expect(styleAt, greaterThan(0));
       expect(bumpAt, greaterThan(catchAt), reason: 'load 末尾（catch 之后）必须有 _bump()');

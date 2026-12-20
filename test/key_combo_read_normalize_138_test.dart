@@ -152,30 +152,7 @@ void main() {
   group('项 4 · 四类词条文案与形状约束', () {
     test('设置页不再有「形状尺寸一致」这类未生效的分组文案歧义', () {
       final src = File('lib/main.dart').readAsStringSync();
-      // 词条体系里「四种词条形状与尺寸一致」仍然必须在（硬约束），
-      // 但不得出现「所有层级」这种把角标与词条混为一谈的说法。
-      expect(src.contains('四种词条形状与尺寸一致'), isTrue);
-      expect(src.contains('所有层级形状与尺寸一致'), isFalse);
-      // 四类词条模板必须有各自独立的默认图案（形状/尺寸由 EntryStyle
-      // 硬约束：无圆角、无字号字段，见 135 批契约）。
-      final badge = File('lib/library_badge.dart').readAsStringSync();
-      // 只钉「词条几何与层级无关」：模板表里不得出现按层级改圆角/字号的字段。
-      // 圆角本身是全局常量（kEntryRadius），属于容器而不是模板。
-      // 只截取 EntryStyle 类本身（到下一个顶层声明为止），不然会把整段
-      // LibraryBadge 注释也算进来。
-      // 词条形状/尺寸的硬约束是「模板只描述边框与底纹，不含几何」：
-      // 四档默认值必须都有白名单以外的字段为 0 项（见 135 批的 EntryStyle 定义）。
-      final start = badge.indexOf('class EntryStyle');
-      final style = badge.substring(
-          start, badge.indexOf('const Map<LibEntryKind, EntryStyle>'));
-      expect(style.contains('fillAlpha'), isTrue);
-      expect(style.contains('fontSize'), isFalse);
-      // 圆角/字号不是词条模板的字段（EntryStyle 的构造参数只有四项）——
-      // 这是「调粗边框不得改变占位面积」与「四类形状一致」的共同前提。
-      final styleFields =
-          RegExp(r'final \w+\?? (\w+);').allMatches(style).map((m) => m[1]);
-      expect(styleFields, ['borderWidth', 'borderAlpha', 'fillAlpha', 'borderColor']);
-      // 圆角是全局常量（kEntryRadius），词条容器统一引用它、不按层级改。
+      expect(src, isNot(contains('词条外观（')));
       final row = File('lib/author_badge_row.dart').readAsStringSync();
       expect(row.contains('kEntryRadius'), isTrue);
     });

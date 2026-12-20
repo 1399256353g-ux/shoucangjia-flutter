@@ -858,7 +858,7 @@ class LibMeta {
     // 单连接：树根本身就是媒体库（它的 children 是单元库）。
     // 根下没有任何单元库时不返回空壳，避免界面上多一个空分组。
     if (tree.children.isEmpty) return const <UnitLibrary>[];
-    return <UnitLibrary>[tree];
+    if (tree.isEmpty) return const <UnitLibrary>[];
   }
 
   /// P3：单元库 → 所属顶级节点 id。顶级节点自身返回自己。
@@ -1066,6 +1066,7 @@ class LibMeta {
               }
             }
           }
+          if (lj is Map && base.isEmpty) base = '${lj['root'] ?? ''}'.trim();
           if (lj is Map && base.isNotEmpty) {
             final ljm = Map<String, dynamic>.from(lj);
             basics = basicsUnderBase(ljm, base);
@@ -1078,7 +1079,10 @@ class LibMeta {
                 bigNames[id] = '${e['name'] ?? id}';
               }
             }
-            if (basics.isNotEmpty) {
+            if (basics.isEmpty && '${ljm['root'] ?? ''}'.isNotEmpty) {
+              allBasics = basicsUnderBase(ljm, '${ljm['root']}');
+            }
+            if (basics.isNotEmpty || allBasics.isNotEmpty) {
               // 单元库节点的 rel 以库根（libraries.json `root`）为坐标系，
               // 而基础库默认按注册库 base 换算；两者不同源时按前缀永远匹配
               // 不上，词条会全部落到 SECRET。这里额外用库根坐标建一份
@@ -2908,7 +2912,13 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   /// 带序号时同一个库还可能有两种写法，用名字做键会出现「展开又自己收起来」。
   final Set<String> expandedTopSections = <String>{};
   List<BasicLib> otherBasics = const [];
-  LibMeta? meta;
+  List<LibMeta> _colorSources = const [];
+  LibMeta? _sourceFor(String id) {
+    for (final source in _colorSources) {
+      if (source.basicById(id) != null || source.units.any((u) => u.id == id)) return source;
+    }
+    return null;
+  }
   bool loading = true;
   String? err;
 
@@ -2943,13 +2953,21 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       });
     }
     try {
-      final m = await LibMeta.load(cfg.lib);
+      final sources = <String, LibMeta>{};
+      await _loadRegisteredMetas(sources);
+      if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
+      final trees = <String, LibMeta>{
+        for (final source in sources.values)
+          if (source.unitTree != null) source.sourceServerId: source,
+      };
       if (!mounted) return;
       setState(() {
-        meta = m;
+        _colorSources = trees.values.toList();
         // 顶级 SECRET 只承载「无归属基础库」兜底，不参与逐库配色。
         units = [
-          for (final u in m.units)
+          for (final m in _colorSources)
+            for (final u in m.units)
+
             if (u.id != 'secret') u
         ];
         // owner 2026-12-05：「库词条设置还没改过来」。
@@ -2961,11 +2979,15 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // 层级判定与首页/筛选面板同一处：`LibMeta.tops`（单连接＝树根，
         // 多连接＝`media:` 那一层）。不在本页另写一套。
         tops = [
-          for (final u in m.tops)
+          for (final m in _colorSources)
+            for (final u in m.tops)
+
             if (!u.isEmpty) u
         ];
         basics = [
-          for (final u in m.units)
+          for (final m in _colorSources)
+            for (final u in m.units)
+
             if (u.id != 'secret') ...u.basics
         ];
         // P2：按顶级单元库分组（结构归组）。子单元库顺序按树深度优先；
@@ -3032,7 +3054,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   /// 单元库），而卡片走的是注册表 `flattenUnits` 顺序——同一个单元库两边
   /// 自动色可能不同。统一走 [UnitBadgeRegistry.orderOr]。
   List<String> get _order => UnitBadgeRegistry.orderOr(
-      meta?.unitOrder ?? [for (final u in units) u.id]);
+      [for (final u in units) u.id]);
 
   @override
   Widget build(BuildContext context) {
@@ -3052,17 +3074,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
                     child: Text(
-                        '词条按四类组织：媒体库设色后向下继承给其下所有'
-                        '单元库/基础库；单元库可各自覆盖；基础库自己的颜色优先级最高；'
-                        '作者一档管作者卡上那枚等级词条。'
-                        '分发规则：任何单元库设的色都会向下分发给它的基础库/作品/作者，'
-                        '更近的一层设过色时以更近的那层为准。'
-                        '四种词条形状与尺寸一致，只用边框/底纹区分。',
+                        '颜色按媒体库、单元库、基础库逐级继承，单独设置的颜色优先。词条左侧图案可在「库角标」中调整。',
                         style: kHintTextStyle),
                   ),
-                  const _SectionHeader('词条外观（四类边框 / 底纹）'),
-                  _entryStyleSection(),
-                  const SizedBox(height: 8),
+
                   const _SectionHeader('按媒体库设置词条色'),
                   // P2：按媒体库分类——每个媒体库根一节，展开就是它的
                   // 单元库与基础库；不依赖任何名称文本，只按树结构归组。
@@ -3070,7 +3085,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   if (tops.isEmpty && units.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(24),
-                      child: Text('未发现单元库：请先在「文件结构」里勾选节点文件夹。',
+                      child: Text('暂无可配色的库，请检查网络连接和文件结构。',
                           textAlign: TextAlign.center,
                           style: kHintTextStyle),
                     ),
@@ -3082,215 +3097,6 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   const SizedBox(height: 24),
                 ]),
     );
-  }
-
-  /// P2：一个顶级单元库的分组——它自己的词条、下级单元库、基础库。
-  Widget _entryStyleSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
-          child: Text(
-              '四种词条（媒体库 / 单元库 / 基础库 / 作者）的圆角、内边距、字号'
-              '固定一致，只能调边框粗细、边框颜色、边框深浅与底纹浓度'
-              '（词条底色仍在下方按库设置）。作者那一档指作者卡上的等级词条。'
-              '边框加粗只改视觉、不改变词条占位。调完即时生效，也可单层级恢复默认。',
-              style: kHintTextStyle),
-        ),
-        for (final kind in LibEntryKind.values)
-          _entryStyleTile(kind, levelName(kind)),
-      ],
-    );
-  }
-
-  Widget _entryStyleTile(LibEntryKind kind, String label) {
-    final st = LibraryBadge.styleFor(kind);
-    final custom = LibraryBadge.isStyleCustom(kind);
-    final pat = LibraryBadge.patternFor(kind);
-    return ListTile(
-      dense: true,
-      title: Row(children: [
-        Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
-        const SizedBox(width: 8),
-        // 预览用该层级真实外观（底色用中性色，只看边框/底纹）。
-        LibBadgeChip(label: label, color: 0xFF8B5CF6, kind: kind),
-      ]),
-      // L14 第三十二出口：四档词条外观（媒体库/单元库/基础库/作者）的
-      // 外观摘要行。这行把三个读数并排放在同一串里：`边宽 1.5 · 边框透明度
-      // 45% · 底纹浓度 12%`。改了任一层的外观设置，这四行就一起重写。
-      // 比例字形下 `1.0→1.5` 边宽、`9%→10%`、`99%→100%` 位数一变，后面
-      // 「边框透明度 / 底纹浓度 / 图案」几个中文起点就横挪；相邻的滑杆读数
-      // （第八出口）、分节标题（第二十三出口）都已走唯一出口，这里漏抄。
-      // 只换字体特性，11px 与结构一字未动。
-      subtitle: Text(
-          '边宽 ${st.borderWidth.toStringAsFixed(1)} · '
-          '边框透明度 ${(st.borderAlpha * 100).round()}% · '
-          '底纹浓度 ${(st.fillAlpha * 100).round()}% · '
-          '图案 ${kEntryPatternNames[pat] ?? pat.name}',
-          style: withTabularNumerals(const TextStyle(fontSize: 11))),
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (custom)
-          IconButton(
-            tooltip: '恢复默认',
-            icon: const Icon(Icons.restart_alt, size: 18),
-            onPressed: () async {
-              // 外观与图案同一行：恢复默认必须两样一起回，否则按钮在、
-              // 点下去只剩图案还是自定义（「恢复默认」名不副实）。
-              await LibraryBadge.resetStyle(kind);
-              await LibraryBadge.resetPattern(kind);
-              if (mounted) setState(() {});
-            },
-          ),
-        Text(custom ? '自定义' : '默认',
-            style: TextStyle(
-                fontSize: 12,
-                color: custom ? Colors.lightBlueAccent : Colors.grey)),
-      ]),
-      onTap: () async {
-        final v = await _showEntryStyleDialog(kind, label, st, pat);
-        if (v == null) return;
-        await LibraryBadge.setStyle(kind, v.style);
-        await LibraryBadge.setPattern(kind, v.pattern);
-        if (mounted) setState(() {});
-      },
-    );
-  }
-
-  /// 边宽 / 边框颜色 / 边框透明 / 底纹；圆角与尺寸没有入口（形状固定）。
-  ///
-  /// owner 2026-11-26：「边框颜色调不了」——此前边框色写死在代码里
-  /// （顶级白、其余黑），只能调粗细和透明度。现在可选颜色。
-  Future<({EntryStyle style, EntryPattern pattern})?> _showEntryStyleDialog(
-      LibEntryKind kind, String label, EntryStyle initial,
-      EntryPattern initialPattern) async {
-    var w = initial.borderWidth;
-    var ba = initial.borderAlpha;
-    var fa = initial.fillAlpha;
-    var bc = initial.borderColor ??
-        (kDefaultEntryStyle[kind]?.borderColor ?? 0xFFFFFFFF);
-    var p = initialPattern;
-    return showDialog<({EntryStyle style, EntryPattern pattern})>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text('$label · 词条外观'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            _sliderRow('边框粗细', w, 0, 3, 31, (v) => setDlg(() => w = v),
-                '${w.toStringAsFixed(1)}dp'),
-            // 边框颜色：与词条底色用的同一套色板，点一下即预览。
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 2),
-                child: Text('边框颜色',
-                    style: kHintTextStyle),
-              ),
-            ),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final c in LibraryBadge.palette)
-                GestureDetector(
-                  onTap: () => setDlg(() => bc = c),
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: Color(c),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: bc == c ? Colors.lightBlueAccent : Colors.black26,
-                        width: bc == c ? 2.5 : 1,
-                      ),
-                    ),
-                    child: bc == c
-                        ? const Icon(Icons.check,
-                            size: 15, color: Colors.white)
-                        : null,
-                  ),
-                ),
-            ]),
-            _sliderRow('边框深浅', ba, 0, 1, 20, (v) => setDlg(() => ba = v),
-                '${(ba * 100).round()}%'),
-            _sliderRow('底纹浓度', fa, 0, 1, 20, (v) => setDlg(() => fa = v),
-                '${(fa * 100).round()}%'),
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text('底纹图案', style: kHintTextStyle),
-            ),
-            Wrap(spacing: 6, children: [
-              for (final e in EntryPattern.values)
-                ChoiceChip(
-                  // 选项自带缩略纹理：点之前就能看到「纯色/斜纹/横线/点阵」
-                  // 长什么样（第 41 条「底纹图案无预览」）。
-                  avatar: EntryPatternSwatch(e),
-                  label: Text(kEntryPatternNames[e] ?? e.name),
-                  selected: p == e,
-                  onSelected: (_) => setDlg(() => p = e),
-                ),
-            ]),
-            const SizedBox(height: 8),
-            Center(
-              // 实时预览：与「本库词条外观」弹层同一口径，把正在拖动的
-              // 候选值直接画出来（不走落盘表）。此前这里只画落盘值，
-              // 选边框色 / 切底纹图案时预览一动不动，看起来像「配色不生效」。
-              child: LibBadgeChip(
-                  label: label,
-                  color: 0xFF8B5CF6,
-                  kind: kind,
-                  styleOverride: EntryStyle(
-                      borderWidth: w,
-                      borderAlpha: ba,
-                      fillAlpha: fa,
-                      borderColor: bc),
-                  patternOverride: p),
-            ),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消')),
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop((
-                      style: kDefaultEntryStyle[kind]!,
-                      pattern: kDefaultEntryPattern[kind]!,
-                    )),
-                child: const Text('默认')),
-            FilledButton(
-                onPressed: () => Navigator.of(ctx).pop((
-                      style: EntryStyle(
-                          borderWidth: w,
-                          borderAlpha: ba,
-                          fillAlpha: fa,
-                          borderColor: bc),
-                      pattern: p,
-                    )),
-                child: const Text('确定')),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sliderRow(String label, double value, double min, double max,
-      int divisions, ValueChanged<double> onChanged, String shown) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Expanded(child: Text(label, style: const TextStyle(fontSize: 12))),
-        // L14 第八个出口：词条外观弹层里 6 个滑杆（边框粗细/边框深浅/底纹浓度，
-        // 层级页与单库页各一套）的读数就在滑杆右侧，拖动时每帧重写。
-        // 读数形如 `1.5dp`、`45%`，位数随时变化：比例字形下 `9%` → `10%`
-        // 会让文字块左右喘一口，手指正在拖的那条滑杆看起来在抖。
-        // 走 text_numerals 唯一出口，12px / grey 由 kHintTextStyle 原样保留。
-        Text(shown, style: withTabularNumerals(kHintTextStyle)),
-      ]),
-      Slider(
-          value: value.clamp(min, max).toDouble(),
-          min: min,
-          max: max,
-          divisions: divisions,
-          onChanged: onChanged),
-    ]);
   }
 
   Widget _topSection(UnitLibrary top) {
@@ -3326,19 +3132,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       for (final b in subBasics)
         if (LibraryBadge.isEmojiExplicit(b.id)) b.id,
     ].length;
-    final styleCount = (customized.isNotEmpty || emojiCount > 0)
-        ? <int>{
-            if (LibraryBadge.isStyleExplicit(LibEntryKind.top)) 0,
-            if (LibraryBadge.isStyleExplicit(LibEntryKind.unit)) 1,
-            if (LibraryBadge.isStyleExplicit(LibEntryKind.basic)) 2,
-            if (LibraryBadge.isStyleExplicit(LibEntryKind.author)) 3,
-          }.length
-        : 0;
-    final summary = customized.isEmpty && emojiCount == 0 && styleCount == 0
+    final summary = customized.isEmpty && emojiCount == 0
         ? '未自定义 · 点开设置'
         : '已自定义 ${customized.length} 项'
-            '${emojiCount > 0 ? ' · 后缀 $emojiCount' : ''}'
-            '${styleCount > 0 ? ' · 外观 $styleCount 档' : ''}';
+            '${emojiCount > 0 ? ' · 后缀 $emojiCount' : ''}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3421,7 +3218,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       inheritedFrom.isEmpty
           ? ''
           : libEntryTitle(
-              inheritedFrom, meta?.unitNameOf(inheritedFrom) ?? '');
+              inheritedFrom, _sourceFor(inheritedFrom)?.unitNameOf(inheritedFrom) ?? '');
+
 
   /// 按树递归画一个单元库节点：本行 → 它自己的基础库 → 它的下级。
   ///
@@ -3495,9 +3293,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         : (leafUnit
             ? '末级 · 可分发给下级'
             : '非末级 · 不分发（下级各用自己的词条）');
-    // P1：本库自己的外观/图案覆盖（边框/底纹/图案）。层级模板在下面的
-    // 「词条外观」一节，这里只给「这个库不一样」一个入口，恢复即回模板。
-    final rowCustom = LibraryBadge.hasRowStyle(id);
+
     return ListTile(
       contentPadding:
           EdgeInsets.fromLTRB(isTop ? 16 : (16.0 + 24 * depth), 0, 16, 0),
@@ -3525,37 +3321,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            if (rowCustom)
-              InkWell(
-                key: ValueKey('row-style-reset-$id'),
-                onTap: () async {
-                  await LibraryBadge.resetRow(id);
-                  if (mounted) setState(() {});
-                },
-                child: const Padding(
-                  padding: EdgeInsets.only(right: 6),
-                  child: Icon(Icons.restart_alt, size: 16),
-                ),
-              ),
-            InkWell(
-              key: ValueKey('row-style-edit-$id'),
-              onTap: () async {
-                final v = await _showRowStyleDialog(
-                    name, id, rowKind,
-                    LibraryBadge.styleForId(rowKind, id),
-                    LibraryBadge.patternForId(rowKind, id));
-                if (v == null) return;
-                await LibraryBadge.setRowStyle(rowKind, id, v.style);
-                await LibraryBadge.setRowPattern(rowKind, id, v.pattern);
-                if (mounted) setState(() {});
-              },
-              child: const Padding(
-                padding: EdgeInsets.only(right: 6),
-                child: Icon(Icons.tune, size: 16),
-              ),
-            ),
-          ]),
+
           if (emoji.isNotEmpty)
             Text(emoji, style: const TextStyle(fontSize: 16, height: 1.1)),
           Text(
@@ -3599,94 +3365,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     );
   }
 
-  /// P1：**单个库**的词条外观（边框/底纹/图案）。返回 null 表示取消。
-  ///
-  /// 与层级对话框是两件事：那一页管「四种词条的默认长相」，这里管「这一个
-  /// 库长得不一样」。形状尺寸（圆角/内边距/字号）两处都没有入口——硬约束。
-  Future<({EntryStyle? style, EntryPattern? pattern})?> _showRowStyleDialog(
-      String label, String libId, LibEntryKind kind,
-      EntryStyle initial, EntryPattern initialPattern) async {
-    var w = initial.borderWidth;
-    var ba = initial.borderAlpha;
-    var fa = initial.fillAlpha;
-    var bc = initial.borderColor ??
-        (kDefaultEntryStyle[kind]?.borderColor ?? 0xFFFFFFFF);
-    var p = initialPattern;
-    return showDialog<({EntryStyle? style, EntryPattern? pattern})>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text('$label · 本库词条外观'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('只改这一个库；恢复层级默认即回到四档模板。',
-                  style: kHintTextStyle),
-              _sliderRow('边框粗细', w, 0, 3, 31, (v) => setDlg(() => w = v),
-                  '${w.toStringAsFixed(1)}dp'),
-              _sliderRow('边框深浅', ba, 0, 1, 20, (v) => setDlg(() => ba = v),
-                  '${(ba * 100).round()}%'),
-              _sliderRow('底纹浓度', fa, 0, 1, 20, (v) => setDlg(() => fa = v),
-                  '${(fa * 100).round()}%'),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text('底纹图案', style: kHintTextStyle),
-              ),
-              Wrap(spacing: 6, children: [
-                for (final e in EntryPattern.values)
-                  ChoiceChip(
-                    // 与层级外观弹层同一处缩略预览（第 41 条）。
-                    avatar: EntryPatternSwatch(e),
-                    label: Text(kEntryPatternNames[e] ?? e.name),
-                    selected: p == e,
-                    onSelected: (_) => setDlg(() => p = e),
-                  ),
-              ]),
-              const SizedBox(height: 8),
-              Center(
-                // 实时预览：把正在拖动的候选值直接画出来（不走落盘表），
-                // 拖粗细/深浅/浓度、切图案时预览立即跟着变。落盘仍只在「确定」。
-                child: LibBadgeChip(
-                    label: label,
-                    color: 0xFF8B5CF6,
-                    unitId: libId,
-                    kind: kind,
-                    styleOverride: EntryStyle(
-                        borderWidth: w,
-                        borderAlpha: ba,
-                        fillAlpha: fa,
-                        borderColor: bc),
-                    patternOverride: p),
-              ),
-            ]),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消')),
-            TextButton(
-                onPressed: () => Navigator.of(ctx)
-                    .pop((style: null as EntryStyle?, pattern: null as EntryPattern?)),
-                child: const Text('恢复层级默认')),
-            FilledButton(
-                onPressed: () => Navigator.of(ctx).pop((
-                  style: EntryStyle(
-                      borderWidth: w,
-                      borderAlpha: ba,
-                      fillAlpha: fa,
-                      borderColor: bc),
-                  pattern: p
-                )),
-                child: const Text('确定')),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// P1：基础库词条——自己设色优先，否则继承单元库/媒体库。
   Widget _basicTile(BasicLib b, {int depth = 1}) {
-    final unitId = meta?.unitOfBasic(b.id) ?? '';
+    final unitId = _sourceFor(b.id)?.unitOfBasic(b.id) ?? '';
+
     final color = LibraryBadge.basicColorFor(b.id, unitId, order: _order);
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
     // 于是「来源=自动分配」被显示成「继承」，改了来源看不出变化。
