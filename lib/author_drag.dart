@@ -294,27 +294,6 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
               ),
             ),
           ),
-          // 展开后：左侧边缘右滑跟手收回
-          if (!widget.preview)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: AuthorDrag.edgeDragWidth,
-              // 跟手时保留识别器，只禁止新指针起手。
-              child: IgnorePointer(
-                ignoring: p < 0.999,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: _edgeStart,
-                  onHorizontalDragUpdate: (d) => _edgeUpdate(d, w),
-                  onHorizontalDragEnd: _edgeEnd,
-                  onHorizontalDragCancel: () {
-                    if (!_closing) widget.drag.settleTo(1, opening: true);
-                  },
-                ),
-              ),
-            ),
         ]);
       },
       child: widget.child,
@@ -325,7 +304,16 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: surface,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: _edgeStart,
+        onHorizontalDragUpdate: (d) => _edgeUpdate(d, w),
+        onHorizontalDragEnd: _edgeEnd,
+        onHorizontalDragCancel: () {
+          if (!_closing) widget.drag.settleTo(1, opening: true);
+        },
+        child: surface,
+      ),
     );
   }
 }

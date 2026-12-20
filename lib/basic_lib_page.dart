@@ -4,6 +4,8 @@ import 'json_num.dart';
 import 'text_numerals.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'dizi_route.dart';
 import 'mount_revision.dart';
 import 'package:http/http.dart' as http;
 import 'http_json.dart';
@@ -316,7 +318,7 @@ class BasicLibPage extends StatefulWidget {
   /// 依赖分组数据、且各页规则不一致。现在把合并卡本身传出去：
   /// 卡片里已经写明「这个人属于哪几个库」，作者页直接用，不再二次推断。
   final void Function(String authorName, List<String> libs) onOpenAuthor;
-  final void Function(List<dynamic> works, int index)? onPlay;
+  final void Function(List<dynamic> works, int index, Rect? origin)? onPlay;
 
   /// 作者来源词条：本基础库所属单元库的名称与配色（由调用方按单元库树算出）。
   final String sourceLabel;
@@ -1119,7 +1121,7 @@ class _BasicLibPageState extends State<BasicLibPage>
             key: const ValueKey('basic-categories'),
             tooltip: '分类树',
             icon: const Icon(Icons.account_tree_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            onPressed: () => Navigator.of(context).push(DiziRoute<void>(
               builder: (_) => CategoryTreePage(
                 basic: b,
                 urlOf: widget.urlOf,
@@ -2009,7 +2011,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                             }))
                     : (widget.onPlay == null
                         ? null
-                        : () => widget.onPlay!(filtered, i)),
+                        : () => widget.onPlay!(filtered, i, cardBounds(c))),
               ),
               // 管理态的选中角标（点整张卡即切换，不遮住卡片点击面）。
               //

@@ -162,7 +162,7 @@ import 'ui_auto_hide.dart';
 import 'ui_fade.dart';
 import 'immersive.dart';
 import 'interval_label.dart';
-import 'instant_route.dart';
+import 'dizi_route.dart';
 import 'gesture_verdict.dart';
 import 'volume_control.dart';
 import 'playback_menu.dart';
@@ -2381,7 +2381,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 用户要先从一个「全局」入口进去再自己找是哪台服务器。节点属于各自
   /// 服务端的 `nodes.json`（挂载不跨单元库），所以这里只交这一条连接。
   Future<void> _openFolders(ServerConn s) async {
-    await Navigator.of(context).push(MaterialPageRoute<void>(
+    await Navigator.of(context).push(DiziRoute<void>(
       builder: (_) => FolderStructurePage(
         sources: [
           FolderSource(
@@ -2717,7 +2717,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (nav.canPop()) {
       nav.pop(true);
     } else if (cfg.base.isNotEmpty) {
-      nav.pushReplacement(MaterialPageRoute(builder: (_) => const HomePage()));
+      nav.pushReplacement(DiziRoute(builder: (_) => const HomePage()));
     }
   }
 
@@ -4887,7 +4887,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
         final i = list.indexWhere((w) => '${w['id'] ?? ''}' == want);
         if (i >= 0) start = i;
       }
-      await Navigator.of(context).push(MaterialPageRoute<void>(
+      await Navigator.of(context).push(PlayerRoute(
         builder: (_) => PlayerPage(works: list, start: start, lib: lib),
       ));
     } catch (err) {
@@ -5036,7 +5036,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                   onPressed: e.author.isEmpty
                       ? null
                       : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          DiziRoute<void>(
                               builder: (_) => AuthorPage(
                                   name: e.author,
                                   libs: [
@@ -5475,20 +5475,20 @@ class SettingsHubPage extends StatelessWidget {
           // 以为「这里要填 IP」。副标题只说明这一项做什么。
           subtitle: const Text('管理设备连接 · 可添加多个地址并聚合库'),
           onTap: () => Navigator.of(context)
-              .push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+              .push(DiziRoute(builder: (_) => const SettingsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.library_books_outlined),
           title: const Text('爬虫设置'),
           subtitle: const Text('选择 / 添加 / 删除库 · 库根爬虫 · 维护检查'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => const MediaCrawlerSettingsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.tune),
           title: const Text('自定义'),
           subtitle: const Text('主题外观 · 词条配色 · 库角标 · 按键绑定 · 播放设置 · 缓存'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => const CustomizationHubPage())),
         ),
         // 诊断合并：动作记录（Breadcrumb）+ 错误记录（CrashLog + 缩图缓存）
@@ -5497,7 +5497,7 @@ class SettingsHubPage extends StatelessWidget {
           leading: const Icon(Icons.bug_report_outlined),
           title: const Text('诊断'),
           subtitle: const Text('动作记录 + 错误记录 · 崩溃/停播/封面异常排查'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => DiagnosticsPage(
                     // owner 2026-11-28：这里曾在地址后面接了个 `douyin`——
                     // 那是遗留元数据库的 id（`cfg.libName` 为空时回落 `cfg.lib`），
@@ -5521,7 +5521,7 @@ class SettingsHubPage extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.system_update_alt),
           title: const Text('检查更新'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          onTap: () => Navigator.of(context).push(DiziRoute<void>(
             builder: (_) => AppUpdatePage(base: cfg.base),
           )),
         ),
@@ -5532,7 +5532,7 @@ class SettingsHubPage extends StatelessWidget {
           // 任何可写控件（PROJECT_RULES §八：等级由服务端权威、App 只读）。
           // 入口文案承诺的事在下一屏不存在，用户只会去找那个不存在的开关。
           subtitle: const Text('D–S 等级词条 · 由服务端统一管理，此处只读'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => const AuthorGradeSettingsPage())),
         ),
         ListTile(
@@ -5570,20 +5570,20 @@ class CustomizationHubPage extends StatelessWidget {
           title: const Text('主题外观'),
           subtitle: const Text('多套配色 · 点击即时预览，不用重启'),
           onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ThemeSettingsPage())),
+              DiziRoute(builder: (_) => const ThemeSettingsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.sell_outlined),
           title: const Text('库词条配色'),
           subtitle: const Text('按媒体库分类 · 向下继承 · 逐级分发'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => const LibraryBadgeColorsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.workspaces_outline),
           title: const Text('库角标'),
           subtitle: const Text('媒体库 / 单元库 / 基础库的图案与颜色 · 立即生效'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          onTap: () => Navigator.of(context).push(DiziRoute(
               builder: (_) => const CornerBadgeSettingsPage())),
         ),
         const _StripIndexTile(),
@@ -5593,28 +5593,28 @@ class CustomizationHubPage extends StatelessWidget {
           title: const Text('按键绑定'),
           subtitle: const Text('桌面/硬件键盘快捷键 · 支持组合键'),
           onTap: () => Navigator.of(context)
-              .push(MaterialPageRoute(builder: (_) => const KeyBindingsPage())),
+              .push(DiziRoute(builder: (_) => const KeyBindingsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.tune),
           title: const Text('播放设置'),
           subtitle: const Text('图文间隔 · 全屏控制栏 · 滑动预加载'),
           onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PlaybackSettingsPage())),
+              DiziRoute(builder: (_) => const PlaybackSettingsPage())),
         ),
         ListTile(
           leading: const Icon(Icons.visibility_off_outlined),
           title: const Text('已隐藏的作品'),
           subtitle: const Text('播放页「不感兴趣」存于本机 · 可逐条选择恢复'),
           onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const HiddenWorksPage())),
+              DiziRoute(builder: (_) => const HiddenWorksPage())),
         ),
         ListTile(
           leading: const Icon(Icons.cleaning_services_outlined),
           title: const Text('缓存'),
           subtitle: const Text('封面缓存目录 · 上限与自动清理 · 立即清空'),
           onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const CacheSettingsPage())),
+              DiziRoute(builder: (_) => const CacheSettingsPage())),
         ),
       ]),
     );
@@ -7117,7 +7117,7 @@ class _LibraryPageState extends State<LibraryPage> {
         if (u != null) starred.add(u);
       }
     }
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    Navigator.of(context).push(DiziRoute<void>(
       builder: (_) => StarredUnitsPage(
         units: starred,
         onOpenUnit: _openUnit,
@@ -7195,12 +7195,12 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _openUnit(UnitLibrary u) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    Navigator.of(context).push(DiziRoute<void>(
       builder: (c) => UnitLibraryPage(
         unit: u,
         stars: stars.toSet(),
         headersOf: cfg.headersFor,
-        onOpenUnit: (sub) => Navigator.of(c).push(MaterialPageRoute<void>(
+        onOpenUnit: (sub) => Navigator.of(c).push(DiziRoute<void>(
           builder: (_) => UnitLibraryPage(
             unit: sub,
             stars: stars.toSet(),
@@ -7270,13 +7270,13 @@ class _LibraryPageState extends State<LibraryPage> {
   void _openUnitCrawler(UnitLibrary u) {
     if (u.rel.trim().isEmpty) return;
     final c = _unitConn(u);
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    Navigator.of(context).push(DiziRoute<void>(
       builder: (ctx) => UnitCrawlerPage(
         unit: u,
         base: c.base,
         headers: c.headers,
         libId: c.libId,
-        onOpenDeletedMonitor: () => Navigator.of(ctx).push(MaterialPageRoute(
+        onOpenDeletedMonitor: () => Navigator.of(ctx).push(DiziRoute(
             builder: (_) => DeletedMonitorPage(
                   unitRel: u.rel,
                   unitName: u.name,
@@ -7307,7 +7307,7 @@ class _LibraryPageState extends State<LibraryPage> {
             for (final u in flattenUnits(root))
               if (u.id != root.id) u.id
           ];
-    Navigator.of(from ?? context).push(MaterialPageRoute<void>(
+    Navigator.of(from ?? context).push(DiziRoute<void>(
       builder: (_) => BasicLibPage(
         basic: b,
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
@@ -7340,11 +7340,11 @@ class _LibraryPageState extends State<LibraryPage> {
         avatarIndexOf: authorAvatarPathFor,
         avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
-            MaterialPageRoute<void>(
+            DiziRoute<void>(
                 builder: (_) => AuthorPage(
                     name: name,
                     libs: libs.isEmpty ? [b.id] : libs))),
-        onPlay: (works, index) => Navigator.of(context).push(instantRoute<void>(
+        onPlay: (works, index, origin) => Navigator.of(context).push(PlayerRoute(origin: origin, builder:
             (_) => PlayerPage(works: works, start: index, lib: b.id))),
         // owner 2026-11-28：新建作者时可选「在哪些基础库有作品」——列出
         // 同一个**直接上级单元库**下的全部基础库（拿不到单元库时只有本库）。
@@ -7547,7 +7547,7 @@ class _LibraryPageState extends State<LibraryPage> {
               tooltip: '网络连接',
               onPressed: () async {
                 await Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsPage()));
+                    DiziRoute(builder: (_) => const SettingsPage()));
                 await load();
               }),
           IconButton(
@@ -7686,13 +7686,13 @@ class _LibraryPageState extends State<LibraryPage> {
           if (v == 'default') _setDefault(l);
           if (v == 'crawler') {
             Navigator.of(context)
-                .push(MaterialPageRoute(
+                .push(DiziRoute(
                     builder: (_) => CrawlerConfigPage(lib: l)))
                 .then((_) => load());
           }
           if (v == 'maint') {
             Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => MaintenancePage(lib: l)));
+                DiziRoute(builder: (_) => MaintenancePage(lib: l)));
           }
           if (v == 'delete') _delete(l);
         },
@@ -8159,11 +8159,11 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       trailing: PopupMenuButton<String>(
         onSelected: (v) async {
           if (v == 'crawler') {
-            await Navigator.of(context).push(MaterialPageRoute(
+            await Navigator.of(context).push(DiziRoute(
                 builder: (_) => CrawlerConfigPage(lib: l)));
             load();
           } else if (v == 'maint') {
-            await Navigator.of(context).push(MaterialPageRoute(
+            await Navigator.of(context).push(DiziRoute(
                 builder: (_) => MaintenancePage(lib: l)));
             load();
           }
@@ -8236,14 +8236,14 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
               final headers = conn != null
                   ? {'Authorization': basicAuthHeader(conn.user, conn.pass)}
                   : cfg.headersFor(libId);
-              await Navigator.of(context).push(MaterialPageRoute(
+              await Navigator.of(context).push(DiziRoute(
                   builder: (c) => UnitCrawlerPage(
                         unit: u,
                         base: base,
                         headers: headers,
                         libId: libId,
                         onOpenDeletedMonitor: () =>
-                            Navigator.of(c).push(MaterialPageRoute(
+                            Navigator.of(c).push(DiziRoute(
                                 builder: (_) => DeletedMonitorPage(
                                       unitRel: u.rel,
                                       unitName: u.name,
@@ -8865,7 +8865,7 @@ class _HomePageState extends State<HomePage> {
         // 和「改其它设置」混成一个入口，用户点云图标找不到连接管理。
         leading: ConnectionStatusIcon(
           onTapWithCount: (down) async {
-            await Navigator.of(context).push(MaterialPageRoute(
+            await Navigator.of(context).push(DiziRoute(
                 builder: (_) => const SettingsPage()));
             if (!mounted) return;
             setState(() => _libEpoch++);
@@ -8893,7 +8893,7 @@ class _HomePageState extends State<HomePage> {
                 // 搜索打开后本页一直在它下面（返回即是原页），故标记在用。
                 active: true,
                 onPressed: () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const SearchPage())),
+                    .push(DiziRoute(builder: (_) => const SearchPage())),
               ),
               TopBarAction(
                 id: 'recommend',
@@ -8901,7 +8901,7 @@ class _HomePageState extends State<HomePage> {
                 icon: Icons.auto_awesome,
                 active: false,
                 onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const RecommendPage())),
+                    DiziRoute(builder: (_) => const RecommendPage())),
               ),
               TopBarAction(
                 id: 'authors',
@@ -8909,7 +8909,7 @@ class _HomePageState extends State<HomePage> {
                 icon: Icons.people_alt_outlined,
                 active: false,
                 onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const AuthorGridPage())),
+                    DiziRoute(builder: (_) => const AuthorGridPage())),
               ),
               TopBarAction(
                 id: 'rank',
@@ -8917,7 +8917,7 @@ class _HomePageState extends State<HomePage> {
                 icon: Icons.leaderboard_outlined,
                 active: false,
                 onPressed: () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const RankPage())),
+                    .push(DiziRoute(builder: (_) => const RankPage())),
               ),
               TopBarAction(
                 id: 'settings',
@@ -8925,7 +8925,7 @@ class _HomePageState extends State<HomePage> {
                 icon: Icons.settings,
                 active: false,
                 onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsHubPage())),
+                    DiziRoute(builder: (_) => const SettingsHubPage())),
               ),
             ],
           ),
@@ -9340,7 +9340,7 @@ class _RankPageState extends State<RankPage> {
     }
     final ls = row is Map ? stringsOf(row['libs']) : const <String>[];
     final target = ls.isEmpty ? [sel == 'all' ? cfg.lib : sel] : ls;
-    await Navigator.of(context).push(MaterialPageRoute(
+    await Navigator.of(context).push(DiziRoute(
         builder: (_) =>
             AuthorPage(name: name, libs: target.isEmpty ? null : target)));
     if (mounted) load();
@@ -9358,7 +9358,7 @@ class _RankPageState extends State<RankPage> {
         IconButton(
             tooltip: '各库排行',
             onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const LibraryRankPage())),
+                DiziRoute(builder: (_) => const LibraryRankPage())),
             icon: const Icon(Icons.stacked_bar_chart)),
         IconButton(
             tooltip: kRefreshTooltip, onPressed: load, icon: const Icon(Icons.refresh)),
@@ -9792,7 +9792,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
     final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
     final b = basicLibFromJson(raw,
         id: r.id, rel: rel, fallbackName: '${raw['name'] ?? ''}');
-    Navigator.of(context).push(MaterialPageRoute(
+    Navigator.of(context).push(DiziRoute(
       builder: (_) => BasicLibPage(
         basic: b,
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
@@ -9801,13 +9801,13 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         avatarIndexOf: authorAvatarPathFor,
         avatarRevision: authorAvatarRevision,
         onOpenAuthor: (name, libs) => Navigator.of(context).push(
-            MaterialPageRoute(
+            DiziRoute(
                 builder: (_) => AuthorPage(name: name, libs: libs))),
         // owner 2026-12-09：「从库排行榜点进去的库主页不好点击进作品」。
         // 上一版这里没传 `onPlay`，作品卡点了没有去向——补上与
         // 首页打开基础库时同一条播放跳转。
-        onPlay: (works, index) => Navigator.of(context).push(
-            instantRoute<void>(
+        onPlay: (works, index, origin) => Navigator.of(context).push(
+            PlayerRoute(origin: origin, builder:
                 (_) => PlayerPage(works: works, start: index, lib: b.id))),
         sourceLabel: r.unitName,
         sourceUnitId: r.unitId,
@@ -11514,7 +11514,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final key = rowKey.isEmpty ? name : rowKey;
     final ls =
         (authorLibs[key]?.isNotEmpty ?? false) ? authorLibs[key]! : [cfg.lib];
-    await Navigator.of(context).push(MaterialPageRoute(
+    await Navigator.of(context).push(DiziRoute(
         builder: (_) => AuthorPage(name: name, libs: List<String>.from(ls))));
     // I7：返回时静默刷新统计；数据未变化则完全不 setState，网格不重建
     if (mounted) await load(quiet: true);
@@ -15184,7 +15184,7 @@ class _PlayerPageState extends State<PlayerPage>
     );
     if (name.isEmpty) return;
     final resume = _pauseForRoute('user:open-author');
-    await Navigator.of(context).push(MaterialPageRoute(
+    await Navigator.of(context).push(DiziRoute(
         builder: (_) => AuthorPage(name: name, libs: [_ownerLib(_workAt(cur))])));
     _returnFromRoute(resume);
   }
@@ -16710,7 +16710,7 @@ class _PlayerPageState extends State<PlayerPage>
       }
       if (!mounted) return;
       png = await Navigator.of(context).push<Uint8List>(
-        MaterialPageRoute(builder: (_) => CoverCropPage(image: preview)),
+        DiziRoute(builder: (_) => CoverCropPage(image: preview)),
       );
     } catch (_) {
       if (mounted) _toast('无法截取当前画面，请检查播放状态');
@@ -18081,15 +18081,25 @@ class _PlayerPageState extends State<PlayerPage>
           _silence();
         }
       },
+      // Use one rectangle for both the route animation and interactive return.
       child: AnimatedBuilder(
-        animation: _backSlide,
-        builder: (_, child) => Transform.translate(
-          offset: Offset(
-            viewSize.width * _backSlide.value * (_returningLeft ? -1 : 1),
-            0,
-          ),
-          child: Opacity(opacity: 1 - .35 * _backSlide.value, child: child),
-        ),
+        animation: Listenable.merge([_backSlide, ModalRoute.of(context)?.animation]),
+        builder: (context, child) {
+          final route = ModalRoute.of(context);
+          final t = Curves.easeOutCubic.transform(route?.animation?.value ?? 1);
+          final open = t < 1 - _backSlide.value ? t : 1 - _backSlide.value;
+          final rect = playerBounds(viewSize,
+              route is PlayerRoute ? route.origin : null, open);
+          return Transform.translate(
+            offset: rect.topLeft,
+            child: Transform.scale(
+              alignment: Alignment.topLeft,
+              scaleX: rect.width / viewSize.width,
+              scaleY: rect.height / viewSize.height,
+              child: child,
+            ),
+          );
+        },
       child: Focus(
       focusNode: focus,
       autofocus: true,
@@ -20749,7 +20759,7 @@ class _AuthorPageState extends State<AuthorPage> {
     }
     if (!mounted) return;
     final png = await Navigator.of(context).push<Uint8List>(
-        MaterialPageRoute(builder: (_) => AvatarCropPage(bytes: bytes)));
+        DiziRoute(builder: (_) => AvatarCropPage(bytes: bytes)));
     if (png == null || png.isEmpty || !mounted) return;
     final r = await uploadAuthorAvatarBytes(
         libId: lib, author: widget.name, pngBytes: png);
@@ -22295,7 +22305,7 @@ class _WorkGridState extends State<WorkGrid> {
       padding: workGridPadding(context),
       gridDelegate: kWorkGrid.delegate,
       itemCount: shown,
-      itemBuilder: (_, i) {
+      itemBuilder: (cardContext, i) {
         final w = works[i];
         final lib = _libFor(w);
         // 封面统一走 work_cover：th → 图文首图 → 视频抽帧（带版本参数避开旧缓存）
@@ -22329,8 +22339,9 @@ class _WorkGridState extends State<WorkGrid> {
             // 播放器需要可变列表：续播时直接追加到它自己手里这份。
             final playerWorks = List.of(works, growable: true);
             // 从作者页进入时，播放页随手指移开即可露出原来的作者页。
-            Navigator.of(context).push(instantRoute(
-              (_) => PlayerPage(
+            Navigator.of(context).push(PlayerRoute(
+              origin: cardBounds(cardContext),
+              builder: (_) => PlayerPage(
                 works: playerWorks,
                 start: i,
                 lib: _libFor(w),
@@ -22339,7 +22350,6 @@ class _WorkGridState extends State<WorkGrid> {
                     ? null
                     : () => widget.onNeedMoreWorks!(playerWorks),
               ),
-              opaque: !widget.fromAuthor,
             ));
           },
         );

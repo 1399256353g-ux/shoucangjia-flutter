@@ -20,6 +20,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'dizi_route.dart';
 import 'mount_revision.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert' show jsonEncode;
@@ -986,7 +988,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
   /// 从 `<库>/.avatars/` 的文件里选一个注册；选中即刻写服务端。
   Future<void> _pickAvatarFile() async {
     final nav = Navigator.of(context, rootNavigator: true);
-    final file = await nav.push<String>(MaterialPageRoute<String>(
+    final file = await nav.push<String>(DiziRoute<String>(
       builder: (_) => _AvatarFilePickPage(
         files: _avatarFiles,
         urlOf: _avatarPreviewUrl,
@@ -1012,7 +1014,7 @@ class _AuthorMountSheetState extends State<_AuthorMountSheet> {
     if (libs.isEmpty) return null;
     if (libs.length == 1) return libs.first;
     return Navigator.of(context, rootNavigator: true).push<String>(
-      MaterialPageRoute<String>(
+      DiziRoute<String>(
         builder: (_) => _AvatarLibPickPage(
           title: '为哪一个基础库设置头像',
           libs: libs,
