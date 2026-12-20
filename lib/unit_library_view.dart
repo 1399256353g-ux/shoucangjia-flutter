@@ -577,6 +577,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        StarredEntryCard(count: liveStars.length, onTap: widget.onOpenStars),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Row(children: [
@@ -600,11 +601,10 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
                     const TextStyle(fontSize: 11, color: Colors.grey))),
           ]),
         ),
-        StarredEntryCard(count: liveStars.length, onTap: widget.onOpenStars),
         if (units.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
-            child: Text('当前连接下没有可显示的${levelName(LibEntryKind.top)}',
+            child: Text('暂无媒体库，请在设置中检查连接和文件结构',
                 style: kHintTextStyle),
           ),
         // 与其他卡片一样铺成网格，单元库卡片尺寸更大。

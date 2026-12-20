@@ -5790,6 +5790,13 @@ class SettingsHubPage extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => const MediaCrawlerSettingsPage())),
         ),
+        ListTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('自定义'),
+          subtitle: const Text('主题外观 · 词条配色 · 库角标 · 按键绑定 · 播放设置 · 缓存'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => const CustomizationHubPage())),
+        ),
         // 诊断合并：动作记录（Breadcrumb）+ 错误记录（CrashLog + 缩图缓存）
         // 收到同一个页面，两个 tab；入口只留一个。
         ListTile(
@@ -5815,26 +5822,7 @@ class SettingsHubPage extends StatelessWidget {
                     cacheHeaders: cfg.headers,
                   ))),
         ),
-        ListTile(
-          leading: const Icon(Icons.workspace_premium_outlined),
-          title: const Text('作者等级'),
-          // 0.9.348：此前这里写「门槛可调」，而点进去那一页从头到尾没有
-          // 任何可写控件（PROJECT_RULES §八：等级由服务端权威、App 只读）。
-          // 入口文案承诺的事在下一屏不存在，用户只会去找那个不存在的开关。
-          subtitle: const Text('D–S 等级词条 · 由服务端统一管理，此处只读'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => const AuthorGradeSettingsPage())),
-        ),
 
-        // P2：所有「外观 / 词条 / 角标 / 按键 / 播放 / 缓存」收拢到一个入口，
-        // 设置首层只留连接、库、诊断、自定义、关于，避免长列表找不到东西。
-        ListTile(
-          leading: const Icon(Icons.tune),
-          title: const Text('自定义'),
-          subtitle: const Text('主题外观 · 词条配色 · 库角标 · 按键绑定 · 播放设置 · 缓存'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => const CustomizationHubPage())),
-        ),
         const Divider(),
         ListTile(
           leading: const Icon(Icons.info_outline),
@@ -5846,7 +5834,18 @@ class SettingsHubPage extends StatelessWidget {
             context: context,
             applicationName: 'Dizi',
             applicationVersion: appVersion,
-            children: const [Text('本地媒体库客户端')],
+            children: [const Text('本地媒体库客户端'),
+        ListTile(
+          leading: const Icon(Icons.workspace_premium_outlined),
+          title: const Text('作者等级'),
+          // 0.9.348：此前这里写「门槛可调」，而点进去那一页从头到尾没有
+          // 任何可写控件（PROJECT_RULES §八：等级由服务端权威、App 只读）。
+          // 入口文案承诺的事在下一屏不存在，用户只会去找那个不存在的开关。
+          subtitle: const Text('D–S 等级词条 · 由服务端统一管理，此处只读'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => const AuthorGradeSettingsPage())),
+        ),
+            ],
           ),
         ),
       ]),
@@ -7902,23 +7901,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           const TextStyle(fontSize: 11, color: kStatusWarn))),
             ]),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          // L14 第二十九出口：主页/媒体库页顶部的聚合读数
-          // `聚合 N 条连接[ · 已断连 M 条] · K 个已注册库`。
-          // 每次刷新重连、增删连接或增删库都重写，三段计数各自位数一变
-          // （9→10 条连接、99→100 个库），紧跟的「条连接」「个已注册库」
-          // 起点就横挪，整行左右蹭；断连段出现/消失时后面两段还会再挪一次。
-          // 同页分节副标题（第二十三出口）、页头摘要（第二十二出口）已走
-          // 唯一出口，这一行是同一规则的漏抄。
-          // 只换字体特性，11px / grey 原样。
-          child: Text(
-              '聚合 ${servers.length} 条连接'
-              '${disconnected > 0 ? ' · 已断连 $disconnected 条' : ''}'
-              ' · ${libs.length} 个已注册库（同 id 只显示一次）',
-              style: withTabularNumerals(
-                  const TextStyle(fontSize: 11, color: Colors.grey))),
-        ),
+
         if (unitTree != null)
           UnitLibraryHomeView(
             tree: unitTree!,
@@ -7936,11 +7919,15 @@ class _LibraryPageState extends State<LibraryPage> {
             refreshOf: _quickRefresh,
           )
         else
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 48, 24, 48),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
               child: Text(
-                '还没有可显示的单元库\n先在设置 → 媒体库连接，或在「文件结构」里指定节点文件夹',
+                shownServers.isEmpty
+                    ? '请先在设置中添加网络连接'
+                    : disconnected == shownServers.length
+                        ? '无法连接服务器，请在设置中检查网络连接'
+                        : '暂无媒体库，请在设置中添加媒体库并检查文件结构',
                 textAlign: TextAlign.center,
                 style: kHintTextStyle,
               ),
@@ -9207,7 +9194,7 @@ class _HomePageState extends State<HomePage> {
         // 手机版顶部排布：总刷新常驻、搜索次之，其余收进「⋯」；
         // 可见按钮数量由可用宽度算出（≤4 个），触达区 44dp。
         actions: [
-          const HomeAction(),
+
           HomeTopBar(
             refreshing: _refreshing,
             actions: [
@@ -10865,9 +10852,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     loadPageFilter('authors').then((v) {
       if (!mounted) return;
       setState(() {
-        _filter = v;
-        // 本页筛选是异步恢复的：只改 _filter 不重算 _ordered，列表会停在
-        // 未筛选结果上（表现就是「作品类型筛选没有任何作用」）。
+        _filter = v.withoutWorkTypes();
         if (authors.isNotEmpty) _applyOrder();
       });
     });
@@ -11170,76 +11155,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     }
   }
 
-  /// 把**全部连接上的全部已注册库**的元数据装进 [metas]（筛选项的来源）。
-  ///
-  /// owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
-  ///
-  /// 两道坎，缺一不可：
-  ///  1. 本页此前只装 `cfg.lib` 一份；
-  ///  2. 只问**当前连接**的 `/api/libraries` ——第二个库挂在另一条连接上时，
-  ///     当前连接根本不知道它存在。
-  ///
-  /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
-  /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
   Future<void> _loadAllRegisteredMetas() async {
-    final servers = await loadServersFromPrefs(
-      fallbackBase: cfg.base,
-      fallbackUser: cfg.user,
-      fallbackPass: cfg.pass,
-    );
-    final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
-    // 没有任何在线连接（旧格式/离线快照）：退回当前连接那一份。
-    // 并发取每台服务器的注册表（4 路，与首页/爬虫页同一口径）：
-    // 串行的话 N 台服务器就是 N 次往返，作者页首屏要等最慢那台。
-    final jobs = <({String lib, MetaSource source})>[];
-    if (use.isEmpty) {
-      jobs.add((lib: cfg.lib, source: MetaSource.none));
-    } else {
-      final perServer = await mapConcurrent<ServerConn,
-          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
-        try {
-          final r = await http
-              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
-                  headers: {
-                    'Authorization': basicAuthHeader(s.user, s.pass),
-                  })
-              .timeout(kTimeoutReadSlow);
-          if (r.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          final j = jsonOf(r);
-          if (j is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          return (
-            id: s.id,
-            libs: librariesWithDisplayNames(mapsOf(j['libraries'])),
-          );
-        } catch (_) {
-          return (id: s.id, libs: const <Map<String, dynamic>>[]);
-        }
-      });
-      // 回填顺序与 `use` 一致（集合本身按连接顺序拼）。
-      for (var i = 0; i < perServer.length; i++) {
-        final s = use[i];
-        for (final e in perServer[i].libs) {
-          final id = '${e['id'] ?? ''}'.trim();
-          if (id.isEmpty) continue;
-          jobs.add((
-            lib: id,
-            source: MetaSource(
-              serverId: s.id,
-              base: s.base,
-              user: s.user,
-              pass: s.pass,
-            ),
-          ));
-        }
-      }
-    }
-    for (final job in jobs) {
-      if (metas.containsKey(job.lib)) continue;
-      try {
-        final m = await LibMeta.load(job.lib, source: job.source);
-        metas[job.lib] = m;
-      } catch (_) {}
-    }
+    await _loadRegisteredMetas(metas);
     if (mounted) setState(() {});
   }
 
@@ -11732,7 +11649,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
-      initial: _filter,
+      initial: _filter.withoutWorkTypes(),
+      showWorkTypes: false,
       basics: opts.basics,
       bigs: opts.bigs,
       units: opts.units,
@@ -17461,6 +17379,17 @@ class _PlayerPageState extends State<PlayerPage>
             ),
           ),
         );
+      case TaskbarSlot.rotate:
+        return SizedBox(
+          width: fs ? 46 : tbBtnW,
+          height: 48,
+          child: IconButton(
+            tooltip: '旋转屏幕',
+            icon: const Icon(Icons.screen_rotation, size: kTaskbarIconSize),
+            color: fs ? Colors.white70 : kTaskbarInactiveColor,
+            onPressed: toggleOrientation,
+          ),
+        );
       case TaskbarSlot.display:
         // owner 2026-11-23：移动端点按=全屏、长按=横竖屏；桌面端独立全屏按钮。
         return taskbar.showRotate
@@ -17561,7 +17490,9 @@ class _PlayerPageState extends State<PlayerPage>
         TaskbarSlot.volume => '音量',
         TaskbarSlot.drop => '送一颗小水滴',
         TaskbarSlot.cover => '设置封面',
+        TaskbarSlot.rotate => '旋转屏幕',
         TaskbarSlot.display => '显示 / 全屏',
+
       };
 
   /// 「更多」菜单选中后的动作：与可见按钮走同一批处理函数，不复制逻辑。
@@ -17582,6 +17513,8 @@ class _PlayerPageState extends State<PlayerPage>
         if (!dropBusy && dropDayLeft > 0 && dropWeekLeft > 0) _sendDrop();
       case TaskbarSlot.cover:
         _openCoverSheet();
+      case TaskbarSlot.rotate:
+        toggleOrientation();
       case TaskbarSlot.display:
         toggleFs();
     }
@@ -18361,6 +18294,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (_volumeUi) TaskbarSlot.volume,
       TaskbarSlot.drop,
       TaskbarSlot.cover,
+      if (taskbar.showRotate) TaskbarSlot.rotate,
       TaskbarSlot.display,
     ];
     final tbWidthOf = <TaskbarSlot, double>{
@@ -18372,7 +18306,9 @@ class _PlayerPageState extends State<PlayerPage>
       TaskbarSlot.volume: 104,
       TaskbarSlot.drop: fs ? 48.0 : tbBtnW,
       TaskbarSlot.cover: fs ? 46.0 : tbBtnW,
+      TaskbarSlot.rotate: fs ? 46 : tbBtnW,
       TaskbarSlot.display: taskbar.showRotate ? (fs ? 46.0 : tbBtnW) : 48,
+
     };
     // 桌面端允许全部可见；移动端按宽度取舍。
     // owner 2026-11-24：加入自动连播/单条循环/乱序三个开关后，旧的「最多
@@ -19790,7 +19726,80 @@ class _BasicJob {
   });
 }
 
+  /// 把**全部连接上的全部已注册库**的元数据装进 [metas]（筛选项的来源）。
+  ///
+  /// owner 2026-12-04：「筛选功能接上第二个库后还是只有测试库」。
+  ///
+  /// 两道坎，缺一不可：
+  ///  1. 本页此前只装 `cfg.lib` 一份；
+  ///  2. 只问**当前连接**的 `/api/libraries` ——第二个库挂在另一条连接上时，
+  ///     当前连接根本不知道它存在。
+  ///
+  /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
+  /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
+  Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas) async {
+    final servers = await loadServersFromPrefs(
+      fallbackBase: cfg.base,
+      fallbackUser: cfg.user,
+      fallbackPass: cfg.pass,
+    );
+    final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
+    // 没有任何在线连接（旧格式/离线快照）：退回当前连接那一份。
+    // 并发取每台服务器的注册表（4 路，与首页/爬虫页同一口径）：
+    // 串行的话 N 台服务器就是 N 次往返，作者页首屏要等最慢那台。
+    final jobs = <({String lib, MetaSource source})>[];
+    if (use.isEmpty) {
+      jobs.add((lib: cfg.lib, source: MetaSource.none));
+    } else {
+      final perServer = await mapConcurrent<ServerConn,
+          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
+        try {
+          final r = await http
+              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
+                  headers: {
+                    'Authorization': basicAuthHeader(s.user, s.pass),
+                  })
+              .timeout(kTimeoutReadSlow);
+          if (r.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          final j = jsonOf(r);
+          if (j is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
+          return (
+            id: s.id,
+            libs: librariesWithDisplayNames(mapsOf(j['libraries'])),
+          );
+        } catch (_) {
+          return (id: s.id, libs: const <Map<String, dynamic>>[]);
+        }
+      });
+      // 回填顺序与 `use` 一致（集合本身按连接顺序拼）。
+      for (var i = 0; i < perServer.length; i++) {
+        final s = use[i];
+        for (final e in perServer[i].libs) {
+          final id = '${e['id'] ?? ''}'.trim();
+          if (id.isEmpty) continue;
+          jobs.add((
+            lib: id,
+            source: MetaSource(
+              serverId: s.id,
+              base: s.base,
+              user: s.user,
+              pass: s.pass,
+            ),
+          ));
+        }
+      }
+    }
+    for (final job in jobs) {
+      if (metas.containsKey(job.lib)) continue;
+      try {
+        final m = await LibMeta.load(job.lib, source: job.source);
+        metas[job.lib] = m;
+      } catch (_) {}
+    }
+}
+
 class SearchPage extends StatefulWidget {
+
   const SearchPage({super.key});
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -19800,8 +19809,7 @@ class _SearchPageState extends State<SearchPage> {
   /// 本页独立的筛选状态（不再与其它页面共用，避免一处改动全变）。
   AuthorFilterState _filter = AuthorFilterState();
   final TextEditingController q = TextEditingController();
-  List<Map<String, dynamic>> libs = [];
-  String sel = '';
+
   List all = [];
   final Map<String, LibMeta> metas = {};
   final Map<String, int> authorWorkCount = {};
@@ -19818,77 +19826,37 @@ class _SearchPageState extends State<SearchPage> {
     loadPageFilter('search').then((v) {
       if (mounted) setState(() => _filter = v);
     });
-    sel = cfg.lib;
+
     PerfDiagnostics.instance.beginSpan('page:search');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:search');
     });
-    _init();
+    loadAll();
   }
 
   @override
   void dispose() {
+    q.dispose();
     super.dispose();
   }
 
 
-  Future<void> _init() async {
-    await loadLibs();
-    await loadAll();
-  }
-
-  Future<void> loadLibs() async {
-    try {
-      final r = await http
-          .get(cfg.u('/api/libraries'), headers: cfg.headers)
-          .timeout(kTimeoutReadSlow);
-      if (r.statusCode != 200) return;
-      final j = jsonMapOf(r);
-      final list = librariesWithDisplayNames(mapsOf(j['libraries']));
-      if (!mounted || list.isEmpty) return;
-      var next = sel;
-      if (next.isEmpty ||
-          (next != 'all' && !list.any((e) => e['id'] == next))) {
-        next = '${j['default'] ?? list.first['id']}';
-      }
-      setState(() {
-        libs = list;
-        sel = next;
-      });
-    } catch (_) {}
-  }
-
-  void _select(String id) {
-    if (sel == id) return;
-    setState(() {
-      sel = id;
-      loading = true;
-      all = [];
-      _loadedBasics = 0;
-      _totalBasics = 0;
-    });
-    loadAll();
-  }
 
   Future<void> loadAll() async {
     final token = ++_loadToken;
-    // 0.9.9：默认搜索全部基础库（39 个），不再只扫注册库目录；
-    // 选定某个注册库时仍只扫该库目录。
-    final targets = [sel.isEmpty ? cfg.lib : (sel == 'all' ? cfg.lib : sel)];
+    await _loadRegisteredMetas(metas);
+    if (!mounted || token != _loadToken) return;
+    if (metas.isEmpty) metas[cfg.lib] = await LibMeta.load(cfg.lib);
+    final seen = <String>{};
     final out = <Map<String, dynamic>>[];
     // 0.9.23：先收集要扫的 (库, 基础库) 列表，再按 6 路并发拉 works.json；
     // 原来是逐个 `await`，39 个库串行要好几个往返。
     final jobs = <_BasicJob>[];
     try {
-      for (final lib in targets) {
-        try {
-          metas[lib] = await LibMeta.load(lib);
-        } catch (_) {}
-        // T3：作品来源改为基础库 `works.json`（旧 `/api/c/` 收藏夹通道已移除）
-        final basics = (sel == 'all' || sel.isEmpty)
-            ? (metas[lib]?.filterBasics ?? const <BasicLib>[])
-            : (metas[lib]?.basics ?? const <BasicLib>[]);
-        for (final b in basics) {
+      for (final lib in metas.keys) {
+        final meta = metas[lib]!;
+        for (final b in meta.filterBasics) {
+          if (!seen.add(scopedKey(meta.sourceServerId, b.id))) continue;
           jobs.add(
               _BasicJob(lib: lib, basicId: b.id, rel: b.rel, name: b.name));
         }
@@ -20027,7 +19995,14 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  bool _keywordMatches(Map e, String k) {
+    final w = e['w'];
+    return w is Map && (k.isEmpty || foldForMatch('${w['ti']}').contains(k) ||
+        foldForMatch('${w['a']}').contains(k));
+  }
+
   Future<void> _openFilter() async {
+    final k = foldForMatch(kw);
     final opts = _options;
     final res = await showAuthorFilterSheet(
       context: context,
@@ -20041,7 +20016,7 @@ class _SearchPageState extends State<SearchPage> {
       grades: AuthorGrade.gradesDescending,
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
-      count: (f) => all.where((e) => _matchesFilter(e, f)).length,
+      count: (f) => all.where((e) => _keywordMatches(e, k) && _matchesFilter(e, f)).length,
     );
     if (res == null || !mounted) return;
     setState(() => _filter = res);
@@ -20061,41 +20036,11 @@ class _SearchPageState extends State<SearchPage> {
     final k = foldForMatch(kw);
     final res = k.isEmpty
         ? const []
-        : base.where((e) {
-            final w = e['w'];
-            return foldForMatch('${w['ti']}').contains(k) ||
-                foldForMatch('${w['a']}').contains(k);
-          }).toList();
+        : base.where((e) => _keywordMatches(e, k)).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('搜索'), actions: const [HomeAction()]),
       body: Column(children: [
-        SizedBox(
-          height: 42,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: const Text('全部库'),
-                  selected: sel == 'all',
-                  onSelected: (_) => _select('all'),
-                ),
-              ),
-              for (final l in libs)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(libraryDisplayName(
-                        '${l['id'] ?? ''}', '${l['name'] ?? ''}')),
-                    selected: sel == '${l['id']}',
-                    onSelected: (_) => _select('${l['id']}'),
-                  ),
-                ),
-            ],
-          ),
-        ),
+
         Padding(
           padding: const EdgeInsets.all(12),
           child: TextField(
@@ -20167,7 +20112,7 @@ class _SearchPageState extends State<SearchPage> {
                               '_bid': '${e['_bid'] ?? ''}',
                             }
                       ],
-                      lib: sel.isEmpty ? cfg.lib : sel,
+                      lib: cfg.lib,
                       // 搜索结果在卡片上保留作者，双击即从结果列表起播
                       subtitleOf: (w) =>
                           '@${authorDisplayNameFromWork(w)} · ${workTypeLabel(w)}',

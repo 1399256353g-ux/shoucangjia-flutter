@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 
 /// 任务栏里的一个槽位（只描述"是什么"，不含回调与状态）。
 enum TaskbarSlot {
+  rotate,
   /// 播放/暂停（主按钮，最高优先级，永远不被收进菜单）。
   play,
 
@@ -57,6 +58,7 @@ const Map<TaskbarSlot, int> kKeepPriority = {
   TaskbarSlot.play: 0,
   // 全屏键固定最右侧，且必须始终可见（owner 2026-11-24：它曾被挤到左端）。
   TaskbarSlot.display: 1,
+  TaskbarSlot.rotate: 2,
   TaskbarSlot.episodes: 2,
   TaskbarSlot.sound: 3,
   TaskbarSlot.drop: 4,

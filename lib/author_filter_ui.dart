@@ -339,7 +339,7 @@ class _AuthorFilterSheetState extends State<_AuthorFilterSheet> {
                   // 太多了，摊在一起不好找」。库维度统一收进目录树面板：
                   // 媒体库（库根）→ 单元库 → 基础库，展开着找。
                   _libTreeInline(),
-                  _section('作者等级', gradeChips),
+                  if (gradeChips.isNotEmpty) _section('作者等级', gradeChips),
                   // owner 2026-12-08：「作者排行榜筛选里就不该有作品筛选……
                   // 其他地方的筛选也按照各自的属性修改」。作者维度的榜单
                   // 没有作品类型数据，由调用方关掉这一节。

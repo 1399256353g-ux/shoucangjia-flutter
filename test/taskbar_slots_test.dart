@@ -15,7 +15,7 @@ void main() {
         TaskbarSlot.volume => 104,
         TaskbarSlot.drop => 44,
         TaskbarSlot.cover => 44,
-        TaskbarSlot.display => 44,
+        TaskbarSlot.rotate || TaskbarSlot.display => 44,
       };
 
   group('槽位集合（owner 2026-11-24：任务栏只留一个集成设置入口）', () {
