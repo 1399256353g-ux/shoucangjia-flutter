@@ -15606,6 +15606,7 @@ class _PlayerPageState extends State<PlayerPage>
         mounted: mounted,
         dragging: dragging,
         barHover: false,
+        scrubbing: _scrubActive,
       )) {
         if (mounted && fs) showUi();
         return;
@@ -17571,6 +17572,9 @@ class _PlayerPageState extends State<PlayerPage>
       _scrubFrac = null;
       _scrubThin = true;
     });
+    // 全屏松手后重新给功能区完整的一段停留时间，避免拖动前残留的
+    // 隐藏截止时刻在松手瞬间就把 UI 收走。
+    if (fs) showUi();
     _scrubThinTimer?.cancel();
     _scrubThinTimer = Timer(const Duration(milliseconds: kScrubThinHoldMs), () {
       if (!mounted) return;

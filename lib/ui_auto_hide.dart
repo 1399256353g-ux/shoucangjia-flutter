@@ -4,6 +4,7 @@
 /// 把「何时排定隐藏」与「到期时是否真的隐藏」收成纯函数，便于回归测试：
 /// - 只有全屏且功能区可见时才需要排定计时器；
 /// - 到期时若已退出全屏（或页面销毁、正在拖进度条/悬停）则一律不隐藏。
+/// - 全屏呼出式进度条按住拖动（[scrubbing]）同样视为“正在操作”，不得隐藏。
 class UiAutoHidePolicy {
   const UiAutoHidePolicy._();
 
@@ -20,8 +21,9 @@ class UiAutoHidePolicy {
     required bool mounted,
     required bool dragging,
     required bool barHover,
+    required bool scrubbing,
   }) =>
-      mounted && fullscreen && !dragging && !barHover;
+      mounted && fullscreen && !dragging && !barHover && !scrubbing;
 }
 
 /// 0.9.72：自动隐藏「截止时刻」的可变状态。

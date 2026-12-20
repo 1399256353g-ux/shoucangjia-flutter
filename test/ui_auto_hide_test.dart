@@ -33,6 +33,7 @@ void main() {
           mounted: true,
           dragging: false,
           barHover: false,
+          scrubbing: false,
         ),
         isTrue,
       );
@@ -45,6 +46,7 @@ void main() {
           mounted: true,
           dragging: false,
           barHover: false,
+          scrubbing: false,
         ),
         isFalse,
       );
@@ -57,6 +59,7 @@ void main() {
           mounted: false,
           dragging: false,
           barHover: false,
+          scrubbing: false,
         ),
         isFalse,
       );
@@ -69,6 +72,20 @@ void main() {
           mounted: true,
           dragging: true,
           barHover: false,
+          scrubbing: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('全屏按住进度条拖动时不隐藏（手指仍在屏幕上）', () {
+      expect(
+        UiAutoHidePolicy.shouldHide(
+          fullscreen: true,
+          mounted: true,
+          dragging: false,
+          barHover: false,
+          scrubbing: true,
         ),
         isFalse,
       );
@@ -81,6 +98,7 @@ void main() {
           mounted: true,
           dragging: false,
           barHover: true,
+          scrubbing: false,
         ),
         isFalse,
       );
