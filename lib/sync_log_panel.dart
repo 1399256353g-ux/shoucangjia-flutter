@@ -90,7 +90,10 @@ class SyncLogPanelState extends State<SyncLogPanel> {
     super.dispose();
   }
 
+  int _generation = 0;
+
   Future<void> load() async {
+    final request = ++_generation;
     setState(() {
       // 手里已有日志时不置 loading：刷新只是再读一遍，不能先把列表换成转圈。
       loading = !_hasLoaded;
@@ -109,15 +112,24 @@ class SyncLogPanelState extends State<SyncLogPanel> {
       } catch (_) {
         throw Exception('返回不是 JSON');
       }
-      if (!mounted) return;
+      if (request != _generation || !mounted) return;
+      if (serviceSaidFail(raw)) throw Exception('服务端未能读取同步日志');
+      final next = parseSyncLog(raw);
       setState(() {
-        log = parseSyncLog(raw);
+        if (next.isEmpty && !log.isEmpty) {
+          warn = '本次未返回有效记录，显示的是上次结果';
+        } else {
+          log = next;
+          if (raw is! Map || next.incomplete) {
+            warn = '同步日志字段不完整，仅显示可读取的记录';
+          }
+        }
         _hasLoaded = true;
         err = null;
         loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (request != _generation || !mounted) return;
       setState(() {
         loading = false;
         if (_hasLoaded) {
@@ -425,9 +437,9 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                 ),
               )
             else ...[
-              for (final it in r.items)
+              for (final (index, it) in r.items.indexed)
                 ListTile(
-                  key: ValueKey('sync-item-${r.id}-${it.id}'),
+                  key: ValueKey((r.id, it.id, index)),
                   dense: true,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
@@ -450,7 +462,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                           key: ValueKey('sync-item-retry-${r.id}-${it.id}'),
                           tooltip: '重试该条',
                           visualDensity: VisualDensity.compact,
-                          onPressed: (retrying || it.id.isEmpty)
+                          onPressed: (retrying || r.id.trim().isEmpty || it.id.trim().isEmpty)
                               ? null
                               : () => _retry(r, [it.id]),
                           icon: const Icon(Icons.replay, size: 16),
@@ -471,7 +483,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                     padding: const EdgeInsets.only(right: 4),
                     child: TextButton.icon(
                       key: ValueKey('sync-retry-all-${r.id}'),
-                      onPressed: (retrying || r.failedIds.isEmpty)
+                      onPressed: (retrying || r.id.trim().isEmpty || r.failedIds.isEmpty)
                           ? null
                           : () => _retry(r, r.failedIds),
                       icon: const Icon(Icons.replay, size: 16),

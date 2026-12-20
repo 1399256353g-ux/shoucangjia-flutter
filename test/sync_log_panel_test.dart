@@ -60,6 +60,28 @@ Widget host(http.Client client) => MaterialApp(
     );
 
 void main() {
+  testWidgets('缺失标识和重复明细可展开，空响应及失败保留上次记录', (t) async {
+    final replies = [
+      '{"runs":[null,{"items":[{},{}]}]}',
+      '{"runs":[]}',
+      '{"ok":false}',
+    ];
+    await t.pumpWidget(host(MockClient((_) async =>
+        http.Response(replies.removeAt(0), 200))));
+    await t.pumpAndSettle();
+    await t.tap(find.byType(ExpansionTile));
+    await t.pumpAndSettle();
+    expect(find.text('（无 id）'), findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byKey(const ValueKey('sync-log-refresh')));
+      await t.pumpAndSettle();
+      expect(find.byType(ExpansionTile), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync-log-warn')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }
+  });
+
+
   testWidgets('同步日志：展示轮次摘要，展开后失败项可单条重试', (t) async {
     final calls = <Map<String, dynamic>>[];
     final client = MockClient((req) async {
