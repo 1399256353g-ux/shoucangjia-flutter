@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 
 import 'lib_names.dart' show libEntryTitle;
 import 'text_styles.dart';
+import 'library_badge.dart';
+import 'color_codec.dart';
 import 'unit_library.dart';
 
 /// 由服务端结构树（`/api/nodes` → `UnitLibrary`）递归生成筛选树。
@@ -124,17 +126,24 @@ class LibTreeView extends StatelessWidget {
         child: Text('暂无可筛选的库信息', style: kHintTextStyle),
       );
     }
-    return Column(
+    return ValueListenableBuilder<int>(
+      valueListenable: LibraryBadge.revision,
+      builder: (context, _, __) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final r in roots) _tile(context, r, const []),
         const Divider(height: 20),
       ],
+      ),
     );
   }
 
   Widget _tile(BuildContext context, LibTreeEntry e, List<String> ancestors) {
-    final cs = Theme.of(context).colorScheme;
+    final order = UnitBadgeRegistry.order;
+    final tint = colorFromArgb(e.isBasic
+        ? LibraryBadge.basicColorFor(e.id,
+            ancestors.isEmpty ? '' : ancestors.last, order: order)
+        : LibraryBadge.colorForUnit(e.id, order: order));
     final pad = EdgeInsets.only(left: ancestors.length * 16.0);
     final selection = _subtree(e);
     final all = _all(selection);
@@ -144,13 +153,14 @@ class LibTreeView extends StatelessWidget {
       return Padding(
         padding: pad,
         child: CheckboxListTile(
+          activeColor: tint,
           dense: true,
           contentPadding: const EdgeInsets.only(left: 0, right: 0),
           controlAffinity: ListTileControlAffinity.leading,
           value: all,
           title: Text(libEntryTitle(e.id, e.name),
               maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13)),
+              style: TextStyle(fontSize: 13, color: tint)),
           onChanged: (_) => _toggle(selection, ancestors),
         ),
       );
@@ -164,6 +174,7 @@ class LibTreeView extends StatelessWidget {
         tilePadding: const EdgeInsets.only(left: 0, right: 8),
         childrenPadding: EdgeInsets.zero,
         leading: Checkbox(
+          activeColor: tint,
           value: all ? true : (partial ? null : false),
           tristate: true,
           onChanged: (_) => _toggle(selection, ancestors),
@@ -173,9 +184,46 @@ class LibTreeView extends StatelessWidget {
             style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
-                color: all ? cs.primary : null)),
+                color: tint)),
         children: [for (final c in e.children) _tile(context, c, [...ancestors, e.id])],
       ),
     );
   }
+}
+
+
+class LibraryFilterChip extends StatelessWidget {
+  const LibraryFilterChip({
+    super.key,
+    required this.colorFor,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    required this.showCheckmark,
+  });
+
+  final int Function() colorFor;
+  final Widget label;
+  final bool selected;
+  final ValueChanged<bool> onSelected;
+  final bool showCheckmark;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: LibraryBadge.revision,
+    builder: (context, _, __) {
+      final argb = colorFor();
+      final foreground = colorFromArgb(LibraryBadge.textColorOn(argb));
+      return FilterChip(
+        label: label,
+        selected: selected,
+        onSelected: onSelected,
+        showCheckmark: showCheckmark,
+        backgroundColor: colorFromArgb(argb),
+        selectedColor: colorFromArgb(argb),
+        labelStyle: TextStyle(color: foreground),
+        side: selected ? BorderSide(color: foreground, width: 2) : BorderSide.none,
+      );
+    },
+  );
 }

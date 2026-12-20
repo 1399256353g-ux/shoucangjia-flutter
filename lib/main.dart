@@ -2933,7 +2933,6 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   }
 
   Future<void> _init() async {
-    await LibraryBadge.load();
     await _loadLibs();
   }
 
@@ -3044,11 +3043,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         ]),
       );
 
-  /// 配色顺序：与卡片同源。此前这里是 `meta.unitOrder`（只含带基础库的
-  /// 单元库），而卡片走的是注册表 `flattenUnits` 顺序——同一个单元库两边
-  /// 自动色可能不同。统一走 [UnitBadgeRegistry.orderOr]。
-  List<String> get _order => UnitBadgeRegistry.orderOr(
-      [for (final u in units) u.id]);
+  List<String> _orderFor(String id) =>
+      UnitBadgeRegistry.orderOr(_sourceFor(id)?.unitOrder ?? const []);
 
   @override
   Widget build(BuildContext context) {
@@ -3238,7 +3234,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // 顶级与下级各写一遍 `topColorFor(...) ?? …` 是两处口径：顶级换了来源
     // 之后其中一处必然漏（实测顶级选「自动分配」仍显示旧自定义色）。
     // 现在一律由 colorForUnit 给出**实际生效**的颜色。
-    final color = LibraryBadge.colorForUnit(id, order: _order);
+    final color = LibraryBadge.colorForUnit(id, order: _orderFor(id));
     final emoji = LibraryBadge.ownEmoji(id);
     // 文案与颜色同源：本层有没有生效中的自定义色 / 是否正在继承顶级。
     final ownColor = LibraryBadge.hasOwnColor(id);
@@ -3358,7 +3354,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   Widget _basicTile(BasicLib b, {int depth = 1}) {
     final unitId = _sourceFor(b.id)?.unitOfBasic(b.id) ?? '';
 
-    final color = LibraryBadge.basicColorFor(b.id, unitId, order: _order);
+    final color = LibraryBadge.basicColorFor(b.id, unitId, order: _orderFor(b.id));
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
     // 于是「来源=自动分配」被显示成「继承」，改了来源看不出变化。
     final own = LibraryBadge.hasOwnBasicColor(b.id);
@@ -3393,7 +3389,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         LibBadgeChip(
             label: name,
             color: color,
-            unitId: unitId,
+            unitId: b.id,
             emoji: LibraryBadge.basicEmojiFor(b.id, unitId),
             kind: LibEntryKind.basic),
       ]),
@@ -3482,12 +3478,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
 
   /// 词条样式（颜色 + emoji 后缀）编辑；返回 null 表示取消。
   ///
-  /// [kind] 只影响预览词条的层级外观；[topLevelOnly] 表示该层级不支持
-  /// emoji 后缀（基础库），只调颜色。
   Future<_BadgeDraft?> _showBadgeDialog(
       String name, String id, int autoColor,
       {LibEntryKind kind = LibEntryKind.unit,
-      bool topLevelOnly = false,
       String note = ''}) async {
     // 初始色直接用调用方算好的**生效色**：再查一次 `customColorFor(id)`
     // 是第三处读法——基础库的色存在 `basicCustom`、顶级存在 `topCustom`，
@@ -3502,9 +3495,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     // D1：点「恢复自动」后必须真的清掉自定义色，而不是把当前自动色存成自定义。
     var reset = false;
     // owner 2026-11-25：颜色来源可选，不再把「继承顶级」写死成唯一出路。
-    var source = topLevelOnly
-        ? LibraryBadge.sourceForBasic(id)
-        : (LibraryBadge.sourceFor(id));
+    final basic = kind == LibEntryKind.basic;
+    var source = (basic
+            ? LibraryBadge.hasOwnBasicColor(id)
+            : LibraryBadge.hasOwnColor(id))
+        ? BadgeColorSource.fixedCustom
+        : basic ? LibraryBadge.sourceForBasic(id) : LibraryBadge.sourceFor(id);
     final emojiEdit = TextEditingController(text: currentEmoji);
     return showDialog<_BadgeDraft>(
       context: context,
@@ -3524,7 +3520,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                     // 等于把「继承来的」写死在本层预览里。上级后缀仍由绘制层
                     // 按同一链拿到，预览不会因此丢后缀。
                     unitId: currentEmoji.isEmpty ? '' : id,
-                    emoji: LibraryBadge.ownEmoji(id),
+                    emoji: currentEmoji,
                     kind: kind),
                 if (note.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -3558,11 +3554,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                   onSelectionChanged: (v) => setLocal(() {
                     source = v.first;
                     // 选「自定义」才用当前色；选自动则预览立刻换成本库自动色。
+                    reset = false;
                     if (source == BadgeColorSource.fixedCustom) {
                       // 主题色统一走 color_codec 的折算口。
                       current = argbOfColor(colorFromArgb(current));
-                    } else {
-                      reset = false;
                     }
                   }),
                 ),
@@ -3655,7 +3650,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                     reset = false;
                   }),
                 ),
-                if (!topLevelOnly) ...[
+                ...[
                 const SizedBox(height: 14),
                 const Align(
                   alignment: Alignment.centerLeft,
@@ -3764,8 +3759,6 @@ class LibBadges extends StatelessWidget {
   final List<String> order;
   final Map<String, String> names;
 
-  /// 固定使用灰色的词条 id（顶级 SECRET / 无归属库名）。
-  final Set<String> grayIds;
   // 等级词条（D–S），空串表示不显示
   final String grade;
 
@@ -3787,7 +3780,6 @@ class LibBadges extends StatelessWidget {
     required this.libIds,
     this.order = const [],
     this.names = const {},
-    this.grayIds = const {},
     this.grade = '',
     this.basicChips = const <BadgeChipSpec>[],
     this.chipMaxWidth = kBadgeChipMaxWidth,
@@ -3817,7 +3809,7 @@ class LibBadges extends StatelessWidget {
       shown.add(id);
     }
     // 配色顺序：全局单元库顺序优先（与基础库卡同源），没有时才用调用方的。
-    final colorOrder = UnitBadgeRegistry.orderOr(order);
+    final colorOrder = List<String>.of(UnitBadgeRegistry.orderOr(order));
     // 0.9.291：绘制只有 `author_badge_row` 一处（`BadgeChipWrap`）；这里只把
     // 「去重后的 id」翻译成 `BadgeChipSpec`（颜色/层级/`+N`）——先前本处的
     // `Wrap` 与作者卡那组词条的 `Wrap` 是两份同写。
@@ -3836,13 +3828,11 @@ class LibBadges extends StatelessWidget {
             BadgeChipSpec(
               label: labels[i],
               unitId: i < shown.length ? shown[i] : '',
+              order: colorOrder,
               kind: i < shown.length
                   ? LibraryBadge.entryKindOfUnit(shown[i])
                   : LibEntryKind.unit,
-              color: (i < shown.length && grayIds.contains(shown[i]))
-                  ? LibraryBadge.gray
-                  : LibraryBadge.colorForUnit(i < shown.length ? shown[i] : '',
-                      order: colorOrder),
+              color: LibraryBadge.colorForUnit(shown[i], order: colorOrder),
             ),
         if (grade.isNotEmpty)
           BadgeChipSpec(
@@ -3907,10 +3897,8 @@ class UnitBadges extends StatelessWidget {
   /// 基础库 → 所属单元库 id。
   String _unitKeyOf(String basic) {
     if (basic.isEmpty) return '';
-    return unitKeys[basic] ??
-        UnitBadgeRegistry.keys[basic] ??
-        meta?.unitOfBasic(basic) ??
-        '';
+    final local = unitKeys[basic] ?? meta?.unitOfBasic(basic) ?? '';
+    return local.isNotEmpty ? local : UnitBadgeRegistry.keys[basic] ?? '';
   }
 
   /// 单元库 id → 名称。
@@ -3932,7 +3920,6 @@ class UnitBadges extends StatelessWidget {
 
     final ids = <String>[];
     final names = <String, String>{...?meta?.unitNames};
-    final gray = <String>{};
     void addUnit(String unitId, String basic) {
       // 同一个单元库只在词条里出现一次：多来源可能同属一个单元库。
       if (unitId.isEmpty) return;
@@ -3944,7 +3931,6 @@ class UnitBadges extends StatelessWidget {
         // 的库根名（`LibMeta.topName`），没有 meta 才回落全局值。
         final own = meta?.topName.trim() ?? '';
         names[unitId] = own.isNotEmpty ? own : TopNodeName.current;
-        gray.add(unitId);
         return;
       }
       final label = _unitNameOf(basic, unitId);
@@ -3989,6 +3975,8 @@ class UnitBadges extends StatelessWidget {
       basicChips.add(BadgeChipSpec(
         label: label,
         unitId: basic,
+        parentId: _unitKeyOf(basic),
+        order: List.of(UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
         kind: LibEntryKind.basic,
         // 后缀与颜色同一条链：基础库自己的后缀 → 所属单元库 → 逐级上行。
         // 不传的话绘制层会把基础库 id 当单元库 id 去查，继承段永远落空。
@@ -4030,8 +4018,6 @@ class UnitBadges extends StatelessWidget {
       if (label.isEmpty) continue;
       mediaIds.add(topId);
       namesWithTop[topId] = label;
-      // 媒体库词条是继承源，不是「无归属」：不能被灰。
-      gray.remove(topId);
     }
     // 媒体库词条排在最前（层级从高到低），后面才是单元库与折叠的基础库。
     final shownIds = <String>[...mediaIds, ...ids];
@@ -4039,7 +4025,6 @@ class UnitBadges extends StatelessWidget {
       libIds: shownIds,
       order: meta?.unitOrder ?? const [],
       names: namesWithTop,
-      grayIds: gray,
       grade: grade,
       basicChips: basicChips,
       chipMaxWidth: chipMaxWidth,
@@ -5174,7 +5159,8 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                           Padding(
                             padding: const EdgeInsets.only(left: 6),
                             child: Center(
-                              child: FilterChip(
+                              child: LibraryFilterChip(
+                                  colorFor: () => LibraryBadge.colorForUnit(o.key, order: UnitBadgeRegistry.orderOr(_meta?.unitOrder ?? const [])),
                                   key: ValueKey('deleted-top-${o.key}'),
                                   label: Text(
                                       '${_topLabel(o.key)} ${formatCount(o.value)}',
@@ -7313,6 +7299,7 @@ class _LibraryPageState extends State<LibraryPage> {
         urlOf: (path, {lib}) => cfg.u(path, lib: lib ?? b.id),
         headersOf: ([lib]) => cfg.headersFor(lib ?? b.id),
         mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
+        badgeOrder: List.of(UnitBadgeRegistry.orderOr(unitOrder)),
         sourceLabel: unit?.name ?? '',
         sourceUnitId: unit?.id ?? '',
         sourceColor: unit == null
@@ -9809,6 +9796,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
         onPlay: (works, index, origin) => Navigator.of(context).push(
             PlayerRoute(origin: origin, builder:
                 (_) => PlayerPage(works: works, start: index, lib: b.id))),
+        badgeOrder: List.of(UnitBadgeRegistry.order),
         sourceLabel: r.unitName,
         sourceUnitId: r.unitId,
         sourceColor: r.unitId.isEmpty
@@ -10541,9 +10529,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       PerfDiagnostics.instance.endSpan('page:authors');
     });
     loadLibs();
-    LibraryBadge.load().then((_) {
-      if (mounted) setState(() {});
-    });
     AuthorGrade.load().then((_) {
       if (mounted) setState(() {});
     });
@@ -21669,7 +21654,8 @@ class _AuthorPageState extends State<AuthorPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
-                          child: FilterChip(
+                          child: LibraryFilterChip(
+                                  colorFor: () => LibraryBadge.colorForUnit(o.key, order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-top-${o.key}'),
                               label: Text(
                                   '${_topLabel(o.key)} ${formatCount(o.value)}',
@@ -21746,7 +21732,8 @@ class _AuthorPageState extends State<AuthorPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
-                          child: FilterChip(
+                          child: LibraryFilterChip(
+                                  colorFor: () => LibraryBadge.basicColorFor(o.key, meta?.unitOfBasic(o.key) ?? '', order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-lib-${o.key}'),
                               label: Text(
                                   '${libLabel(o.key)} ${formatCount(o.value)}',

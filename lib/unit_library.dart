@@ -893,14 +893,9 @@ class UnitBadgeRegistry {
   /// 单元库配色顺序（不含顶级 SECRET）：作者词条与基础库卡片共用。
   static final List<String> order = <String>[];
 
-  /// 配色顺序的**唯一**入口：全局注册表优先，结构未加载时才用调用方的兜底。
-  ///
-  /// 此前 `main.dart` 两处各写一遍 `order.isNotEmpty ? order : 本地顺序`，
-  /// 而设置页的「本地顺序」来自 `LibMeta.unitOrder`（只含带基础库的单元库），
-  /// 与注册表的 `flattenUnits` 顺序并不同——同一单元库可能在设置页预览里
-  /// 是一种自动色、在卡片上是另一种，两边都自洽却不同。
-  static List<String> orderOr(List<String> fallback) =>
-      order.isNotEmpty ? order : fallback;
+  /// 本页有来源树时沿用该树的顺序，避免另一连接刷新全局表后串色。
+  static List<String> orderOr(List<String> local) =>
+      local.isNotEmpty ? local : order;
 
   /// P1：单元库 id → 所属顶级单元库 id（顶级单元库＝媒体库根）。
   /// 只由结构关系算出，不看任何目录名文本；只是
@@ -929,6 +924,14 @@ class UnitBadgeRegistry {
     LibraryBadge.parentOfUnit
       ..clear()
       ..addAll(parentOfUnitIds(root));
+    // In a single connection the tree itself owns the media color.
+    if (root.id == 'secret' && !root.children.any((u) => u.isMediaRoot)) {
+      for (final child in root.children) {
+        for (final id in idFormsOf(child.id)) {
+          LibraryBadge.parentOfUnit[id] = root.id;
+        }
+      }
+    }
   }
 
   static String labelFor(String basicId) => labels[basicId] ?? '';

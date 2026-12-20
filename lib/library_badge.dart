@@ -568,11 +568,11 @@ class LibraryBadge {
   /// id 只查 [custom]。
   static int? colorValueAt(String id) {
     if (id.isEmpty) return null;
-    final own = lookupByLibId(custom, id);
-    if (own != null) return own;
-    // 只有媒体库根才回落到另一张表；基础库 id（`node:<rel>`、与某个媒体库根
-    // 同名）落到这里必须拿 null，不能把媒体库的颜色当成自己的。
-    return ownsTopTable(id) ? topColorFor(id) : null;
+    if (ownsTopTable(id)) {
+      final top = topColorFor(id);
+      if (top != null) return top;
+    }
+    return lookupByLibId(custom, id);
   }
 
   /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
@@ -1171,6 +1171,9 @@ class LibBadgeChip extends StatelessWidget {
   /// 两级词条会换行、压到头像上——不是字太长的问题，是**卡片放不下两行**。
   final double maxWidth;
 
+  final String parentId;
+  final List<String>? order;
+
   final bool preview;
 
   const LibBadgeChip(
@@ -1178,6 +1181,8 @@ class LibBadgeChip extends StatelessWidget {
       required this.label,
       required this.color,
       this.unitId = '',
+      this.parentId = '',
+      this.order,
       this.preview = false,
       this.kind = LibEntryKind.unit,
       this.emoji,
@@ -1194,18 +1199,17 @@ class LibBadgeChip extends StatelessWidget {
   }
 
   Widget _paint() {
-    // 媒体库词条：设置页改了自定义色后，静态 Map 变了但调用方传进来的
-    // `color` 是上一帧算好的；这里只重读「本层自定义色」这一点，不用
-    // `colorForUnit(..., order: UnitBadgeRegistry.order)` 整条重算——
-    // 各页面的配色顺序与全局注册表不一定相同（owner 2026-12-20：播放页/
-    // 作者主页媒体库词条全变成调色板绿色），重算会把页面算好的颜色覆盖掉。
-    var color = this.color;
-    if (kind == LibEntryKind.top && unitId.isNotEmpty && !preview) {
-      if (LibraryBadge.sourceFor(unitId) != BadgeColorSource.autoAssign) {
-        final live = LibraryBadge.colorValueAt(unitId);
-        if (live != null) color = live;
-      }
-    }
+    // Re-resolve only with the originating tree's order and identity.
+    final local = order;
+    final color = preview || unitId.isEmpty || local == null
+        ? this.color
+        : switch (kind) {
+            LibEntryKind.basic => LibraryBadge.basicColorFor(
+                unitId, parentId, order: local),
+            LibEntryKind.top || LibEntryKind.unit =>
+              LibraryBadge.colorForUnit(unitId, order: local),
+            LibEntryKind.author => this.color,
+          };
     final text = label.startsWith('+')
         ? label
         : () {

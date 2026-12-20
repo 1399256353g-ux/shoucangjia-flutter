@@ -37,6 +37,8 @@ import 'text_numerals.dart';
 class BadgeChipSpec {
   final String label;
   final int color;
+  final String parentId;
+  final List<String>? order;
   final String unitId;
   final LibEntryKind kind;
 
@@ -50,6 +52,8 @@ class BadgeChipSpec {
   const BadgeChipSpec({
     required this.label,
     required this.color,
+    this.parentId = '',
+    this.order,
     this.unitId = '',
     this.kind = LibEntryKind.unit,
     this.emoji,
@@ -178,6 +182,8 @@ class _CollapsibleBadgeWrapState extends State<CollapsibleBadgeWrap> {
                     label: c.label,
                     color: c.color,
                     unitId: c.unitId,
+                  parentId: c.parentId,
+                  order: c.order,
                     kind: c.kind,
                     emoji: c.emoji,
                     maxWidth: widget.chipMaxWidth,
@@ -187,6 +193,8 @@ class _CollapsibleBadgeWrapState extends State<CollapsibleBadgeWrap> {
                   label: c.label,
                   color: c.color,
                   unitId: c.unitId,
+                  parentId: c.parentId,
+                  order: c.order,
                   kind: c.kind,
                   emoji: c.emoji,
                   maxWidth: widget.chipMaxWidth,
@@ -342,6 +350,7 @@ class AuthorBadgeRow extends StatelessWidget {
             color: unitColor ??
                 LibraryBadge.colorForUnit(unitId, order: order),
             unitId: unitId,
+            order: order.isEmpty && unitColor != null ? null : order,
             // 层级外观（边框/底纹）与主页词条同一处决定；id 为空时是 other。
             kind: LibraryBadge.entryKindOfUnit(unitId),
           ),

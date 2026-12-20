@@ -322,6 +322,7 @@ class BasicLibPage extends StatefulWidget {
 
   /// 作者来源词条：本基础库所属单元库的名称与配色（由调用方按单元库树算出）。
   final String sourceLabel;
+  final List<String> badgeOrder;
   final int sourceColor;
 
   /// 所属单元库 id（仅用于词条的 emoji 后缀与层级外观）。
@@ -403,6 +404,7 @@ class BasicLibPage extends StatefulWidget {
     required this.onOpenAuthor,
     this.onPlay,
     this.sourceLabel = '',
+    this.badgeOrder = const [],
     this.sourceColor = LibraryBadge.gray,
     this.sourceUnitId = '',
     this.sourceMediaLabel = '',
@@ -1289,6 +1291,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                           AuthorBadgeRow(
                             unitLabel: widget.sourceLabel,
                             unitColor: widget.sourceColor,
+                            order: widget.badgeOrder,
                             unitId: widget.sourceUnitId,
                             extraChips: <BadgeChipSpec>[
                               if (widget.sourceMediaId.isNotEmpty &&
@@ -1297,6 +1300,7 @@ class _BasicLibPageState extends State<BasicLibPage>
                                   label: widget.sourceMediaLabel,
                                   color: widget.sourceMediaColor,
                                   unitId: widget.sourceMediaId,
+                                  order: widget.badgeOrder,
                                   kind: LibEntryKind.top,
                                 ),
                               // 基础库词条：**有几个来源库就贴几条**。
@@ -1537,6 +1541,8 @@ class _BasicLibPageState extends State<BasicLibPage>
           color: widget.effectiveBasicColor,
           unitId: widget.basic.id,
           kind: LibEntryKind.basic,
+          parentId: widget.sourceUnitId,
+          order: widget.badgeOrder,
           // 后缀与颜色同一条链：本库设过 → 所属单元库 → 逐级上行
           // （`basicEmojiFor`）。不传的话绘制层会拿**基础库 id** 去查
           // `emojiFor`，而 `parentOfUnit` 只登记单元库节点，基础库那一跳
@@ -1555,6 +1561,8 @@ class _BasicLibPageState extends State<BasicLibPage>
         color: widget._colorForBasic(id),
         unitId: id,
         kind: LibEntryKind.basic,
+          parentId: widget.sourceUnitId,
+          order: widget.badgeOrder,
         // 兄弟库与本页同一条后缀链（`siblingBasics` 都挂在同一个直接上级
         // 单元库下，`sourceUnitId` 对它们同样成立）。
         emoji: LibraryBadge.basicEmojiFor(id, widget.sourceUnitId),

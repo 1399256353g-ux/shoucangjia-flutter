@@ -1724,6 +1724,9 @@ class _BasicLibCardState extends State<BasicLibCard> {
       // 卡片上就是一个替换方块。
       label: clipWithEllipsis(text, 10),
       color: argbOfColor(color),
+      unitId: widget.basic.id,
+      parentId: unitId,
+      order: List.of(UnitBadgeRegistry.order),
       // 后缀已算好，交给 chip 绘制层直接使用（不传空 unitId 让它去查——
       // 那样基础库 id 会被当成单元库 id，拿到的是另一层的后缀）。
       emoji: emoji.isEmpty ? '' : emoji,
