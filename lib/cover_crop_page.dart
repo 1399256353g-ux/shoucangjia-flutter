@@ -85,7 +85,7 @@ class _CoverCropPageState extends State<CoverCropPage> {
     if (image == null || _encoding) return;
     final size = Size(image.width.toDouble(), image.height.toDouble());
     final crop = whole ? null : _box?.normalized(_displaySize);
-    if (!whole && crop == null) return;
+    if (!whole && _box == null) return;
     final src = crop == null
         ? Offset.zero & size
         : Rect.fromLTWH(crop[0] * size.width, crop[1] * size.height,

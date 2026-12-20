@@ -244,6 +244,9 @@ Future<CoverActionResult> clearCustomCover({
       return CoverActionResult(
           false, failureLine('操作', coverActionErrorText(r.statusCode)));
     }
+    if (serviceSaidFail(jsonObjectOrEmpty(r))) {
+      return const CoverActionResult(false, '服务端未能清除封面指针');
+    }
     return CoverActionResult(true, hard ? '已清除自定义封面' : '已恢复自动封面');
   } catch (_) {
     return CoverActionResult(

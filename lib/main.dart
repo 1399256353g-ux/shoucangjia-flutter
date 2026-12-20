@@ -16617,35 +16617,62 @@ class _PlayerPageState extends State<PlayerPage>
       if (mounted) _returnFromRoute(resume);
     }
     if (png == null || !mounted) return;
-    try {
-      final sid = cfg.serverIdFor(lib);
-      String rel = '';
-      if (scope == CoverScope.unit) {
+    await _changePlayerCover(lib, scope, image: png);
+  }
+
+  /// 设置与恢复自动共用相同的作用域和缓存键。image 为空表示恢复自动。
+  Future<void> _changePlayerCover(String lib, CoverScope scope,
+      {required Uint8List? image}) async {
+    final sid = cfg.serverIdFor(lib);
+    String rel = '';
+    if (scope == CoverScope.unit) {
+      try {
         final meta = await LibMeta.load(lib);
         final id = meta.unitOfBasic(lib);
         rel = meta.units.firstWhere((u) => u.id == id).rel;
         if (rel.trim().isEmpty) throw StateError('unit');
+      } catch (_) {
+        if (mounted) _toast('未找到所属单元库，请刷新媒体库后重试');
+        return;
       }
-      final result = await uploadCoverBytes(
-        bytes: png,
-        url: cfg.u('/api/cover/upload', lib: lib).toString(),
-        headers: cfg.headersFor(lib),
+    }
+    if (!mounted) return;
+    final headers = cfg.headersFor(lib);
+    String path = '';
+    if (image == null) {
+      final result = await clearCustomCover(
+        url: cfg.u('/api/cover/clear', lib: lib),
+        headers: headers,
         libId: lib,
         unitRel: rel,
       );
-      if (result.ok) {
-        DiziCache.evictLib(lib);
-        LibMeta.invalidate(lib);
-        coverRevision.value++;
-        UnitCoverStore.set(scope == CoverScope.basic
-            ? UnitCoverStore.basicKey(lib, serverId: sid)
-            : UnitCoverStore.unitKey(rel, serverId: sid),
-            withCoverRev(cfg.mediaUrl(result.url, lib: lib)));
+      if (!result.ok) {
+        if (mounted) _toast(result.message);
+        return;
       }
-      if (mounted) _toast(result.message);
-    } catch (_) {
-      if (mounted) _toast('无法确定封面所属库，请刷新媒体库后重试');
+    } else {
+      final result = await uploadCoverBytes(
+        bytes: image,
+        url: cfg.u('/api/cover/upload', lib: lib).toString(),
+        headers: headers,
+        libId: lib,
+        unitRel: rel,
+      );
+      if (!result.ok) {
+        if (mounted) _toast(result.message);
+        return;
+      }
+      path = result.url;
     }
+    DiziCache.evictLib(lib);
+    LibMeta.invalidate(lib);
+    coverRevision.value++;
+    final key = scope == CoverScope.basic
+        ? UnitCoverStore.basicKey(lib, serverId: sid)
+        : UnitCoverStore.unitKey(rel, serverId: sid);
+    UnitCoverStore.applyResult(key, auto: image == null,
+        url: path.isEmpty ? '' : withCoverRev(cfg.mediaUrl(path, lib: lib)));
+    if (mounted) _toast(image == null ? '已恢复自动封面' : '封面已更新');
   }
 
   void _openCoverSheet() {
@@ -16801,68 +16828,16 @@ class _PlayerPageState extends State<PlayerPage>
       context,
       title: unit ? '清除单元库封面？' : '清除自定义封面？',
       message: unit
-          ? '该单元库会恢复自动封面（子树最高播放基础库 → 第一个有封面的基础库）。'
+          ? '该单元库会恢复自动封面（按累计播放量优先使用下级库封面）。'
               '作品原图不受影响。'
           : '会恢复该库的自动封面（爬虫封面 → 最高播放作品）。'
               '已生成的封面图片仍保留在库里，之后再设回来不会丢。',
       confirmLabel: '清除',
     );
     if (!ok || !mounted) return;
-    await _applyCover(CoverRequest.clear(lib: lib, scope: scope));
+    await _changePlayerCover(lib, scope, image: null);
   }
 
-  // 0.9.19/0.9.29/0.9.35：自定义封面设置与清除（服务端只新增文件、改指针，
-  // 单元库封面只改 unit-covers.json：都不动作品原图）。
-  Future<void> _applyCover(CoverRequest req) async {
-    if (!req.valid) {
-      _toast('${req.failText}：缺少库或作品标识');
-      return;
-    }
-    final lib = req.lib;
-    try {
-      final r = await http
-          .post(
-            cfg.u(req.scope.path, lib: lib),
-            headers: {
-              ...cfg.headersFor(lib),
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(req.toBody()),
-          )
-          .timeout(kTimeoutWrite);
-      if (r.statusCode != 200) {
-        _toast('${req.failText}：${coverErrorText(r.statusCode)}');
-        return;
-      }
-      final data = jsonObjectOrEmpty(r);
-      throwIfApiFailed(r.statusCode, data);
-      DiziCache.evictLib(lib);
-      LibMeta.invalidate(lib);
-      final sid = cfg.serverIdFor(lib);
-      final path = coverUrlOf(data['cover'] ?? data);
-      final url = path.isEmpty ? '' : cfg.mediaUrl(path, lib: lib);
-      void update(String key) => UnitCoverStore.applyResult(key,
-          auto: req.op == CoverOp.clear,
-          url: url.isEmpty ? '' : withQueryParam(url, 'cr', '${coverRevision.value + 1}'));
-      if (req.scope == CoverScope.basic) {
-        update(UnitCoverStore.basicKey(lib, serverId: sid));
-      } else {
-        final meta = _meta;
-        final id = meta?.unitOfBasic(lib) ?? '';
-        for (final unit in meta?.units ?? const <UnitLibrary>[]) {
-          if (unit.id != id) continue;
-          update(UnitCoverStore.unitKey(unit.rel, serverId: sid));
-        }
-      }
-      _toast(req.doneText);
-      // 封面已写入服务端：通知主页/库页重新拉取封面索引，立即显示新封面。
-      coverRevision.value++;
-    } catch (e) {
-      _toast('${req.failText}：${errorText(e)}');
-    }
-  }
-
-  // G11：跳到记录位置（「继续观看」）
   void _resumePlayback(int at) {
     try {
       player.seek(Duration(milliseconds: at));
