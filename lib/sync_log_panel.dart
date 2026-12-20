@@ -85,6 +85,17 @@ class SyncLogPanelState extends State<SyncLogPanel> {
   }
 
   @override
+  void didUpdateWidget(covariant SyncLogPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.base != widget.base || oldWidget.libId != widget.libId) {
+      log = SyncLog.empty;
+      _hasLoaded = false;
+      expanded = false;
+      load();
+    }
+  }
+
+  @override
   void dispose() {
     _ownClient?.close();
     super.dispose();
@@ -118,6 +129,8 @@ class SyncLogPanelState extends State<SyncLogPanel> {
       setState(() {
         if (next.isEmpty && !log.isEmpty) {
           warn = '本次未返回有效记录，显示的是上次结果';
+        } else if (next.incomplete && !log.isEmpty) {
+          warn = '本次同步日志不完整，显示的是上次结果';
         } else {
           log = next;
           if (raw is! Map || next.incomplete) {

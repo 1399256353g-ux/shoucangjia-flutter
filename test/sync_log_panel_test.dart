@@ -63,6 +63,7 @@ void main() {
   testWidgets('缺失标识和重复明细可展开，空响应及失败保留上次记录', (t) async {
     final replies = [
       '{"runs":[null,{"items":[{},{}]}]}',
+      '{"runs":[{"id":"2"}]}',
       '{"runs":[]}',
       '{"ok":false}',
     ];
@@ -72,10 +73,11 @@ void main() {
     await t.tap(find.byType(ExpansionTile));
     await t.pumpAndSettle();
     expect(find.text('（无 id）'), findsNWidgets(2));
-    for (var i = 0; i < 2; i++) {
+    for (var i = 0; i < 3; i++) {
       await t.tap(find.byKey(const ValueKey('sync-log-refresh')));
       await t.pumpAndSettle();
       expect(find.byType(ExpansionTile), findsOneWidget);
+      expect(find.text('（无 id）'), findsNWidgets(2));
       expect(find.byKey(const ValueKey('sync-log-warn')), findsOneWidget);
       expect(t.takeException(), isNull);
     }
