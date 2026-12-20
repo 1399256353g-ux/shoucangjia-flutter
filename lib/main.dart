@@ -22251,17 +22251,19 @@ class _WorkGridState extends State<WorkGrid> {
             }
             // 播放器需要可变列表：续播时直接追加到它自己手里这份。
             final playerWorks = List.of(works, growable: true);
-            // owner 2026-11-22：标明来源，播放页据此禁用左滑并把头像改成返回。
-            // owner 2026-11-24：改为跟随组件参数，只有作者页进来才是 true；
-            // 推荐页/搜索页进播放页时点头像必须打开作者主页，不能弹回上一页。
-            Navigator.of(context).push(instantRoute((_) => PlayerPage(
+            // 从作者页进入时，播放页随手指移开即可露出原来的作者页。
+            Navigator.of(context).push(instantRoute(
+              (_) => PlayerPage(
                 works: playerWorks,
                 start: i,
                 lib: _libFor(w),
                 fromAuthor: widget.fromAuthor,
                 onNeedMore: widget.onNeedMoreWorks == null
                     ? null
-                    : () => widget.onNeedMoreWorks!(playerWorks))));
+                    : () => widget.onNeedMoreWorks!(playerWorks),
+              ),
+              opaque: !widget.fromAuthor,
+            ));
           },
         );
         // K2：选择圈与选中描边（画在卡片外层，不改 WorkCard 本身）。

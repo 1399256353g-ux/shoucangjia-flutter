@@ -11,8 +11,9 @@ import 'package:flutter/material.dart';
 /// 所以这里把转场时长设为 0：卡片图与播放页海报是同一张（同一 URL/解码
 /// 宽度），切换就是同一张图继续显示，中间没有可被观察到的暗帧。
 /// 不新增任何占位、定时器或守卫；进场/返回都是同一套零时长转场。
-PageRouteBuilder<T> instantRoute<T>(WidgetBuilder builder) =>
+PageRouteBuilder<T> instantRoute<T>(WidgetBuilder builder, {bool opaque = true}) =>
     PageRouteBuilder<T>(
+      opaque: opaque,
       pageBuilder: (context, animation, secondaryAnimation) =>
           builder(context),
       transitionDuration: Duration.zero,
