@@ -37,6 +37,7 @@ import 'mount_revision.dart';
 import 'cover_crop_page.dart';
 import 'cover_history.dart';
 import 'cover_menu.dart';
+import 'media_root_cover.dart';
 import 'cover_upload.dart';
 import 'deleted_monitor.dart';
 import 'deleted_cover.dart';
@@ -6941,6 +6942,16 @@ class _LibraryPageState extends State<LibraryPage> {
       );
       // K7：单元库被删除/重建后，清掉已不存在节点的星标（标记只存本机
       // SharedPreferences，不写 NAS）。树拿不到时（网络失败）不动标记。
+      if (units != null) {
+        final roots = units.children.where((u) => u.isMediaRoot);
+        for (final root in roots.isEmpty ? [units] : roots) {
+          try {
+            await MediaRootCover(root.id).load();
+          } on Exception {
+            if (mounted) showToast(this, '无法读取本机媒体库封面', bad: true);
+          }
+        }
+      }
       var kept = saved;
       if (units != null && unitMarksNeedPrune(unitIdsOf(units), saved)) {
         final pruned = pruneUnitMarks(unitIdsOf(units), saved);

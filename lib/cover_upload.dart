@@ -113,6 +113,12 @@ Future<CoverUploadResult> pickAndUploadCover({
   required String libId,
   String unitRel = '',
 }) async {
+  return pickCoverBytes((bytes) => uploadCoverBytes(
+      bytes: bytes, url: url, headers: headers, libId: libId, unitRel: unitRel));
+}
+
+Future<CoverUploadResult> pickCoverBytes(
+    Future<CoverUploadResult> Function(List<int>) save) async {
   XFile? picked;
   try {
     // iOS：file_selector 在部分系统上打不开，改用系统照片选择器（image_picker），
@@ -142,13 +148,7 @@ Future<CoverUploadResult> pickAndUploadCover({
   final bad = imageBytesError(bytes);
   if (bad != null) return CoverUploadResult(false, bad);
 
-  return uploadCoverBytes(
-    bytes: bytes,
-    url: url,
-    headers: headers,
-    libId: libId,
-    unitRel: unitRel,
-  );
+  return save(bytes);
 }
 
 /// 直接用已有图片字节上传封面（播放页「设置封面」截帧/取当前图时用）。

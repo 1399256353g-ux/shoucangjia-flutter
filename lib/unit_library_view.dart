@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -18,6 +20,7 @@ import 'library_tree.dart';
 import 'lib_names.dart';
 import 'lib_cover.dart';
 import 'media_resize.dart';
+import 'media_root_cover.dart';
 import 'home_action.dart';
 import 'json_num.dart' show sumSat;
 import 'lib_refresh_button.dart';
@@ -659,7 +662,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
                   starred: liveStars.contains(u.id),
                   onToggleStar: () => widget.onToggleUnitStar(u),
                   onTap: () => widget.onOpenUnit(u),
-                  coverMenu: widget.coverMenuOf?.call(coverLib, u.rel),
+                  coverMenu: widget.coverMenuOf == null ? null : MediaRootCover(u.id).menu,
                   onQuickRefresh: widget.refreshOf == null || coverLib.isEmpty
                       ? null
                       : () => widget.refreshOf!(coverLib, u.rel),
@@ -873,7 +876,9 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
                       starred: true,
                       onToggleStar: () => _toggle(u),
                       onTap: () => widget.onOpenUnit(u),
-                      coverMenu: widget.coverMenuOf?.call(coverLib, u.rel),
+                      coverMenu: isTop && widget.coverMenuOf != null
+                          ? MediaRootCover(u.id).menu
+                          : widget.coverMenuOf?.call(coverLib, u.rel),
                       onQuickRefresh:
                           widget.refreshOf == null || coverLib.isEmpty
                               ? null
@@ -975,7 +980,9 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
   /// 直接问 store；store 变了由 [UnitCoverStore.revision] 通知所有卡片。
   ///
   /// 键带连接标识：两台服务端的同名目录 rel 一样，只按 rel 存会串封面。
-  String get _coverKey => UnitCoverStore.unitKey(widget.unit.rel,
+  String get _coverKey => widget.topCard
+      ? UnitCoverStore.mediaKey(widget.unit.id)
+      : UnitCoverStore.unitKey(widget.unit.rel,
       serverId: widget.unit.node.serverId);
 
   /// 服务端下发 / 调用方解析出来的「没有本地意见时」的封面地址。
@@ -1102,6 +1109,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
                   builder: (_, __, ___) => _UnitCoverFill(
                     key: ValueKey('unit-cover-${unit.id}'),
                     grid: kUnitLibGrid,
+                    localRoot: widget.topCard && UnitCoverStore.rawOf(_coverKey) != null,
                     url: _coverUrlNow(),
                     headers: widget.headers,
                     fallbackIcon: Icons.folder_copy_outlined,
@@ -1231,6 +1239,7 @@ class _UnitCoverFill extends StatelessWidget {
 
   /// P3：无封面时的占位底色（顶级单元库用词条色块，不用自动封面）。
   final int? tint;
+  final bool localRoot;
 
   /// 该封面属于哪个库：用于「卡片快速刷新」按库精确淘汰缓存。
   final String libId;
@@ -1242,6 +1251,7 @@ class _UnitCoverFill extends StatelessWidget {
     required this.fallbackIcon,
     this.grid = kBasicLibGrid,
     this.tint,
+    this.localRoot = false,
     this.libId = '',
   });
 
@@ -1258,6 +1268,11 @@ class _UnitCoverFill extends StatelessWidget {
       child: t == null ? Icon(fallbackIcon, size: 34, color: scheme.primary) : null,
     );
     if (url.isEmpty) return fallback;
+    if (localRoot) {
+      return Image.file(File(url), fit: BoxFit.cover,
+          cacheWidth: grid.decodeWidth(MediaQuery.devicePixelRatioOf(context)),
+          errorBuilder: (_, __, ___) => fallback);
+    }
     // 登记「URL → 库」，刷新该库时才能精确删掉它的封面缓存。
     DiziCache.noteUrl(libId, withImageWidth(url, kCardImageWidth));
     return CachedNetworkImage(
@@ -1479,24 +1494,6 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
     final liveStars = StarStore.instance.ready ? StarStore.instance.ids : stars;
     // 只列直属基础库；下级基础库跟随各自的单元库，避免 SECRET 直通全部。
     final sorted = unit.basics;
-    // 每张基础库卡片的词条来自「直接上级单元库」。
-    //
-    // 0.9.355：这里曾有一份 `ownerLabel` 子树遍历表——注释说「每张卡片的词条
-    // 来自直接上级」，但那份表**从来没有被读过**（卡片取的是本页 `unit.name`，
-    // 遍历结果白白算一遍）。只有 `ownerKey`（封面菜单的作用域）真被用到。
-    // 删掉那份死表；词条名字改为与标题同一个出口 `libEntryTitle`——否则上级
-    // 名字为空时卡片词条会回落到**本库**的名字，看起来像另一层。
-    final ownerKey = <String, String>{};
-    void walkOwners(UnitLibrary u) {
-      for (final b in u.basics) {
-        ownerKey[b.id] = u.id;
-      }
-      for (final c in u.children) {
-        walkOwners(c);
-      }
-    }
-
-    walkOwners(unit);
     return Scaffold(
       appBar: AppBar(
           title: Text(LibraryBadge.labelWithEmoji(
@@ -1591,17 +1588,16 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
                     coverMenu: widget.coverMenuOf == null
                         ? null
                         : widget.coverMenuOf!
-                            .call(sorted[i].id, ownerKey[sorted[i].id] ?? ''),
+                            .call(sorted[i].id, ''),
                     onQuickRefresh: widget.refreshOf == null
                         ? null
                         : () => widget.refreshOf!(
-                            sorted[i].id, ownerKey[sorted[i].id] ?? ''),
+                            sorted[i].id, unit.id),
                     onSetCover: widget.coverMenuOf != null
                         ? null
                         : (widget.coverUploader == null
                             ? null
-                            : () => _pickCover(
-                                sorted[i].id, ownerKey[sorted[i].id] ?? '')),
+                            : () => _pickCover(sorted[i].id, '')),
                   ),
                 ),
               ],

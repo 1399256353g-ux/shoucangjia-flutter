@@ -18,6 +18,16 @@ import 'package:shoucangjia/unit_library.dart' show parseNodesPayload;
 /// 规则，那边 3e0aa99 修好了，封面这两张表当时漏了。后果不是「显示不好看」：
 /// A 的连接会去请求 B 的封面文件（404），或者 B 卡片直接显示 A 的图。
 void main() {
+  test('空路径的媒体库、单元库和基础库不能互相覆盖', () {
+    final media = UnitCoverStore.mediaKey('media:1');
+    expect(media, isNot(UnitCoverStore.mediaKey('media:2')));
+    expect(media, isNot(UnitCoverStore.unitKey('', serverId: '1')));
+    expect(media, isNot(UnitCoverStore.basicKey('1', serverId: '1')));
+    UnitCoverStore.set(media, '1');
+    expect(UnitCoverStore.rawOf(media), '1');
+    UnitCoverStore.forget(media);
+  });
+
   group('UnitCoverStore 的键带连接', () {
     setUp(UnitCoverStore.reset);
 

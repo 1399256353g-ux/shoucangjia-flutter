@@ -62,12 +62,12 @@ void main() {
           isTrue);
     });
 
-    test('ownerLabel 死表已删，ownerKey 仍保留（封面菜单作用域要用）', () {
+    test('基础库封面菜单只提交自身 ID', () {
       final code = codeOnly(viewSrc);
       expect(code.contains('ownerLabel'), isFalse,
           reason: '那张表只写不读，留着会让人以为词条走它');
-      expect(code.contains('ownerKey[b.id] = u.id;'), isTrue);
-      expect(code.contains('ownerKey['), isTrue);
+      expect(code.contains(".call(sorted[i].id, '')"), isTrue);
+      expect(code.contains('ownerKey['), isFalse);
     });
 
     // 卡片词条的回退值必须是「词条代表的那一层」：有单元库就回落单元库 id。
