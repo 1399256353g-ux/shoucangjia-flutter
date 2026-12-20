@@ -4608,13 +4608,31 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
     return m.topIdForBasic(lib);
   }
 
+  /// 记录是否属于当前单元库作用域。
+  ///
+  /// 服务端 `lib` 是目录 basename（可能带 `(1) ` 序号），界面 `_scopeName`
+  /// 会按「省略序号」去掉前缀——直接比较两者时，带序号的单元库一条都匹配
+  /// 不上，页面呈现为「该单元库暂无删除记录」（owner 2026-12-20：删除检测
+  /// 页面空了）。同时接受原始名与展示名，两个方向的开关状态都能命中。
+  bool _inScope(DeletedEntry e) {
+    final scope = _scopeName;
+    if (scope.isEmpty) return true;
+    final raw = e.libName.trim();
+    if (raw.isEmpty) return false;
+    final unitRaw = widget.unitName.trim().isEmpty
+        ? lastRelName(widget.unitRel)
+        : widget.unitName.trim();
+    return raw == unitRaw ||
+        raw == scope ||
+        LibraryBadge.stripIndex(raw) == scope;
+  }
+
   /// 记录里实际出现的顶级单元库（按首次出现顺序，带条数）。
   List<MapEntry<String, int>> get _topOptions {
     // 只在**当前作用域内的记录**里统计媒体库：从单元库页进来时，
     // 记录已经只剩该单元库，顶部再出现别的媒体库词条就是坏导航。
-    final scope = _scopeName;
     return tallyInOrder<DeletedEntry>(
-      report.items.where((e) => scope.isEmpty || e.libName.trim() == scope),
+      report.items.where(_inScope),
       _topOf,
     );
   }
@@ -4631,10 +4649,9 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
   /// 两级：① 从单元库页进来时只看该单元库（服务端 `lib` 是单元库目录名）；
   /// ② 再从顶部媒体库词条里收敛。第二级在单单元库作用域下通常没有选项。
   List<DeletedEntry> get _visibleItems {
-    final scope = _scopeName;
     return [
       for (final e in report.items)
-        if ((scope.isEmpty || e.libName.trim() == scope) &&
+        if (_inScope(e) &&
             (topFilter.isEmpty || _topOf(e) == topFilter))
           e
     ];
@@ -9267,9 +9284,10 @@ class _RankPageState extends State<RankPage> {
       tops: opts.tops,
       unitTopOf: unitToTopOfOf(metas.values),
       basicUnitOf: basicToUnitOf(metas.values),
-      grades: AuthorGrade.gradesDescending.where((g) =>
-          _filter.grades.contains(g) ||
-          _rankRowsFor(AuthorFilterState(grades: {g})).isNotEmpty).toList(),
+      // 排行榜行的等级依赖元数据统计；meta 未装载/统计缺失时按“有命中”过滤
+      // 会把整段等级选项清空（owner 2026-12-20：「排行榜界面直接没有筛选项了」）。
+      // 等级是固定维度，始终列出完整清单，与推荐/搜索一致。
+      grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
       treeRoots: libTreeRootsWithFallback(metas.values),
       mediaName: libMediaNameOf(metas.values),
@@ -17046,14 +17064,27 @@ class _PlayerPageState extends State<PlayerPage>
           ),
         );
       case TaskbarSlot.rotate:
-        return SizedBox(
-          width: fs ? 46 : tbBtnW,
-          height: 48,
-          child: IconButton(
-            tooltip: '旋转屏幕',
-            icon: const Icon(Icons.screen_rotation, size: kTaskbarIconSize),
-            color: fs ? Colors.white70 : kTaskbarInactiveColor,
-            onPressed: toggleOrientation,
+        // owner 2026-12-20：旋转按钮比任务栏其它按键偏大。
+        // 不用 IconButton：它的默认 48dp 触达框与 Material 按压态会让图标
+        // 看起来比旁边大一圈；与封面/显示按钮同形（GestureDetector + 固定
+        // 槽位），图标收到与「选集/播放设置」一致的 20dp 光学大小。
+        return Tooltip(
+          message: '旋转屏幕',
+          child: Semantics(
+            button: true,
+            label: '旋转屏幕',
+            child: GestureDetector(
+              key: const ValueKey('taskbar-rotate'),
+              behavior: HitTestBehavior.opaque,
+              onTap: toggleOrientation,
+              child: SizedBox(
+                width: fs ? 46 : tbBtnW,
+                height: 48,
+                child: Icon(Icons.screen_rotation,
+                    size: kTaskbarIconSize - 4,
+                    color: fs ? Colors.white70 : kTaskbarInactiveColor),
+              ),
+            ),
           ),
         );
       case TaskbarSlot.display:
@@ -19240,7 +19271,9 @@ class _RecommendPageState extends State<RecommendPage> {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
     // 树里就没有媒体库节点。改为按全部已装载 meta 建树，没装载先装载。
-    if (metas.isEmpty || typesLoading) await _ensureMetadata();
+    // 已有任意一份 meta 就立即弹出面板；只在完全为空时等元数据，
+    // 避免后台补全期间每次点筛选都被阻塞（owner 2026-12-20：点下去延迟久才弹出）。
+    if (metas.isEmpty) await _ensureMetadata();
     if (!mounted) return;
     // 汇总一次，四个维度与摘要共用（getter 每次调用都会重新汇总并排序）。
     final opts = _options;
