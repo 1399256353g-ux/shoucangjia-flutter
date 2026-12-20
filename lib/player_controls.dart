@@ -804,6 +804,7 @@ String mediaSaveFileName({
 /// 指下放大并可直接拖动；拖动过程**不暂停**视频，只显示预览时间；松手按
 /// 所选位置跳转，随后缩回细条，3 秒后消失。Windows 端常驻细条。
 const double kScrubHotZoneHeight = 56;
+const double kPictureProgressHotZoneHeight = 28;
 const double kScrubThinHeight = 2.5;
 const double kScrubActiveHeight = 10;
 const double kScrubKnobRadius = 6;

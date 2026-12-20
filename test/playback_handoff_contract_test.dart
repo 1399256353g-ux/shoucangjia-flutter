@@ -71,9 +71,12 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('两处视频进度热区取消拖动均不提交 seek', () {
-    const cancel = 'onHorizontalDragCancel: () => _scrubEnd(commit: false)';
-    expect(cancel.allMatches(source), hasLength(2));
+  test('单一视频热区支持两轴拖动，取消均不提交 seek', () {
+    expect(source, contains('onHorizontalDragCancel: cancel'));
+    expect(source, contains('onVerticalDragCancel: desktop ? null : cancel'));
+    expect(source, contains('void cancel() => _scrubEnd(commit: false)'));
+    expect('_scrubStart('.allMatches(source), hasLength(2),
+        reason: '仅保留方法声明和舞台热区一次调用');
     expect(source, contains('seek: commit && f != null'));
   });
 

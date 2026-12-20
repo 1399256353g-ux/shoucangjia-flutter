@@ -17361,6 +17361,12 @@ class _PlayerPageState extends State<PlayerPage>
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
+        // 两轴共用同一个结算出口。竖向与 PageView 使用同类识别器，
+        // 让热区内的下滑在翻页之前被识别，转为横拖时继续使用指针横坐标。
+        void start(DragStartDetails d) => _scrubStart(d.localPosition, width);
+        void move(DragUpdateDetails d) => _scrubMove(d.localPosition, width);
+        void end(DragEndDetails _) => _scrubEnd();
+        void cancel() => _scrubEnd(commit: false);
         return Stack(children: [
           // 绘制层：轨道与气泡。气泡预留的 34dp 是**视觉空间**，必须不可
           // 命中——整块 62dp 都当热区时，它会盖住上方信息区，头像/作者名
@@ -17401,20 +17407,18 @@ class _PlayerPageState extends State<PlayerPage>
               },
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                // 内层手势优先：底部横向拖动归进度条，不再触发“左拖进作者页”。
-                // owner 2026-11-20：进度条只认「横向拖动」，不再响应点按。
-                // owner 2026-11-25：「windows 版进度条也不能点击跳转」——
-                // 桌面端鼠标点击跳转是标准交互，这里补上；**移动端仍然只认
-                // 拖动**（手指在细条上点一下多半是误触，不是想跳转）。
+                // 移动端点按仍交给舞台，桌面端保留点击跳转。
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                onPanStart: (d) =>
-                    _scrubStart(d.localPosition, width),
-                onPanUpdate: (d) =>
-                    _scrubMove(d.localPosition, width),
-                onPanEnd: (_) => _scrubEnd(),
-                onPanCancel: () => _scrubEnd(commit: false),
+                onHorizontalDragStart: start,
+                onHorizontalDragUpdate: move,
+                onHorizontalDragEnd: end,
+                onHorizontalDragCancel: cancel,
+                onVerticalDragStart: desktop ? null : start,
+                onVerticalDragUpdate: desktop ? null : move,
+                onVerticalDragEnd: desktop ? null : end,
+                onVerticalDragCancel: desktop ? null : cancel,
               ),
             ),
           ),
@@ -17692,7 +17696,7 @@ class _PlayerPageState extends State<PlayerPage>
       left: 0,
       right: 0,
       bottom: lift,
-      height: kScrubHotZoneHeight,
+      height: kPictureProgressHotZoneHeight,
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
@@ -17964,7 +17968,7 @@ class _PlayerPageState extends State<PlayerPage>
       hasProgressLayer: !noProgressLayer,
       hasChapter: chapterCount > 1,
       progressBottom: progressBottom,
-      hitStripHeight: kScrubHotZoneHeight,
+      hitStripHeight: isV ? kScrubHotZoneHeight : kPictureProgressHotZoneHeight,
     );
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
