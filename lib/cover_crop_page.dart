@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'cover_crop.dart';
+import 'toast.dart';
 
 class CoverCropPage extends StatefulWidget {
   /// 预览图（视频当前帧 / 图文当前图 / 封面兜底）。
@@ -116,8 +117,7 @@ class _CoverCropPageState extends State<CoverCropPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _encoding = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('封面编码失败，请重新选择画面')));
+      showToast(this, '封面编码失败，请重新选择画面');
     }
   }
 

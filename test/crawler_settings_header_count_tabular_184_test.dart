@@ -42,10 +42,10 @@ void main() {
       expect(head.contains('kHintTextStyle'), isTrue);
     });
 
-    test('三个计数入口仍在（库 / 单元库 / 有脚本的单元库）', () {
+    test('两个计数入口仍在（单元库 / 有脚本的单元库；库计数已按 owner 要求删除）', () {
       final hit = src.indexOf('个有爬虫脚本');
       final head = src.substring((hit - 500).clamp(0, src.length), hit + 200);
-      expect(head.contains('个库'), isTrue);
+      expect(head.contains('个库'), isFalse);
       expect(head.contains('个单元库'), isTrue);
       expect(head.contains('个有爬虫脚本'), isTrue);
     });

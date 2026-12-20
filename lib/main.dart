@@ -8052,8 +8052,8 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
       final open = crawlerSectionOpen.contains(s.key);
       out.add(_crawlerSectionHeader(
         section: s,
-        subtitle: '${s.libraries.length} 个库 · ${s.units.length} 个单元库'
-            ' · $withScripts 个有脚本',
+        // owner 2026-12-20：爬虫设置里的「0 个库」没有意义，删掉库计数。
+        subtitle: '${s.units.length} 个单元库 · $withScripts 个有脚本',
       ));
       if (!open) continue;
       for (final l in s.libraries) {
@@ -8254,11 +8254,9 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    var libCount = 0;
     var unitCount = 0;
     var withScripts = 0;
     for (final s in _sections) {
-      libCount += s.libraries.length;
       unitCount += s.units.length;
       withScripts += s.units
           .where((u) => unitHasCrawlerScript(unitFlags, u, serverId: s.serverId))
@@ -8296,7 +8294,7 @@ class _MediaCrawlerSettingsPageState extends State<MediaCrawlerSettingsPage> {
                     // 比例字形下 `9→10`、`99→100` 位数一变，后面「个单元库」
                     // 「个有爬虫脚本」的起点就横挪；三个数字同屏并列更要等宽。
                     // 只换字体特性，12px / grey 由 kHintTextStyle 原样保留。
-                    child: Text('$libCount 个库 · $unitCount 个单元库'
+                    child: Text('$unitCount 个单元库'
                         ' · $withScripts 个有爬虫脚本',
                         style: withTabularNumerals(kHintTextStyle)),
                   ),
@@ -21551,6 +21549,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 漏抄。只换字体特性，12px 原样。
               if (_topFilterOptions.length > 1)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-top-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21588,6 +21587,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 界面上原本没有出口。作者只挂一处（常态）时整行不出现。
               if (_dirChoices.isNotEmpty)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-dir-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21626,6 +21626,7 @@ class _AuthorPageState extends State<AuthorPage> {
               // 单库作者（常态）不额外占一行。
               if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21659,6 +21660,7 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               if (works.isNotEmpty)
                 HorizontalChipBar(
+                  showScrollbar: false,
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [

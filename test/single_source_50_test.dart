@@ -97,8 +97,8 @@ void main() {
       expect(posterInline, 0);
       // `_playerImageFor` 与裁切预览各一次构造，此外不得再有。
       final ctor = RegExp(r'PlayerImage\(').allMatches(main).length;
-      expect(ctor, 2,
-          reason: '唯一出口 _playerImageFor + 裁切预览（非当前条）');
+      expect(ctor, 1,
+          reason: '唯一出口 _playerImageFor；裁切预览复用同一 provider，不再另构造');
       // 舞台海报、邻页、图文底图都转发它的三项。
       expect(main.contains('posterImg.url'), isTrue);
       expect(main.contains('posterImg.headers'), isTrue);

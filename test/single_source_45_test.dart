@@ -72,8 +72,8 @@ void main() {
       final view = _code('lib/unit_library_view.dart');
       expect(RegExp(r'libCardDecodeWidthOf\(').hasMatch(view), isFalse,
           reason: '调用点自己挑数字正是重复的来源');
-      expect(RegExp(r'\.decodeWidth\(').allMatches(view).length, 5,
-          reason: '卡片 1 处 + 三页预热 4 处');
+      expect(RegExp(r'\.decodeWidth\(').allMatches(view).length, 6,
+          reason: '卡片 2 处（网络图 + 本地手动封面）+ 三页预热 4 处');
     });
 
     test('_UnitCoverFill 不再自己存 displayWidth 数字', () {

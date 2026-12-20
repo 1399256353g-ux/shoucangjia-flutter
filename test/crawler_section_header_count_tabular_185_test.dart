@@ -56,12 +56,12 @@ void main() {
       expect(around.contains('Colors.grey'), isTrue);
     });
 
-    test('副标题仍是同一份文案（三个计数入口由调用方传入）', () {
-      // 文案在调用点拼装：库 / 单元库 / 有脚本，三项都还在。
+    test('副标题仍是同一份文案（单元库 / 有脚本两个计数由调用方传入；库计数已删）', () {
+      // 文案在调用点拼装：单元库 / 有脚本；owner 要求去掉「0 个库」。
       final hit = src.indexOf('_crawlerSectionHeader(');
       expect(hit, greaterThan(0));
       final call = src.substring(hit, (hit + 400).clamp(0, src.length));
-      expect(call.contains('个库'), isTrue);
+      expect(call.contains('个库'), isFalse);
       expect(call.contains('个单元库'), isTrue);
       expect(call.contains('个有脚本'), isTrue);
     });
