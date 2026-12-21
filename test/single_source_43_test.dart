@@ -59,7 +59,8 @@ void main() {
       expect(src.contains('SliverGridDelegateWithMaxCrossAxisExtent('), isFalse,
           reason: '页面里又有一个手写 delegate，数字会与预热各写一份');
       expect(RegExp(r'kUnitLibGrid\.delegate').allMatches(src).length, 3);
-      expect(RegExp(r'kBasicLibGrid\.delegate').allMatches(src).length, 1);
+      // 基础库网格：单元库详情页 + 星标页各一处（星标页支持基础库星标）。
+      expect(RegExp(r'kBasicLibGrid\.delegate').allMatches(src).length, 2);
       // 旧常量不得复活：间距已经进规格表。
       expect(RegExp(r'kLibGridSpacing').hasMatch(src), isFalse);
     });

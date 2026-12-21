@@ -171,16 +171,16 @@ void main() {
     expect(find.byKey(const ValueKey('unit-crawler-secret')), findsNothing);
   });
 
-  testWidgets('星标单元库页空态有引导文案', (t) async {
+  testWidgets('星标页空态有引导文案', (t) async {
     await t.pumpWidget(host(StarredUnitsPage(
       units: const [],
       onOpenUnit: (_) {},
       onToggleUnitStar: (_) {},
     )));
-    expect(find.textContaining('还没有星标的单元库'), findsOneWidget);
+    expect(find.textContaining('还没有星标的内容'), findsOneWidget);
   });
 
-  testWidgets('星标单元库页列出星标单元库并支持取消', (t) async {
+  testWidgets('星标页列出星标单元库并支持取消', (t) async {
     String? toggled;
     await t.pumpWidget(host(StarredUnitsPage(
       units: [tree.children.first],
@@ -296,4 +296,20 @@ void main() {
     }
   });
 
+
+  testWidgets('星标页可列出星标的基础库并取消', (t) async {
+    BasicLib? toggled;
+    final b = basic('l1', '(1) A/x', authors: 2, works: 3);
+    await t.pumpWidget(host(StarredUnitsPage(
+      units: const [],
+      basics: [b],
+      onOpenUnit: (_) {},
+      onToggleUnitStar: (_) {},
+      onTapBasic: (_) {},
+      onToggleBasicStar: (x) => toggled = x,
+    )));
+    expect(find.byKey(const ValueKey('basic-card-l1')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('basic-star-l1')));
+    expect(toggled?.id, 'l1');
+  });
 }

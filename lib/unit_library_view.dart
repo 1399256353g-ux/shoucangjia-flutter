@@ -680,7 +680,7 @@ class _UnitLibraryHomeViewState extends State<UnitLibraryHomeView> {
   }
 }
 
-/// 「星标单元库」入口（单元库才有星标资格）：点进单独的选择页。
+/// 「星标」入口：点进单独的星标页（单元库与基础库都可加入）。
 class StarredEntryCard extends StatelessWidget {
   final int count;
   final VoidCallback onTap;
@@ -704,7 +704,7 @@ class StarredEntryCard extends StatelessWidget {
               const Icon(Icons.star, color: Colors.amber, size: 20),
               const SizedBox(width: 10),
               const Expanded(
-                child: Text('星标单元库',
+                child: Text('星标',
                     style:
                         TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               ),
@@ -723,11 +723,19 @@ class StarredEntryCard extends StatelessWidget {
   }
 }
 
-/// 星标单元库页：星标只属于单元库，基础库不再单独收藏。
+/// 星标页：展示星标的单元库与基础库。
 class StarredUnitsPage extends StatefulWidget {
   final List<UnitLibrary> units;
+
+  /// 星标的基础库（与单元库共用 StarStore，用 `basic:` 前缀键区分）。
+  final List<BasicLib> basics;
   final void Function(UnitLibrary unit) onOpenUnit;
   final void Function(UnitLibrary unit) onToggleUnitStar;
+  final void Function(BasicLib basic)? onTapBasic;
+  final void Function(BasicLib basic)? onToggleBasicStar;
+  final CoverOf? coverOf;
+  final String Function(BasicLib basic)? unitLabelOf;
+  final String Function(BasicLib basic)? unitKeyOf;
   final UnitCoverOf? unitCoverOf;
 
   /// 顶级单元库（媒体库根）的封面链；与主页网格同一个入参。
@@ -756,8 +764,14 @@ class StarredUnitsPage extends StatefulWidget {
   const StarredUnitsPage({
     super.key,
     required this.units,
+    this.basics = const <BasicLib>[],
     required this.onOpenUnit,
     required this.onToggleUnitStar,
+    this.onTapBasic,
+    this.onToggleBasicStar,
+    this.coverOf,
+    this.unitLabelOf,
+    this.unitKeyOf,
     this.unitCoverOf,
     this.topCoverOf,
     this.headersOf,
@@ -773,6 +787,7 @@ class StarredUnitsPage extends StatefulWidget {
 
 class _StarredUnitsPageState extends State<StarredUnitsPage> {
   late List<UnitLibrary> units = List<UnitLibrary>.from(widget.units);
+  late List<BasicLib> basics = List<BasicLib>.from(widget.basics);
 
   /// 星标页网格自己的约束（0.9.313）。
   ///
@@ -832,16 +847,23 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
     _schedulePrefetch();
   }
 
+  void _toggleBasic(BasicLib b) {
+    setState(() => basics.removeWhere(
+        (e) => e.id == b.id && e.serverBase == b.serverBase));
+    widget.onToggleBasicStar?.call(b);
+    _schedulePrefetch();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('星标单元库'), actions: const [HomeAction()]),
-      body: units.isEmpty
+      appBar: AppBar(title: const Text('星标'), actions: const [HomeAction()]),
+      body: units.isEmpty && basics.isEmpty
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  '还没有星标的单元库\n在单元库卡片右侧点星标即可加入',
+                  '还没有星标的内容\n在单元库/基础库卡片右侧点星标即可加入',
                   textAlign: TextAlign.center,
                   style: kHintTextStyle,
                 ),
@@ -854,46 +876,94 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
                   _gridViewport = cons.biggest;
                   _schedulePrefetch();
                 }
-                return GridView.builder(
-                  padding: kStarredGridPadding,
-                  gridDelegate: kUnitLibGrid.delegate,
-                  itemCount: units.length,
-                  itemBuilder: (_, i) {
-                    final u = units[i];
-                    final coverLib = u.coverLib?.id ?? '';
-                    // 顶级卡（媒体库根 rel 为空）与主页同一套封面优先级；
-                    // 否则星标页会走通用自动封面，两处图不一样（第 28 条）。
-                    final isTop = u.rel.trim().isEmpty;
-                    final coverOf = isTop
-                        ? widget.topCoverOf
-                        : widget.unitCoverOf;
-                    return UnitLibraryCard(
-                      unit: u,
-                      topCard: isTop,
-                      coverUrl: coverOf?.call(u) ?? '',
-                      coverUrlOf: coverOf,
-                      headers: unitHeadersOf(u, widget.headersOf),
-                      starred: true,
-                      onToggleStar: () => _toggle(u),
-                      onTap: () => widget.onOpenUnit(u),
-                      coverMenu: isTop && widget.coverMenuOf != null
-                          ? MediaRootCover(u.id).menu
-                          : widget.coverMenuOf?.call(coverLib, u.rel),
-                      onQuickRefresh:
-                          widget.refreshOf == null || coverLib.isEmpty
-                              ? null
-                              : () => widget.refreshOf!(coverLib, u.rel),
-                      onSetCover: widget.coverMenuOf != null
-                          ? null
-                          : (widget.coverUploader == null || coverLib.isEmpty
-                              ? null
-                              : () => _pickCover(coverLib, u.rel)),
-                      onConfigure: (widget.onConfigureUnit == null ||
-                              !UnitLibraryCard.canConfigure(u))
-                          ? null
-                          : () => widget.onConfigureUnit!(u),
-                    );
-                  },
+                return ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    if (units.isNotEmpty)
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: kStarredGridPadding,
+                        gridDelegate: kUnitLibGrid.delegate,
+                        itemCount: units.length,
+                        itemBuilder: (_, i) {
+                          final u = units[i];
+                          final coverLib = u.coverLib?.id ?? '';
+                          // 顶级卡（媒体库根 rel 为空）与主页同一套封面优先级；
+                          // 否则星标页会走通用自动封面，两处图不一样（第 28 条）。
+                          final isTop = u.rel.trim().isEmpty;
+                          final coverOf = isTop
+                              ? widget.topCoverOf
+                              : widget.unitCoverOf;
+                          return UnitLibraryCard(
+                            unit: u,
+                            topCard: isTop,
+                            coverUrl: coverOf?.call(u) ?? '',
+                            coverUrlOf: coverOf,
+                            headers: unitHeadersOf(u, widget.headersOf),
+                            starred: true,
+                            onToggleStar: () => _toggle(u),
+                            onTap: () => widget.onOpenUnit(u),
+                            coverMenu: isTop && widget.coverMenuOf != null
+                                ? MediaRootCover(u.id).menu
+                                : widget.coverMenuOf?.call(coverLib, u.rel),
+                            onQuickRefresh:
+                                widget.refreshOf == null || coverLib.isEmpty
+                                    ? null
+                                    : () => widget.refreshOf!(coverLib, u.rel),
+                            onSetCover: widget.coverMenuOf != null
+                                ? null
+                                : (widget.coverUploader == null ||
+                                        coverLib.isEmpty
+                                    ? null
+                                    : () => _pickCover(coverLib, u.rel)),
+                            onConfigure: (widget.onConfigureUnit == null ||
+                                    !UnitLibraryCard.canConfigure(u))
+                                ? null
+                                : () => widget.onConfigureUnit!(u),
+                          );
+                        },
+                      ),
+                    if (basics.isNotEmpty) ...[
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 10, 16, 2),
+                        child: Text('基础库',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: kLibGridPadding,
+                        gridDelegate: kBasicLibGrid.delegate,
+                        itemCount: basics.length,
+                        itemBuilder: (_, i) {
+                          final b = basics[i];
+                          return BasicLibCard(
+                            basic: b,
+                            coverUrl: widget.coverOf?.call(b) ?? '',
+                            coverUrlOf: widget.coverOf,
+                            headers: widget.headersOf?.call(b.id) ??
+                                const <String, String>{},
+                            unitLabel: widget.unitLabelOf?.call(b) ?? '',
+                            unitKey: widget.unitKeyOf?.call(b) ?? '',
+                            onTap: () => widget.onTapBasic?.call(b),
+                            coverMenu: widget.coverMenuOf?.call(b.id, ''),
+                            onQuickRefresh: widget.refreshOf == null
+                                ? null
+                                : () => widget.refreshOf!(b.id, ''),
+                            onSetCover: widget.coverMenuOf != null
+                                ? null
+                                : (widget.coverUploader == null
+                                    ? null
+                                    : () => _pickCover(b.id, '')),
+                            starred: true,
+                            onToggleStar: () => _toggleBasic(b),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
                 );
               }),
             ),
@@ -922,7 +992,7 @@ class UnitLibraryCard extends StatefulWidget {
   /// 封面请求的鉴权头（媒体接口需要 Basic 认证）。
   final Map<String, String> headers;
 
-  /// 星标标记的是「单元库」，不是基础库。
+  /// 是否已加入星标（单元库 / 基础库）。
   final bool starred;
   final VoidCallback? onToggleStar;
 
@@ -1316,7 +1386,7 @@ class _StarButtonState extends State<_StarButton> {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      tooltip: _on ? '取消星标' : '星标单元库',
+      tooltip: _on ? '取消星标' : '星标',
       style: cardOverlayStyle,
       iconSize: 22,
       visualDensity: VisualDensity.compact,
@@ -1327,7 +1397,7 @@ class _StarButtonState extends State<_StarButton> {
       onPressed: () {
         setState(() => _on = !_on);
         widget.onTap();
-        showToast(this, _on ? '已加入星标单元库' : '已取消星标', duration: const Duration(milliseconds: 900));
+        showToast(this, _on ? '已加入星标' : '已取消星标', duration: const Duration(milliseconds: 900));
       },
     );
   }
@@ -1340,6 +1410,7 @@ class UnitLibraryPage extends StatefulWidget {
   final void Function(UnitLibrary unit) onOpenUnit;
   final void Function(UnitLibrary unit) onToggleUnitStar;
   final void Function(BasicLib b) onTapBasic;
+  final void Function(BasicLib b)? onToggleBasicStar;
   final CoverOf? coverOf;
   final UnitCoverOf? unitCoverOf;
 
@@ -1369,6 +1440,7 @@ class UnitLibraryPage extends StatefulWidget {
     required this.onOpenUnit,
     required this.onToggleUnitStar,
     required this.onTapBasic,
+    this.onToggleBasicStar,
     this.coverOf,
     this.unitCoverOf,
     this.headersOf,
@@ -1584,6 +1656,11 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
                     headers: headersOf?.call(sorted[i].id) ?? const {},
                     unitLabel: libEntryTitle(unit.id, unit.name),
                     unitKey: unit.id,
+                    starred: liveStars.contains(basicStarKey(sorted[i].id,
+                        serverId: sorted[i].serverId)),
+                    onToggleStar: widget.onToggleBasicStar == null
+                        ? null
+                        : () => widget.onToggleBasicStar!(sorted[i]),
                     onTap: () => onTapBasic(sorted[i]),
                     coverMenu: widget.coverMenuOf == null
                         ? null
@@ -1639,6 +1716,10 @@ class BasicLibCard extends StatefulWidget {
   /// 为空时不显示刷新按钮。
   final Future<String?> Function()? onQuickRefresh;
 
+  /// 星标状态与切换入口（基础库也可加入星标）。
+  final bool starred;
+  final VoidCallback? onToggleStar;
+
   const BasicLibCard({
     super.key,
     required this.basic,
@@ -1651,6 +1732,8 @@ class BasicLibCard extends StatefulWidget {
     this.unitKey = '',
     this.onSetCover,
     this.coverMenu,
+    this.starred = false,
+    this.onToggleStar,
   });
 
   /// 词条文本：与卡片标题/作者词条同一个出口（去序号 + 名字空回落 id）。
@@ -1821,7 +1904,10 @@ class _BasicLibCardState extends State<BasicLibCard> {
             // 仍是 kindOf 一处，调用点只提供结构事实。
             child: LibCornerBadge(kind: LibraryCornerBadge.kindOf(isBasic: true)),
           ),
-          if (widget.coverMenu != null || widget.onSetCover != null)
+          if (widget.coverMenu != null ||
+              widget.onSetCover != null ||
+              widget.onQuickRefresh != null ||
+              widget.onToggleStar != null)
             Positioned(
               top: kCardActionInset,
               right: kCardActionInset,
@@ -1838,16 +1924,13 @@ class _BasicLibCardState extends State<BasicLibCard> {
                     icon: Icons.image_outlined,
                     onPressed: _openCoverMenu,
                   ),
+                if (widget.onToggleStar != null)
+                  _StarButton(
+                    key: ValueKey('basic-star-${widget.basic.id}'),
+                    starred: widget.starred,
+                    onTap: widget.onToggleStar!,
+                  ),
               ]),
-            )
-          else if (widget.onQuickRefresh != null)
-            Positioned(
-              top: kCardActionInset,
-              right: kCardActionInset,
-              child: LibQuickRefreshButton(
-                libId: basic.id,
-                onRefresh: widget.onQuickRefresh,
-              ),
             ),
         ]),
       ),

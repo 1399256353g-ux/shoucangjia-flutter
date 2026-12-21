@@ -6955,9 +6955,12 @@ class _LibraryPageState extends State<LibraryPage> {
         }
       }
       var kept = saved;
-      if (units != null && unitMarksNeedPrune(unitIdsOf(units), saved)) {
-        final pruned = pruneUnitMarks(unitIdsOf(units), saved);
-        for (final stale in saved.where((e) => !pruned.contains(e))) {
+      final savedUnitStars = saved.where((e) => !isBasicStarKey(e)).toList();
+      if (units != null &&
+          unitMarksNeedPrune(unitIdsOf(units), savedUnitStars)) {
+        final pruned = pruneUnitMarks(unitIdsOf(units), savedUnitStars);
+        for (final stale
+            in savedUnitStars.where((e) => !pruned.contains(e))) {
           await StarStore.instance.toggle(stale);
         }
         kept = StarStore.instance.ordered;
@@ -6983,10 +6986,17 @@ class _LibraryPageState extends State<LibraryPage> {
     } catch (_) {}
   }
 
-  /// 星标标记单元库（不是基础库）。
+  /// 星标单元库。
   Future<void> _toggleUnitStar(UnitLibrary u) async {
     // 0.9.6：写入 StarStore（唯一真相），已入栈的父页/子页会一起刷新。
     await StarStore.instance.toggle(u.id);
+    if (mounted) setState(() => stars = StarStore.instance.ordered);
+  }
+
+  /// 星标基础库（键带 `basic:` 前缀，避免与单元库 id 冲突）。
+  Future<void> _toggleBasicStar(BasicLib b) async {
+    await StarStore.instance.toggle(
+        basicStarKey(b.id, serverId: b.serverId));
     if (mounted) setState(() => stars = StarStore.instance.ordered);
   }
 
@@ -7106,18 +7116,41 @@ class _LibraryPageState extends State<LibraryPage> {
   void _openStars() {
     final root = unitTree;
     final starred = <UnitLibrary>[];
+    final starredBasics = <BasicLib>[];
     if (root != null) {
       final ids = StarStore.instance.ready ? StarStore.instance.ordered : stars;
       for (final id in ids) {
+        if (isBasicStarKey(id)) {
+          final key = basicKeyOfStar(id);
+          final b = key == null ? null : _latestBasics[key];
+          if (b != null) starredBasics.add(b);
+          continue;
+        }
         final u = root.findById(id);
         if (u != null) starred.add(u);
       }
     }
+    String unitLabelOf(BasicLib b) {
+      final u = root == null ? null : unitForBasic(root, b.id);
+      return u == null ? '' : libEntryTitle(u.id, u.name);
+    }
+
+    String unitKeyOf(BasicLib b) {
+      final u = root == null ? null : unitForBasic(root, b.id);
+      return u?.id ?? '';
+    }
+
     Navigator.of(context).push(DiziRoute<void>(
-      builder: (_) => StarredUnitsPage(
+      builder: (c) => StarredUnitsPage(
         units: starred,
+        basics: starredBasics,
         onOpenUnit: _openUnit,
         onToggleUnitStar: _toggleUnitStar,
+        onTapBasic: (b) => _showBasicOn(c, b),
+        onToggleBasicStar: _toggleBasicStar,
+        coverOf: _coverUrlFor,
+        unitLabelOf: unitLabelOf,
+        unitKeyOf: unitKeyOf,
         unitCoverOf: _unitCoverUrl,
         topCoverOf: _topNodeCoverUrl,
         headersOf: cfg.headersFor,
@@ -7196,11 +7229,13 @@ class _LibraryPageState extends State<LibraryPage> {
         unit: u,
         stars: stars.toSet(),
         headersOf: cfg.headersFor,
+        onToggleBasicStar: _toggleBasicStar,
         onOpenUnit: (sub) => Navigator.of(c).push(DiziRoute<void>(
           builder: (_) => UnitLibraryPage(
             unit: sub,
             stars: stars.toSet(),
             headersOf: cfg.headersFor,
+            onToggleBasicStar: _toggleBasicStar,
             onOpenUnit: (s2) => _openUnit(s2),
             onToggleUnitStar: _toggleUnitStar,
             onTapBasic: (b) => _showBasicOn(c, b),
