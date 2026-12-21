@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
 import 'unit_fraction.dart';
 
@@ -79,17 +79,22 @@ class VideoScrubPreview extends StatefulWidget {
 }
 
 class _VideoScrubPreviewState extends State<VideoScrubPreview> {
-  late final _queue = PreviewQueue(_capture);
-  NativePlayer? _decoder;
-  MemoryImage? _image;
-  bool _failed = false;
-  bool _closed = false;
-  Completer<void>? _change;
+  late final _queue = PreviewQueue(_seek);
+  late final Player _player;
+  late final VideoController _controller;
+  final _closed = Completer<void>();
   Future<void>? _running;
+  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
+    _player = Player(configuration: const PlayerConfiguration(
+      muted: true,
+      bufferSize: 2 * 1024 * 1024,
+    ));
+    _controller = VideoController(_player,
+        configuration: const VideoControllerConfiguration(hwdec: 'no'));
     _queue.request(widget.target);
   }
 
@@ -99,95 +104,65 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
     if (widget.target != oldWidget.target) _queue.request(widget.target);
   }
 
-  void _signal() {
-    _change?.complete();
-    _change = null;
+  Future<void> _open() async {
+    await _controller.platform.future;
+    if (_closed.isCompleted) return;
+    final decoder = _player.platform! as NativePlayer;
+    await decoder.setProperty('aid', 'no');
+    await decoder.setProperty('cache-on-disk', 'no');
+    await decoder.setProperty('hr-seek', 'yes');
+    await decoder.setProperty('vf', 'scale=256:-2');
+    if (_closed.isCompleted) return;
+    await decoder.open(widget.media, play: false, synchronized: false);
   }
 
-  Future<void> _capture(Duration target) => _running = _read(target);
+  Future<void> _seek(Duration target) =>
+      _running = _present(target, first: _running == null);
 
-  void _replaceFrame(Uint8List? frame) {
-    final previous = _image;
-    _image = frame == null ? null : MemoryImage(frame);
-    if (previous != null) unawaited(previous.evict());
-  }
-
-  Future<void> _read(Duration target) async {
+  Future<void> _present(Duration target, {required bool first}) async {
     try {
-      var decoder = _decoder;
-      if (decoder == null) {
-        final player = Player(configuration: const PlayerConfiguration(
-          muted: true,
-          vo: 'null',
-          bufferSize: 2 * 1024 * 1024,
-        ));
-        decoder = player.platform as NativePlayer;
-        _decoder = decoder;
-        // No texture, audio device or disk cache. Scale before JPEG encoding.
-        // NativePlayer defaults to vid=no until a VideoController attaches.
-        // This offscreen player has no controller.
-        await decoder.setProperty('vid', 'auto');
-        await decoder.setProperty('aid', 'no');
-        await decoder.setProperty('cache-on-disk', 'no');
-        await decoder.setProperty('vf', 'scale=256:-2');
-        await decoder.observeProperty('seeking', (_) async => _signal());
-        player.stream.duration.listen((_) => _signal());
-        player.stream.error.listen((_) {
-          _failed = true;
-          _signal();
-        });
-        if (_closed) return;
-        await decoder.open(widget.media, play: false, synchronized: false);
-        while (!_closed && !_failed && player.state.duration <= Duration.zero) {
-          await (_change = Completer<void>()).future;
-        }
-        if (_closed || _failed) return;
+      if (first) {
+        await _open();
+        if (_closed.isCompleted) return;
+        // Let the platform attach its output before the first user seek.
+        // Android initializes the surface with its own seek to zero.
+        await Future.any([_controller.waitUntilFirstFrameRendered, _closed.future]);
         target = _queue.takeLatest(target);
       }
-      if (_closed || _failed) return;
-      // media_kit uses a global lock. This private decoder is serialized by
-      // PreviewQueue and disposed only after the in-flight screenshot exits.
-      await decoder.seek(target, synchronized: false);
-      while (!_closed && !_failed) {
-        final changed = _change = Completer<void>();
-        if (await decoder.getProperty('seeking') == 'no') break;
-        await changed.future;
-      }
-      if (_closed || _failed) return;
-      final frame = await decoder.screenshot(synchronized: false);
-      if (!_closed) setState(() => _replaceFrame(frame));
+      if (_closed.isCompleted) return;
+      // The paused texture updates when mpv presents the decoded frame.
+      // Command completion alone says nothing about frame presentation.
+      await _player.seek(target);
     } catch (_) {
-      _failed = true;
-    } finally {
-      if (!_closed && _failed) setState(() => _replaceFrame(null));
+      _queue.close();
+      if (mounted) setState(() => _failed = true);
     }
   }
 
   @override
   void dispose() {
-    _closed = true;
     _queue.close();
-    _replaceFrame(null);
-    _signal();
-    final decoder = _decoder;
-    if (decoder != null) {
-      unawaited(_running!.then((_) => decoder.dispose(synchronized: false)));
-    }
+    _closed.complete();
+    unawaited(_release());
     super.dispose();
+  }
+
+  Future<void> _release() async {
+    await _running;
+    await _player.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final image = _image;
-    if (image == null) {
-      return Icon(_failed ? Icons.videocam_off_outlined : Icons.movie_outlined,
-          color: Colors.white70);
+    if (_failed) {
+      return const Icon(Icons.videocam_off_outlined, color: Colors.white70);
     }
-    return Image(
-        image: image,
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        errorBuilder: (_, __, ___) =>
-            const Icon(Icons.videocam_off_outlined, color: Colors.white70));
+    return Video(
+      controller: _controller,
+      controls: NoVideoControls,
+      fit: BoxFit.contain,
+      pauseUponEnteringBackgroundMode: false,
+      resumeUponEnteringForegroundMode: false,
+    );
   }
 }

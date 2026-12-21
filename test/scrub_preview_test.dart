@@ -73,8 +73,12 @@ void main() {
     expect(page, isNot(contains('ScrubBubble(')));
     expect(page, contains('opacity: _scrubActive ? 1 : fade'));
     final decoder = File('lib/scrub_preview.dart').readAsStringSync();
-    expect(decoder.indexOf("setProperty('vid', 'auto')"),
-        inInclusiveRange(0, decoder.indexOf('await decoder.open(')));
+    expect(decoder, contains('VideoController(_player'));
+    expect(decoder, contains('controller: _controller'));
+    expect(decoder, contains('play: false'));
+    expect(decoder, contains('_controller.waitUntilFirstFrameRendered'));
+    expect(decoder, contains('await _player.seek(target)'));
+    expect(decoder, isNot(contains('.screenshot(')));
   });
 
   testWidgets('时间与画面共用进度值，浮层不拦截点击', (tester) async {
@@ -92,7 +96,10 @@ void main() {
             active: true,
             visible: true,
             labelFor: (f) => f.toStringAsFixed(1),
-            previewFor: (f) => Text('frame $f'),
+            previewFor: (f) => ColoredBox(
+              color: Colors.blue,
+              child: Text('frame $f'),
+            ),
           ),
         ),
       ),
@@ -101,6 +108,8 @@ void main() {
     await tester.pump();
     expect(find.text('0.8'), findsOneWidget);
     expect(find.text('frame 0.8'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('frame 0.8')).dy,
+        greaterThanOrEqualTo(tester.getTopLeft(find.byType(ScrubBar)).dy));
     await tester.tapAt(tester.getCenter(find.text('frame 0.8')));
     expect(tapped, isTrue);
   });

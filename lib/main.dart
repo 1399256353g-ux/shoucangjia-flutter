@@ -17497,7 +17497,8 @@ class _PlayerPageState extends State<PlayerPage>
       left: 0,
       right: 0,
       bottom: 0,
-      height: kScrubHotZoneHeight + kScrubBubbleSpace,
+      height: kScrubHotZoneHeight + kScrubBubbleSpace +
+          (source == null ? 0 : ScrubBubble.previewHeight(context)),
       child: AnimatedOpacity(
         opacity: _scrubActive ? 1 : fade,
         duration: _scrubActive ? Duration.zero : Duration(milliseconds: fadeMs),
