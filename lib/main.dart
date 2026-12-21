@@ -246,6 +246,14 @@ Future<void> main() async {
   perf.step('crash_guard');
   MediaKit.ensureInitialized();
   perf.step('media_kit');
+  // owner 2026-12-21：播放器外的界面不跟随系统自动旋转——全局锁竖屏；
+  // PlayerPage 会按视频比例/手动旋转/陀螺仪设置临时放开，退出播放页再锁回竖屏。
+  if (Platform.isAndroid || Platform.isIOS) {
+    try {
+      await SystemChrome.setPreferredOrientations(
+          orientationsFor(ScreenMode.portrait));
+    } catch (_) {}
+  }
   if (Platform.isWindows) {
     await windowManager.ensureInitialized();
   }
@@ -16020,10 +16028,13 @@ class _PlayerPageState extends State<PlayerPage>
     _videoPrefetch.dispose();
     _authorPreview?.cancel();
     _authorPreview = null;
-    // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
+    // 播放器外的界面不跟随系统自动旋转：退出播放页后恢复竖屏锁定，
+    // 不再放开全部方向（owner 2026-12-21）。
     if (_requestedOrientation != null || _portraitVideo) {
       try {
-        SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+        SystemChrome.setPreferredOrientations(Platform.isAndroid || Platform.isIOS
+            ? orientationsFor(ScreenMode.portrait)
+            : DeviceOrientation.values);
       } catch (_) {}
     }
     // 退出播放页时确保恢复系统 UI 与 Windows 窗口，避免全屏残留
