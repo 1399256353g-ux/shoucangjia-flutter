@@ -58,6 +58,15 @@ class PlayerRoute extends PageRouteBuilder<void> {
 class DiziRoute<T> extends MaterialPageRoute<T> {
   DiziRoute({required super.builder, super.settings});
 
+  // 非播放页面的推入/返回动画：原先沿用 MaterialPageRoute 的 300ms，
+  // 整屏横滑看起来拖沓（owner 2026-12-21）。缩短并改用缓出曲线，
+  // 只影响转场时长/手感，不改变跟手右拉返回逻辑。
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 180);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+
   bool _tracking = false;
 
   Future<void> _finish(double velocity, {bool cancel = false}) async {
@@ -88,7 +97,10 @@ class DiziRoute<T> extends MaterialPageRoute<T> {
       onHorizontalDragEnd: (d) => _finish(d.primaryVelocity ?? 0),
       child: SlideTransition(
         position: Tween(begin: const Offset(1, 0), end: Offset.zero)
-            .animate(animation),
+            .animate(CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+                reverseCurve: Curves.easeInCubic)),
         child: child,
       ),
     );

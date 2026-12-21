@@ -4343,7 +4343,9 @@ class DiagnosticsPage extends StatelessWidget {
             Tab(text: '性能计数'),
           ]),
         ),
-        body: TabBarView(children: [
+        body: TabBarView(
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
           const _BreadcrumbTab(),
           CrashReportsPage(
             detail: detail,

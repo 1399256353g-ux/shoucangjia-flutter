@@ -1179,6 +1179,9 @@ class _BasicLibPageState extends State<BasicLibPage>
         Expanded(
           child: TabBarView(
             controller: _tabs,
+            // 左右滑动优先用于「右拉返回」（DiziRoute）；页签改点上方 TabBar 切换，
+            // 避免 TabBarView 的横向手势抢走返回手势。
+            physics: const NeverScrollableScrollPhysics(),
             children: [
               _worksView(),
               _authorsView(),
