@@ -74,10 +74,12 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('底部和全屏横拖共用一次提交，纵拖留给翻页', () {
-    expect(source, contains('onHorizontalDragCancel: cancel'));
-    expect(source, isNot(contains('onVerticalDragStart: desktop ? null : start')));
-    expect(source, contains('void cancel() => _scrubEnd(commit: false)'));
+  test('底部双轴拖动优先，全屏横拖共用一次提交', () {
+    expect(source, contains('onPanCancel: () => _scrubEnd(commit: false)'));
+    expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
+    expect(source, contains('onPanStart: (d)'));
+    expect(source, contains('picView(pics[drag ?? idx]'));
+    expect(source, contains('fs && !_draggingProgress && (_locked || ui)'));
     expect('_scrubStart('.allMatches(source), hasLength(3));
     expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));

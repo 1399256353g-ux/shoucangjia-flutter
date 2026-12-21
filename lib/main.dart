@@ -12365,7 +12365,6 @@ class _PlayerPageState extends State<PlayerPage>
 
   // owner 2026-11-18：呼出式进度条——常态不可见，触底才在指下放大。
   bool _locked = false;
-  bool _seekBand = false;
   bool _stageSeeking = false;
   bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
 
@@ -14966,8 +14965,6 @@ class _PlayerPageState extends State<PlayerPage>
           _stageSeeking = false;
           _swipeWork = cur;
           _swipeIndex = index;
-          _seekBand = d.localPosition.dy >=
-              MediaQuery.sizeOf(context).height - _taskbarH - 96;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
           _swipeDx = 0;
           final blocked = _authorPreview != null ||
@@ -14990,7 +14987,7 @@ class _PlayerPageState extends State<PlayerPage>
           final dx = d.delta.dx;
           if (dx == 0) return;
           if (_swipe == null) {
-            if (video && (fs || (_seekBand && !_backEdge))) {
+            if (video && fs) {
               _stageSeeking = true;
               _scrubStart(d.localPosition, width);
               return;
@@ -15547,7 +15544,12 @@ class _PlayerPageState extends State<PlayerPage>
     Breadcrumb.mark('fs:toggle', next ? 'enter' : 'exit');
     try {
       // 先刷新界面：按钮立即响应，不再等窗口管理器回来才变。
-      if (mounted) setState(() => fs = next);
+      if (mounted) {
+        setState(() {
+          fs = next;
+          if (!fs) _locked = false;
+        });
+      }
       if (fs) {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
         showUi();
@@ -15591,7 +15593,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 可见时不再重建，只顺延自动隐藏的截止时刻。
     if (!ui) setState(() => ui = true);
     // P2：任何呼出功能区都重置非全屏沉浸计时（全屏内部会取消）。
-    if (_locked || _draggingProgress || (fs && pointers > 0)) return;
+    if (_draggingProgress || (fs && pointers > 0)) return;
     _scheduleImmersive();
     if (!UiAutoHidePolicy.shouldSchedule(fullscreen: fs, uiVisible: ui)) {
       hideTimer?.cancel();
@@ -17284,15 +17286,10 @@ class _PlayerPageState extends State<PlayerPage>
   }) {
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
-      // owner 2026-11-18：图文的分段进度条也紧贴任务栏上缘（通栏细条）。
-      return _picProgressFlush(
-          pics: pics,
-          idx: idx,
-          lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0.0);
+      return _picProgressFlush(pics: pics, idx: idx,
+          lift: fs && !_locked ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0);
     }
-    return _scrubOverlay(
-      lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0,
-    );
+    return _scrubOverlay(lift: 0);
   }
 
   Widget _scrubOverlay({required double lift}) {
@@ -17300,7 +17297,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
     final persistent = ui && (desktop || fs);
-    final active = _scrubActive || (_scrubHover && (!fs || ui));
+    final active = _scrubActive || (!_locked && _scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
         ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
         : null;
@@ -17311,12 +17308,6 @@ class _PlayerPageState extends State<PlayerPage>
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
-        // 两轴共用同一个结算出口。竖向与 PageView 使用同类识别器，
-        // 让热区内的下滑在翻页之前被识别，转为横拖时继续使用指针横坐标。
-        void start(DragStartDetails d) => _scrubStart(d.localPosition, width);
-        void move(DragUpdateDetails d) => _scrubMove(d.localPosition, width);
-        void end(DragEndDetails _) => _scrubEnd();
-        void cancel() => _scrubEnd(commit: false);
         return Stack(children: [
           // 绘制层：轨道与气泡。气泡预留的 34dp 是**视觉空间**，必须不可
           // 命中——整块 62dp 都当热区时，它会盖住上方信息区，头像/作者名
@@ -17368,11 +17359,6 @@ class _PlayerPageState extends State<PlayerPage>
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                dragStartBehavior: DragStartBehavior.down,
-                onHorizontalDragStart: start,
-                onHorizontalDragUpdate: move,
-                onHorizontalDragEnd: end,
-                onHorizontalDragCancel: cancel,
               ),
             ),
           ),
@@ -17506,8 +17492,7 @@ class _PlayerPageState extends State<PlayerPage>
           },
           onHorizontalDragUpdate: (d) {
             final k = picAt(d.localPosition, width);
-            // 只让分段条重绘；整页 setState 会在拖动中重建播放器树，
-            // 是图文拖动闪退的直接原因。
+            // 主图和分段条只在索引变化时重建。
             _picDragVN.value = k;
           },
           onHorizontalDragEnd: (_) {
@@ -17992,6 +17977,29 @@ class _PlayerPageState extends State<PlayerPage>
                                 railOpacity: railOpacity,
                                 railMs: railMs,
                               ),
+                            // 透明命中层先参加手势竞争，点按仍交给下方信息区。
+                            Positioned(
+                              key: const ValueKey('video-seek-band'),
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 128 + (fs ? _taskbarHNow : 0),
+                              child: MediaQuery(
+                                data: MediaQuery.of(context).copyWith(
+                                  gestureSettings: const DeviceGestureSettings(touchSlop: 3),
+                                ),
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  dragStartBehavior: DragStartBehavior.down,
+                                  onPanStart: (d) =>
+                                      _scrubStart(d.localPosition, viewSize.width),
+                                  onPanUpdate: (d) =>
+                                      _scrubMove(d.localPosition, viewSize.width),
+                                  onPanEnd: (_) => _scrubEnd(),
+                                  onPanCancel: () => _scrubEnd(commit: false),
+                                ),
+                              ),
+                            ),
                             ]),
                         );
                       }
@@ -18020,7 +18028,11 @@ class _PlayerPageState extends State<PlayerPage>
                                       _picZoom.scale, _picZoom.scale, 1)
                                     ..setTranslationRaw(_picZoom.offset.dx,
                                         _picZoom.offset.dy, 0),
-                                  child: picView(pics[idx], lib: _curLib),
+                                  child: ValueListenableBuilder<int?>(
+                                    valueListenable: _picDragVN,
+                                    builder: (_, drag, __) =>
+                                        picView(pics[drag ?? idx], lib: _curLib),
+                                  ),
                                 ),
                               ),
                             );
@@ -18323,7 +18335,7 @@ class _PlayerPageState extends State<PlayerPage>
           ),
               ),
               ),
-              if (!_draggingProgress && (_locked || ui))
+              if (fs && !_draggingProgress && (_locked || ui))
                 Positioned(
                   right: pad.right + 8,
                   top: pad.top + kStageToolbarTopOffset + 38,
@@ -18333,11 +18345,7 @@ class _PlayerPageState extends State<PlayerPage>
                     icon: Icon(_locked ? Icons.lock : Icons.lock_open),
                     onPressed: () {
                       setState(() => _locked = !_locked);
-                      if (_locked) {
-                        _holdControls();
-                      } else {
-                        showUi();
-                      }
+                      showUi();
                     },
                   ),
                 ),
