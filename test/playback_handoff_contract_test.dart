@@ -14,6 +14,18 @@ void main() {
     expect(body, contains('_fsPending = want;'));
   });
 
+  test('退出播放页时移动端一律恢复竖屏锁定', () {
+    final marker =
+        source.indexOf('播放器外的界面不跟随系统自动旋转：退出播放页后一律恢复竖屏锁定。');
+    expect(marker, greaterThan(0));
+    final start = source.lastIndexOf('void dispose()', marker);
+    final body = source.substring(
+        start, source.indexOf('_releasePlayerPool();', marker));
+    expect(body, isNot(contains('_requestedOrientation != null || _portraitVideo')));
+    expect(body, contains('if (Platform.isAndroid || Platform.isIOS)'));
+    expect(body, contains('orientationsFor(ScreenMode.portrait)'));
+  });
+
   test('iOS 邻槽只预载视频画面，活动槽交接或冷开时才选择音轨', () {
     expect(source, contains("!Platform.isIOS || work['t'] == 'v'"));
     expect(source, contains('_canParkMedia(_workAt(i))'));

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoucangjia/app_theme.dart';
 import 'package:shoucangjia/library_badge.dart';
 import 'package:shoucangjia/unit_library.dart';
 import 'package:shoucangjia/lib_tree_filter.dart';
@@ -57,5 +58,29 @@ void main() {
     await LibraryBadge.setBasicColor('b', 0xff7839b5);
     await tester.pump();
     verify(0xff7839b5);
+  });
+
+  testWidgets('筛选词条选中描边跟随主题主色而非词条前景色', (tester) async {
+    Widget host(ThemeData theme) => MaterialApp(
+          theme: theme,
+          themeAnimationDuration: Duration.zero,
+          home: Scaffold(
+            body: LibraryFilterChip(
+              colorFor: () => 0xff334155,
+              selected: true,
+              label: const Text('2'),
+              showCheckmark: false,
+              onSelected: (_) {},
+            ),
+          ),
+        );
+    final light = buildThemeData(themeSpec('daylight'));
+    await tester.pumpWidget(host(light));
+    expect(tester.widget<FilterChip>(find.byType(FilterChip)).side!.color,
+        light.colorScheme.primary);
+    final dark = buildThemeData(themeSpec('deepblue'));
+    await tester.pumpWidget(host(dark));
+    expect(tester.widget<FilterChip>(find.byType(FilterChip)).side!.color,
+        dark.colorScheme.primary);
   });
 }

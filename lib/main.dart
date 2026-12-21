@@ -15310,7 +15310,11 @@ class _PlayerPageState extends State<PlayerPage>
       await SystemChrome.setPreferredOrientations(orientationsFor(target));
     } on PlatformException {
       _requestedOrientation = null;
-      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      // 请求失败也不能放开全部方向：移动端回到竖屏锁定，避免退出后乱转。
+      await SystemChrome.setPreferredOrientations(
+          Platform.isAndroid || Platform.isIOS
+              ? orientationsFor(ScreenMode.portrait)
+              : DeviceOrientation.values);
     }
   }
 
@@ -16035,13 +16039,14 @@ class _PlayerPageState extends State<PlayerPage>
     _videoPrefetch.dispose();
     _authorPreview?.cancel();
     _authorPreview = null;
-    // 播放器外的界面不跟随系统自动旋转：退出播放页后恢复竖屏锁定，
-    // 不再放开全部方向（owner 2026-12-21）。
-    if (_requestedOrientation != null || _portraitVideo) {
+    // 播放器外的界面不跟随系统自动旋转：退出播放页后一律恢复竖屏锁定。
+    // 此前只在手动转过方向或竖屏视频时才恢复，而横屏视频会把方向白名单
+    // 放开为全部方向（_portraitVideo=false），退出后条件不成立，整个 App
+    // 就跟着陀螺仪转了（owner 2026-12-21）。
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
-        SystemChrome.setPreferredOrientations(Platform.isAndroid || Platform.isIOS
-            ? orientationsFor(ScreenMode.portrait)
-            : DeviceOrientation.values);
+        SystemChrome.setPreferredOrientations(
+            orientationsFor(ScreenMode.portrait));
       } catch (_) {}
     }
     // 退出播放页时确保恢复系统 UI 与 Windows 窗口，避免全屏残留

@@ -214,6 +214,9 @@ class LibraryFilterChip extends StatelessWidget {
     builder: (context, _, __) {
       final argb = colorFor();
       final foreground = colorFromArgb(LibraryBadge.textColorOn(argb));
+      // 选中描边跟随主题主色：此前用词条前景色（深色词条恒为白），
+      // 浅色主题下白框和背景融为一体（owner 2026-12-21）。
+      final selectedBorder = Theme.of(context).colorScheme.primary;
       return FilterChip(
         label: label,
         selected: selected,
@@ -222,7 +225,9 @@ class LibraryFilterChip extends StatelessWidget {
         backgroundColor: colorFromArgb(argb),
         selectedColor: colorFromArgb(argb),
         labelStyle: TextStyle(color: foreground),
-        side: selected ? BorderSide(color: foreground, width: 2) : BorderSide.none,
+        side: selected
+            ? BorderSide(color: selectedBorder, width: 2)
+            : BorderSide.none,
       );
     },
   );
