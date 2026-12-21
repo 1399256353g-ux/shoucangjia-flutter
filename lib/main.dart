@@ -9011,6 +9011,74 @@ Future<TotalRefreshOutcome> performTotalRefresh({http.Client? client}) async {
   );
 }
 
+/// 推荐按连接汇总，作者榜只取榜单请求所在连接，避免同号基础库串库。
+Future<Map<String, LibMeta>> _filterMetasFor(MetaSource source,
+    {String selected = ''}) async {
+  final ids = <String>{if (selected.isNotEmpty && selected != 'all') selected};
+  try {
+    final response = await http
+        .get(Uri.parse(joinApiUrl(source.base, '/api/libraries')),
+            headers: source.headers())
+        .timeout(kTimeoutReadSlow);
+    if (response.statusCode == 200) {
+      final data = jsonOf(response);
+      if (data is Map) {
+        for (final row in mapsOf(data['libraries'])) {
+          final id = '${row['id'] ?? ''}'.trim();
+          if (id.isNotEmpty) ids.add(id);
+        }
+      }
+    }
+  } catch (_) {
+    // 注册表不可用时仍可按已知库读取结构。
+  }
+  if (ids.isEmpty && cfg.lib.isNotEmpty) ids.add(cfg.lib);
+  final keys = ids.toList();
+  final loaded = await mapConcurrent<String, LibMeta?>(
+      keys, 4, (id) async {
+    try {
+      return await LibMeta.load(id, source: source);
+    } catch (_) {
+      // 单库不可用时仍显示同一连接上其他库的选项。
+      return null;
+    }
+  });
+  return {
+    for (var i = 0; i < keys.length; i++)
+      if (loaded[i] != null) keys[i]: loaded[i]!,
+  };
+}
+
+/// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
+///
+/// 只在结构与元数据都拿不到时使用；读到空/失败返回空列表，面板照旧。
+Future<List<LibTreeEntry>> _fallbackBasicTree(Iterable<LibMeta> metas) async {
+  try {
+    final r = await http
+        .get(
+            Uri.parse(
+                joinApiUrl(cfg.base, cacheBusted('/api/libraries.json'))),
+            headers: {'Authorization': basicAuthHeader(cfg.user, cfg.pass)})
+        .timeout(kTimeoutReadSlow);
+    if (r.statusCode != 200) return const <LibTreeEntry>[];
+    final j = jsonOf(r);
+    final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
+    final bs = <BasicLib>[];
+    for (final e in listOf(raw)) {
+      if (e is! Map) continue;
+      final id = '${e['id'] ?? ''}'.trim();
+      if (id.isEmpty) continue;
+      final rel = normalizeRelPath('${e['rel'] ?? ''}'.trim());
+      bs.add(basicLibFromJson(e, id: id, rel: rel));
+    }
+    if (bs.isEmpty) return const <LibTreeEntry>[];
+    return libTreeRootsFromBasics(bs,
+        rootName: libMediaNameOf(metas));
+  } catch (_) {
+    return const <LibTreeEntry>[];
+  }
+}
+
 class RankPage extends StatefulWidget {
   final String? initialLib;
   const RankPage({super.key, this.initialLib});
@@ -9081,42 +9149,25 @@ class _RankPageState extends State<RankPage> {
       if (mounted) setState(() => _filter = v.withoutWorkTypes());
     });
     sel = widget.initialLib ?? 'all';
+    unawaited(_ensureMetadata());
     load();
-    // 从「各库排行」点某一行进来时 `sel` 是注册库 id：这一页要靠它的
-    // 基础库集合收敛作者，元数据必须跟着装。原来这段挂在 `loadLibs` 的
-    // 尾上，而 `loadLibs` 唯一的作用是把 `/api/libraries` 存进一个
-    // **没人读**的列表（见下），于是整条请求连同这段一起消失。
-    if (sel.isNotEmpty && sel != 'all') _loadMetaFor(sel);
   }
 
-  /// 为某个库装载元数据并写进 [metas]（**本页唯一的写入点**）。
-  ///
-  /// 此前 `loadLibs` 与 `load` 各自 `LibMeta.load(cfg.lib)` 再各自
-  /// `metas[cfg.lib] = meta`：`initState` 同时启动两者 → 两次 await、两次
-  /// setState，第二份结果无条件覆盖第一份。缓存命中时是浪费；一旦两次请求
-  /// 落在不同的 5 分钟窗口里，先写好的那份会被更旧的一份顶掉（谁后 return
-  /// 谁说话）。现在两条路径都走这里，`LibMeta` 自身的缓存与并发合并在
-  /// 下层完成，页面只负责「装完写一次」。
-  Future<LibMeta?> _ensureMeta(String lib, {bool showLoading = false}) async {
-    if (lib.trim().isEmpty) return null;
-    if (showLoading && mounted) setState(() => metaLoading = true);
-    LibMeta? meta;
+  Future<void>? _metadata;
+
+  Future<void> _ensureMetadata() => _metadata ??= _loadMetadata();
+
+  Future<void> _loadMetadata() async {
+    metaLoading = true;
     try {
-      meta = await LibMeta.load(lib);
-    } catch (_) {
-      meta = null;
+      final loaded = await _filterMetasFor(
+          MetaSource(base: cfg.base, user: cfg.user, pass: cfg.pass),
+          selected: sel);
+      if (mounted) metas.addAll(loaded);
+    } finally {
+      if (mounted) setState(() => metaLoading = false);
     }
-    if (!mounted) return meta;
-    setState(() {
-      if (meta != null) metas[lib] = meta;
-      if (showLoading) metaLoading = false;
-    });
-    return meta;
   }
-
-  /// 为选中的库加载元数据（`loadLibs` 只装了当前库那份）。
-  Future<void> _loadMetaFor(String lib) =>
-      _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
     final request = ++_request;
@@ -9141,7 +9192,6 @@ class _RankPageState extends State<RankPage> {
           .timeout(kTimeoutReadHeavy);
       throwIfHttpFailed(r.statusCode);
       final j = jsonOf(r);
-      await _ensureMeta(cfg.lib);
       if (!mounted || request != _request) return;
       final list = listOf(j is Map ? j['authors'] : null);
       setState(() {
@@ -9223,10 +9273,18 @@ class _RankPageState extends State<RankPage> {
 
   /// 打开筛选面板。与推荐/搜索/作者总览同一份实现与同一份状态。
   Future<void> _openFilter() async {
-    // 榜单行的归属要靠 meta 算（哪个基础库属于哪个单元库/媒体库），
-    // 没有 meta 时先补当前库那一份，避免面板里全是「未归属」。
-    if (metas.isEmpty) {
-      await _ensureMeta(sel == 'all' || sel.isEmpty ? cfg.lib : sel);
+    await _ensureMetadata();
+    if (!mounted) return;
+    var roots = libTreeRootsWithFallback(metas.values);
+    if (roots.isEmpty) {
+      roots = await _fallbackBasicTree(metas.values);
+      if (!mounted) return;
+      if (roots.isEmpty) {
+        _metadata = null;
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('媒体库信息加载失败，请重新点击筛选')));
+        return;
+      }
     }
     if (!mounted) return;
     final opts = _options;
@@ -9246,7 +9304,7 @@ class _RankPageState extends State<RankPage> {
       // 等级是固定维度，始终列出完整清单，与推荐/搜索一致。
       grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
-      treeRoots: libTreeRootsWithFallback(metas.values),
+      treeRoots: roots,
       mediaName: libMediaNameOf(metas.values),
       count: (f) => _rankRowsFor(f).length,
     );
@@ -9306,11 +9364,13 @@ class _RankPageState extends State<RankPage> {
     // 于是在推荐页勾过作品类型的人进排行榜会看到整张榜是空的。
     final fa = f.withoutWorkTypes();
     if (!fa.isActive) return true;
-    final m = _rowMeta(e);
     final libs = stringsOf(e['libs']);
     final name = '${e['name'] ?? ''}';
-    final probe = libs.isEmpty ? <String>[cfg.lib] : libs;
+    final fallback = _rowMeta(e)?.basicIdForPath('${e['avatar'] ?? ''}') ?? '';
+    final probe = libs.isEmpty ? [fallback.isEmpty ? cfg.lib : fallback] : libs;
     for (final b in probe) {
+      final m = metas.values.where((meta) => meta.basicById(b) != null)
+          .firstOrNull ?? _rowMeta(e);
       final unit = m?.unitOfBasic(b) ?? '';
       final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
       if (fa.matches(
@@ -18703,53 +18763,18 @@ class _RecommendPageState extends State<RecommendPage> {
       fallbackPass: cfg.pass,
     );
     final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
-    final jobs = <({String lib, MetaSource source})>[];
-    if (use.isEmpty) {
-      jobs.add((lib: cfg.lib, source: MetaSource.none));
-    } else {
-      final perServer = await mapConcurrent<ServerConn,
-          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
-        try {
-          final lr = await http
-              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
-                  headers: {
-                    'Authorization': basicAuthHeader(s.user, s.pass),
-                  })
-              .timeout(kTimeoutReadSlow);
-          if (lr.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          final lj = jsonOf(lr);
-          if (lj is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          return (
-            id: s.id,
-            libs: librariesWithDisplayNames(mapsOf(lj['libraries'])),
-          );
-        } catch (_) {
-          return (id: s.id, libs: const <Map<String, dynamic>>[]);
-        }
-      });
-      for (var i = 0; i < perServer.length; i++) {
-        final s = use[i];
-        for (final e in perServer[i].libs) {
-          final id = '${e['id'] ?? ''}'.trim();
-          if (id.isEmpty) continue;
-          jobs.add((
-            lib: id,
-            source: MetaSource(
-              serverId: s.id,
-              base: s.base,
-              user: s.user,
-              pass: s.pass,
-            ),
-          ));
-        }
+    final sources = [
+      for (final s in use)
+        MetaSource(serverId: s.id, base: s.base, user: s.user, pass: s.pass),
+      if (use.isEmpty)
+        MetaSource(base: cfg.base, user: cfg.user, pass: cfg.pass),
+    ];
+    final groups = await mapConcurrent<MetaSource, Map<String, LibMeta>>(
+        sources, 4, (source) => _filterMetasFor(source));
+    for (var i = 0; i < sources.length; i++) {
+      for (final entry in groups[i].entries) {
+        metas['${sources[i].serverId}|${entry.key}'] = entry.value;
       }
-    }
-    for (final job in jobs) {
-      final key = '${job.source.serverId}|${job.lib}';
-      if (metas.containsKey(key)) continue;
-      try {
-        metas[key] = await LibMeta.load(job.lib, source: job.source);
-      } catch (_) {}
     }
     if (!_authorWorksLoaded) {
       try {
@@ -18856,37 +18881,6 @@ class _RecommendPageState extends State<RecommendPage> {
 
   List get _visibleWorks => _visibleFor(_filter);
 
-  /// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
-  ///
-  /// 只在结构与元数据都拿不到时使用；读到空/失败返回空列表，面板照旧。
-  Future<List<LibTreeEntry>> _fallbackBasicTree() async {
-    try {
-      final r = await http
-          .get(
-              Uri.parse(
-                  joinApiUrl(cfg.base, cacheBusted('/api/libraries.json'))),
-              headers: cfg.headers)
-          .timeout(kTimeoutReadSlow);
-      if (r.statusCode != 200) return const <LibTreeEntry>[];
-      final j = jsonOf(r);
-      final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
-      final bs = <BasicLib>[];
-      for (final e in listOf(raw)) {
-        if (e is! Map) continue;
-        final id = '${e['id'] ?? ''}'.trim();
-        if (id.isEmpty) continue;
-        final rel = normalizeRelPath('${e['rel'] ?? ''}'.trim());
-        bs.add(basicLibFromJson(e, id: id, rel: rel));
-      }
-      if (bs.isEmpty) return const <LibTreeEntry>[];
-      return libTreeRootsFromBasics(bs,
-          rootName: libMediaNameOf(metas.values));
-    } catch (_) {
-      return const <LibTreeEntry>[];
-    }
-  }
-
-
   Future<void> _openFilter() async {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
     // 时装载，且筛选树只取当前那一份 meta；接第二条连接/多个媒体库时
@@ -18902,7 +18896,7 @@ class _RecommendPageState extends State<RecommendPage> {
     // basicLibraries 生成「媒体库 → 基础库」一层树，保证有可勾的库。
     var roots = libTreeRootsWithFallback(metas.values);
     if (roots.isEmpty) {
-      roots = await _fallbackBasicTree();
+      roots = await _fallbackBasicTree(metas.values);
       if (!mounted) return;
     }
     final res = await showAuthorFilterSheet(
