@@ -55,17 +55,14 @@ class PlayerRoute extends PageRouteBuilder<void> {
 }
 
 // Descendant horizontal controls enter the gesture arena first.
-class DiziRoute<T> extends MaterialPageRoute<T> {
-  DiziRoute({required super.builder, super.settings});
-
-  // 非播放页面的推入/返回动画：原先沿用 MaterialPageRoute 的 300ms，
-  // 整屏横滑看起来拖沓（owner 2026-12-21）。缩短并改用缓出曲线，
-  // 只影响转场时长/手感，不改变跟手右拉返回逻辑。
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 180);
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+class DiziRoute<T> extends PageRouteBuilder<T> {
+  DiziRoute({required WidgetBuilder builder, super.settings})
+      : super(
+          allowSnapshotting: false,
+          transitionDuration: const Duration(milliseconds: 180),
+          reverseTransitionDuration: const Duration(milliseconds: 150),
+          pageBuilder: (context, _, __) => builder(context),
+        );
 
   bool _tracking = false;
 
@@ -76,13 +73,18 @@ class DiziRoute<T> extends MaterialPageRoute<T> {
     if (!cancel && (velocity > 700 || (velocity > -700 && motion.value < .68))) {
       await navigator!.maybePop();
     }
-    if (isCurrent) motion.forward();
+    if (isCurrent) motion.animateTo(1, curve: Curves.easeOut);
   }
 
+  // ModalRoute caches buildPage. The slide listens directly to the route
+  // animation, so pointer updates only move the composited page. Keeping
+  // the route controller as the sole progress source also lets Navigator
+  // expose the previous overlay entry on the first non-completed frame.
   @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation,
-      Animation<double> secondaryAnimation, Widget child) {
+  Widget buildPage(BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation) {
     final width = MediaQuery.sizeOf(context).width;
+    final page = super.buildPage(context, animation, secondaryAnimation);
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) {
@@ -97,11 +99,13 @@ class DiziRoute<T> extends MaterialPageRoute<T> {
       onHorizontalDragEnd: (d) => _finish(d.primaryVelocity ?? 0),
       child: SlideTransition(
         position: Tween(begin: const Offset(1, 0), end: Offset.zero)
-            .animate(CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOutCubic,
-                reverseCurve: Curves.easeInCubic)),
-        child: child,
+            .animate(animation),
+        child: RepaintBoundary(
+          child: ColoredBox(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: page,
+          ),
+        ),
       ),
     );
   }
