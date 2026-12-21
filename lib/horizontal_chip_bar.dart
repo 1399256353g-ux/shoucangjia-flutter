@@ -9,14 +9,12 @@ class HorizontalChipBar extends StatefulWidget {
   final double height;
   final EdgeInsets padding;
   final List<Widget> children;
-  final bool showScrollbar;
 
   const HorizontalChipBar({
     super.key,
     required this.children,
     this.height = 46,
     this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    this.showScrollbar = true,
   });
 
   @override
@@ -62,17 +60,7 @@ class _HorizontalChipBarState extends State<HorizontalChipBar> {
             _c.jumpTo((_c.offset + delta)
                 .clamp(0.0, _c.position.maxScrollExtent));
           },
-          child: widget.showScrollbar
-              ? Scrollbar(
-                  controller: _c,
-                  thumbVisibility: false,
-                  // owner 2026-12-16：横向滑动筛选条时出现的滚动条会接管拖动，
-                  // 和手指拖筛选条同时触发。滚动条只负责显示位置，不再接收
-                  // 手势（iOS 默认 interactive=true，这里显式关掉）。
-                  interactive: false,
-                  child: list,
-                )
-              : list,
+          child: list,
         ),
       ),
     );

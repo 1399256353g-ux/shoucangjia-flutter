@@ -21271,7 +21271,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 漏抄。只换字体特性，12px 原样。
               if (_topFilterOptions.length > 1)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-top-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21310,7 +21309,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 界面上原本没有出口。作者只挂一处（常态）时整行不出现。
               if (_dirChoices.isNotEmpty)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-dir-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21352,7 +21350,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 单库作者（常态）不额外占一行。
               if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21387,7 +21384,6 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               if (works.isNotEmpty)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
