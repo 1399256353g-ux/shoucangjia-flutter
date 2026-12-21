@@ -8,6 +8,15 @@ Map<String, dynamic> _w(String id, {String lib = 'douyin'}) =>
     <String, dynamic>{'id': id, '_lib': lib, 'ti': '作品 $id'};
 
 void main() {
+  test('续播保留历史，优先新作品，候选用尽后不紧接着重复当前项', () {
+    final history = [_w('1'), _w('2')];
+    final next = recommendContinuation(history, [_w('2'), _w('3'), _w('3')]);
+    expect(next, [_w('3')]);
+    expect(history, [_w('1'), _w('2')]);
+    expect(recommendContinuation(history, [_w('2'), _w('1')]), [_w('1')]);
+    expect(recommendContinuation(history, [_w('2')]), isEmpty);
+  });
+
   group('parseRecommendCount', () {
     // owner 2026-12-07：默认 80。
     test('空/非数字回落默认 80', () {

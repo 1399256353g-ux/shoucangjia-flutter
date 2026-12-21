@@ -5324,6 +5324,16 @@ List mergeRecommendPages(List existing, List incoming) {
   addAll(incoming);
   return out;
 }
+/// 优先未看过的作品。有限库全部看完后允许新一轮播放，避免首项重复当前作品。
+List recommendContinuation(List history, List page) {
+  final seen = history.map(recommendWorkKey).toSet();
+  final current = history.isEmpty ? '' : recommendWorkKey(history.last);
+  final unique = mergeRecommendPages(const [], page);
+  final fresh = unique.where((w) => !seen.contains(recommendWorkKey(w))).toList();
+  if (fresh.isNotEmpty) return fresh;
+  return unique.where((w) => recommendWorkKey(w) != current).toList();
+}
+
 
 /// 生成未用过的推荐 seed：同一秒内多次续播也不会重复请求同一批。
 int nextRecommendSeed({
@@ -12135,6 +12145,7 @@ class _PlayerPageState extends State<PlayerPage>
   bool _wheelLock = false;
   // A2：列表到底续播请求进行中，避免重复请求。
   bool _fetchingMore = false;
+  double _tailDrag = 0;
   Timer? _wheelUnlock;
   Timer? _wheelIdle;
   bool _fsBusy = false;
@@ -14368,6 +14379,10 @@ class _PlayerPageState extends State<PlayerPage>
   void _step(int delta, {bool instant = false}) {
     if (_pageSwiping) return;
     final base = _pendingPage ?? cur;
+    if (delta > 0 && widget.onNeedMore != null && base == widget.works.length - 1) {
+      unawaited(_continueQueue(base, instant: instant));
+      return;
+    }
     // 乱序模式：按随机序列前后走；否则按原顺序并跳过数据异常的作品。
     final target = (shuffle && base == cur)
         ? _shuffleTarget(delta)
@@ -14376,32 +14391,37 @@ class _PlayerPageState extends State<PlayerPage>
             count: widget.works.length,
             step: delta,
             playable: (i) => _canPlayIndex(i));
-    if (target < 0 || target == base) {
-      // A2：最后一条再往后走时向来源页续拉新一批，成功后重试一次。
-      if (delta > 0 &&
-          !_fetchingMore &&
-          widget.onNeedMore != null &&
-          base >= widget.works.length - 1) {
-        _fetchingMore = true;
-        final requestToken = _openToken;
-        widget.onNeedMore!().then((ok) {
-          _fetchingMore = false;
-          if (!mounted) return;
-          if (ok && widget.works.length > base + 1) {
-            setState(() {});
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && requestToken == _openToken &&
-                  (_pendingPage ?? cur) == base) {
-                _step(delta, instant: instant);
-              }
-            });
-          }
-        }).catchError((_) {
-          _fetchingMore = false;
-        });
-      }
+    if (target < 0 || target == base) return;
+    _moveToPage(target, instant: instant);
+  }
+
+  Future<void> _continueQueue(int base, {required bool instant}) async {
+    if (_fetchingMore) return;
+    _fetchingMore = true;
+    final token = _openToken;
+    bool appended;
+    try {
+      appended = await widget.onNeedMore!();
+    } catch (_) {
+      appended = false;
+    } finally {
+      _fetchingMore = false;
+    }
+    if (!mounted) return;
+    bool stillAtEnd() => mounted && token == _openToken &&
+        !_pageSwiping && (_pendingPage ?? cur) == base;
+    if (!appended) {
+      if (stillAtEnd()) _toast('未能加载更多推荐，请再次上滑或切到下一条重试');
       return;
     }
+    // 先更新 PageView 的 itemCount，再定位到新批次首项。
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (stillAtEnd()) _moveToPage(base + 1, instant: instant);
+    });
+  }
+
+  void _moveToPage(int target, {required bool instant}) {
     _pendingPage = target;
     final now = DateTime.now().millisecondsSinceEpoch;
     // I2：110ms 动画结束后再按键仍走动画，只有连击间隔短于动画才直接跳页
@@ -17808,8 +17828,19 @@ class _PlayerPageState extends State<PlayerPage>
                             !_pageSwiping)) {
                       _pendingPage = null;
                       _setPageSwiping(true);
+                      _tailDrag = 0;
+                    } else if (n is OverscrollNotification &&
+                        n.dragDetails != null && widget.onNeedMore != null &&
+                        cur == widget.works.length - 1 && n.overscroll > 0) {
+                      _tailDrag += n.overscroll;
+                    } else if (n is ScrollUpdateNotification && n.scrollDelta != null &&
+                        n.scrollDelta! < 0) {
+                      _tailDrag = 0;
                     } else if (n is ScrollEndNotification) {
+                      final advance = _tailDrag >= 24;
+                      _tailDrag = 0;
                       _settlePage();
+                      if (advance) _step(1);
                     }
                     return false;
                   },
@@ -17831,7 +17862,10 @@ class _PlayerPageState extends State<PlayerPage>
                             Platform.isMacOS)
                         ? const NeverScrollableScrollPhysics()
                         : DiziPageScrollPhysics(
-                            parent: const ClampingScrollPhysics(),
+                            parent: widget.onNeedMore == null
+                                ? const ClampingScrollPhysics()
+                                : const ClampingScrollPhysics(
+                                    parent: AlwaysScrollableScrollPhysics()),
                             dragOrigin: () => _pageSwiping ? cur.toDouble() : null),
                     // I2：移动端抖音式手感——越界阻尼 + 松手快速吸附（三端一致无回弹）
                     dragStartBehavior: DragStartBehavior.down,
@@ -18599,24 +18633,31 @@ class _RecommendPageState extends State<RecommendPage> {
     });
   }
 
-  Future<bool> _loadMore({List? target}) async {
-    if (!mounted || loading) return false;
+  int _nextSeed() {
+    final seed = nextRecommendSeed(
+        nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        seq: ++_moreSeq, used: _usedSeeds);
+    _usedSeeds.add(seed);
+    return seed;
+  }
+
+  // 播放历史独立于网格上限，每次到尾部只请求一批。
+  Future<bool> _loadMore(List target) async {
     final generation = batch;
-    if (target != null && _appendVisible(target, _visibleWorks)) return true;
-    await _fillVisibleToCap();
-    if (!mounted || generation != batch || target == null) return false;
-    return _appendVisible(target, _visibleWorks);
+    final page = await _fetchPage(_nextSeed(), _fetchCount);
+    if (!mounted || generation != batch) return false;
+    final visible = _visibleFor(_filter, candidates: page);
+    final next = recommendContinuation(target, visible.where(workPlayable).toList());
+    target.addAll(next.take(_cap));
+    return next.isNotEmpty;
   }
 
   Future<void> _collect(int requestBatch) async {
-    // 沿用原有批次预算，网格与播放器等待同一次补齐。
+    // 网格补齐到展示上限。
     for (var pageIndex = 0; pageIndex < 20; pageIndex++) {
       final n = _fetchCount;
       for (var attempt = 0; attempt < 3; attempt++) {
-        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        final seed = nextRecommendSeed(
-            nowSeconds: now, seq: ++_moreSeq, used: _usedSeeds);
-        _usedSeeds.add(seed);
+        final seed = _nextSeed();
         List<Map<String, dynamic>> page;
         try {
           page = await _fetchPage(seed, n);
@@ -18809,8 +18850,8 @@ class _RecommendPageState extends State<RecommendPage> {
     );
   }
 
-  List _visibleFor(AuthorFilterState f) => filterWorksHidden(
-      applyAuthorFilter(works, f, _matches),
+  List _visibleFor(AuthorFilterState f, {List? candidates}) => filterWorksHidden(
+      applyAuthorFilter(candidates ?? works, f, _matches),
       libOf: (w) => workLibOf(w, fallback: cfg.lib));
 
   List get _visibleWorks => _visibleFor(_filter);
@@ -18884,17 +18925,6 @@ class _RecommendPageState extends State<RecommendPage> {
     _applyFilter(res);
   }
 
-  bool _appendVisible(List target, List visible) {
-    final seen = target.toSet();
-    final cap = _cap;
-    final before = target.length;
-    for (final w in visible) {
-      if (target.length >= cap) break;
-      if (seen.add(w)) target.add(w);
-    }
-    return target.length > before;
-  }
-
 
   @override
   Widget build(BuildContext context) {
@@ -18964,9 +18994,8 @@ class _RecommendPageState extends State<RecommendPage> {
                                 child: WorkGrid(
                                   works: visible.take(_cap).toList(),
                                   lib: cfg.lib,
-                                  onEndReached: () => _loadMore(),
-                                  onNeedMoreWorks: (list) =>
-                                      _loadMore(target: list),
+                                  onEndReached: _fillVisibleToCap,
+                                  onNeedMoreWorks: _loadMore,
                                 ),
                               ),
                   ),

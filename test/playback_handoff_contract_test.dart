@@ -90,17 +90,16 @@ void main() {
   });
 
   test('推荐续播从可见列表追加且过期批次不能合并', () {
-    final start = source.indexOf('Future<bool> _loadMore({List? target})');
-    expect(start, greaterThanOrEqualTo(0));
-    final end = source.indexOf('Future<void> _loadMeta()', start);
-    final body = source.substring(start, end);
-    expect(body, contains('_appendVisible(target, _visibleWorks)'));
-    expect(body, contains('await _fillVisibleToCap()'));
-    expect(source, contains('List _visibleFor(AuthorFilterState f) => filterWorksHidden('));
+    final start = source.indexOf('Future<bool> _loadMore(List target)');
+    final body = source.substring(start, source.indexOf('Future<void> _collect', start));
+    expect(body, contains('_visibleFor(_filter, candidates: page)'));
+    expect(body, contains('target.addAll(next.take(_cap))'));
+    expect(body, isNot(contains('_fillVisibleToCap')));
     expect(source, contains('works: visible.take(_cap).toList()'));
-    expect(body, isNot(contains('target.addAll(appended)')));
-    final check = body.indexOf('requestBatch != batch');
+    expect(source, contains('n is OverscrollNotification'));
+    expect(source, contains('if (stillAtEnd()) _moveToPage(base + 1'));
+    final check = body.indexOf('generation != batch');
     expect(check, greaterThan(body.indexOf('await _fetchPage')));
-    expect(check, lessThan(body.indexOf('mergeRecommendPages(')));
+    expect(check, lessThan(body.indexOf('target.addAll')));
   });
 }
