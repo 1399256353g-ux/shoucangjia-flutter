@@ -16228,6 +16228,8 @@ class _PlayerPageState extends State<PlayerPage>
                 duration: Duration(milliseconds: chromeMs),
                 curve: Curves.easeOut,
                 child: GestureDetector(
+                  // 信息区整块拦截命中，避免滑到简介/作者名时穿透到下方进度热区。
+                  behavior: HitTestBehavior.opaque,
                   // owner 2026-11-18：只有头像和作者名可进作者页；简介区域与
                   // 进度条上方空白不再误触发跳转。
                   onLongPress: _showWorkMenu,
@@ -18100,28 +18102,15 @@ class _PlayerPageState extends State<PlayerPage>
                               pics: const <String>[],
                               idx: 0,
                             ),
-                            if (!_draggingProgress && !_locked)
-                              ..._stageOverlayChildren(
-                                w: it,
-                                fs: fs,
-                                broken: false,
-                                pad: pad,
-                                bottom: infoBottomInPage,
-                                viewSize: viewSize,
-                                chromeOpacity: chromeOpacity,
-                                chromeMs: chromeMs,
-                                infoOpacity: infoOpacity,
-                                immersiveFade: immersiveFade,
-                                railOpacity: railOpacity,
-                                railMs: railMs,
-                              ),
-                            // 透明命中层先参加手势竞争，点按仍交给下方信息区。
+                            // 透明命中层：只在进度条/任务栏上方的窄带内响应拖动。
+                            // 必须画在信息区之下，否则会抢走头像/作者名/简介区的手势
+                            // （owner 2026-12-21：热区太宽，摸简介区都能触发进度条）。
                             Positioned(
                               key: const ValueKey('video-seek-band'),
                               left: 0,
                               right: 0,
                               bottom: 0,
-                              height: 128 + (fs ? _taskbarHNow : 0),
+                              height: kScrubHotZoneHeight + (fs ? _taskbarHNow : 0),
                               child: MediaQuery(
                                 data: MediaQuery.of(context).copyWith(
                                   gestureSettings: const DeviceGestureSettings(touchSlop: 3),
@@ -18138,6 +18127,21 @@ class _PlayerPageState extends State<PlayerPage>
                                 ),
                               ),
                             ),
+                            if (!_draggingProgress && !_locked)
+                              ..._stageOverlayChildren(
+                                w: it,
+                                fs: fs,
+                                broken: false,
+                                pad: pad,
+                                bottom: infoBottomInPage,
+                                viewSize: viewSize,
+                                chromeOpacity: chromeOpacity,
+                                chromeMs: chromeMs,
+                                infoOpacity: infoOpacity,
+                                immersiveFade: immersiveFade,
+                                railOpacity: railOpacity,
+                                railMs: railMs,
+                              ),
                             ]),
                         );
                       }
