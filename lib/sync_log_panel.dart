@@ -277,10 +277,11 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                 style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           )
         else
-          for (final r in (expanded
-              ? log.runs
-              : log.runs.take(kCollapsedRuns).toList()))
-            _runTile(r),
+          for (final (i, r) in (expanded
+                  ? log.runs
+                  : log.runs.take(kCollapsedRuns).toList())
+              .indexed)
+            _runTile(r, i),
           if (log.runs.length > kCollapsedRuns)
             Padding(
               padding: const EdgeInsets.only(left: 4, top: 2, bottom: 2),
@@ -387,16 +388,24 @@ class SyncLogPanelState extends State<SyncLogPanel> {
     }
   }
 
-  Widget _runTile(SyncRun r) {
+  Widget _runTile(SyncRun r, int index) {
     final cs = Theme.of(context).colorScheme;
     final failColor = Colors.orange.shade800;
+    // 服务端账本理论上 id 唯一；坏数据/残缺响应可能重复。重复 key 会让
+    // 整块同步日志在构建时抛异常、只剩 CrashFallback（「此区域加载出错」）。
+    // 正常唯一时保持原 key（既有测试/滚动状态沿用），重复时才追加序号。
+    final dup = (expanded ? log.runs : log.runs.take(kCollapsedRuns))
+            .where((e) => e.id == r.id)
+            .length >
+        1;
+    final keySuffix = dup ? '-$index' : '';
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
       child: Theme(
         // 去掉 ExpansionTile 展开时的分隔线，保持卡片干净
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
-          key: ValueKey('sync-run-${r.id}'),
+          key: ValueKey('sync-run-${r.id}$keySuffix'),
           tilePadding: const EdgeInsets.symmetric(horizontal: 10),
           childrenPadding: const EdgeInsets.only(left: 6, right: 6, bottom: 6),
           leading: r.running
@@ -472,7 +481,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                   ),
                   trailing: it.failed
                       ? IconButton(
-                          key: ValueKey('sync-item-retry-${r.id}-${it.id}'),
+                          key: ValueKey('sync-item-retry-${r.id}-${it.id}$keySuffix'),
                           tooltip: '重试该条',
                           visualDensity: VisualDensity.compact,
                           onPressed: (retrying || r.id.trim().isEmpty || it.id.trim().isEmpty)
@@ -495,7 +504,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: TextButton.icon(
-                      key: ValueKey('sync-retry-all-${r.id}'),
+                      key: ValueKey('sync-retry-all-${r.id}$keySuffix'),
                       onPressed: (retrying || r.id.trim().isEmpty || r.failedIds.isEmpty)
                           ? null
                           : () => _retry(r, r.failedIds),

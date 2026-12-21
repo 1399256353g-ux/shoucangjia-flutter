@@ -179,5 +179,13 @@ void main() {
       expect(bumpAt, greaterThan(catchAt), reason: 'load 末尾（catch 之后）必须有 _bump()');
     });
   });
+
+  test('旧版写在 topCustom 的单元库颜色仍能读取（不回退自动色）', () {
+    LibraryBadge.custom.clear();
+    LibraryBadge.topCustom.clear();
+    LibraryBadge.topCustom['U-legacy'] = 0xFF334455;
+    expect(LibraryBadge.colorForUnit('U-legacy'), 0xFF334455);
+    expect(LibraryBadge.colorValueAt('U-legacy'), 0xFF334455);
+  });
 }
 

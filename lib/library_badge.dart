@@ -572,7 +572,12 @@ class LibraryBadge {
       final top = topColorFor(id);
       if (top != null) return top;
     }
-    return lookupByLibId(custom, id);
+    final own = lookupByLibId(custom, id);
+    if (own != null) return own;
+    // 旧版单连接树曾把顶级单元库当作媒体库根，把本层色写进 topCustom。
+    // 读端兜底再查一次 topCustom，避免升级后同一份设置在设置页可见、
+    // 在播放页/作者页却回落到自动色（owner 反馈的「词条一股脑绿色」）。
+    return lookupByLibId(topCustom, id);
   }
 
   /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
@@ -1089,7 +1094,8 @@ class LibraryBadge {
     // 媒体库根的色归 [topCustom]（与 [colorValueAt] 同一归属），其余写 [custom]；
     // 两张表都清一次，切来源时不留残留（[removeByLibId] 是空操作安全的）。
     final root = mediaRootKeyOf(libId);
-    if (root.isNotEmpty) removeByLibId(topCustom, root);
+    removeByLibId(topCustom, libId);
+    if (root.isNotEmpty && root != libId) removeByLibId(topCustom, root);
     if (argb != null) {
       if (root.isNotEmpty) {
         topCustom[root] = argb;

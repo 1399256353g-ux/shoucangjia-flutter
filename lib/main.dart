@@ -12458,8 +12458,10 @@ class _PlayerPageState extends State<PlayerPage>
   String? _noticeText;
   Timer? _noticeTimer;
   int _noticeSeq = 0;
-  // M2：是否由播放页主动锁定过屏幕方向（退出时需恢复系统默认）。
-  bool _portraitVideo = false;
+  // M2：当前是否按「竖版视频」锁了竖屏；null 表示还没应用过一次方向策略。
+  // 必须是可空：初始 false 会让第一个作品（横屏视频或图文）命中 `portrait == false`
+  // 提前返回，永远不下发 DeviceOrientation.values，系统自动旋转从这里起就失灵。
+  bool? _portraitVideo;
   ScreenMode? _requestedOrientation;
   ScreenMode? _lastViewMode;
   // P2：位置/时长改为 ValueNotifier——播放中每次位置回调只重绘进度条，
@@ -17820,6 +17822,11 @@ class _PlayerPageState extends State<PlayerPage>
         ? _taskbarH
         : taskbarReservedHeight(
             contentHeight: kTaskbarHeight, safeBottom: pad.bottom);
+    // owner 2026-12-21：「把任务栏上面大部分区域设置成呼出进度条热区」。
+    // 竖向翻页仍需可用，所以扩大的是横向拖动条带（垂直方向仍归 PageView）；
+    // 信息区的可点控件画在它之上，仍会优先拦截命中。
+    final seekBandHeight = (viewSize.height * 0.55).clamp(160.0, 520.0) +
+        (fs ? _taskbarHNow : 0);
     final stageInset = broken
         ? 0.0
         : stageBottomInset(
@@ -18148,7 +18155,7 @@ class _PlayerPageState extends State<PlayerPage>
                               left: 0,
                               right: 0,
                               bottom: 0,
-                              height: kScrubHotZoneHeight + (fs ? _taskbarHNow : 0),
+                              height: seekBandHeight,
                               child: MediaQuery(
                                 data: MediaQuery.of(context).copyWith(
                                   gestureSettings: const DeviceGestureSettings(touchSlop: 3),
@@ -18156,12 +18163,14 @@ class _PlayerPageState extends State<PlayerPage>
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.translucent,
                                   dragStartBehavior: DragStartBehavior.down,
-                                  onPanStart: (d) =>
+                                  // 横滑呼出/拖动进度；竖滑仍交给 PageView 切换作品。
+                                  onHorizontalDragStart: (d) =>
                                       _scrubStart(d.localPosition, viewSize.width),
-                                  onPanUpdate: (d) =>
+                                  onHorizontalDragUpdate: (d) =>
                                       _scrubMove(d.localPosition, viewSize.width),
-                                  onPanEnd: (_) => _scrubEnd(),
-                                  onPanCancel: () => _scrubEnd(commit: false),
+                                  onHorizontalDragEnd: (_) => _scrubEnd(),
+                                  onHorizontalDragCancel: () =>
+                                      _scrubEnd(commit: false),
                                 ),
                               ),
                             ),
@@ -18383,7 +18392,20 @@ class _PlayerPageState extends State<PlayerPage>
                         opacity: chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
                         curve: Curves.easeOut,
-                        child: Container(
+                        child: GestureDetector(
+                          key: const ValueKey('taskbar-seek-area'),
+                          behavior: HitTestBehavior.translucent,
+                          dragStartBehavior: DragStartBehavior.down,
+                          // owner 2026-12-21：整条任务栏横向滑动也能呼出进度条。
+                          // 只有横滑被这里接管；点按按钮仍走各自原有手势。
+                          onHorizontalDragStart: (d) => _scrubStart(
+                              Offset(d.localPosition.dx, 0), viewSize.width),
+                          onHorizontalDragUpdate: (d) => _scrubMove(
+                              Offset(d.localPosition.dx, 0), viewSize.width),
+                          onHorizontalDragEnd: (_) => _scrubEnd(),
+                          onHorizontalDragCancel: () =>
+                              _scrubEnd(commit: false),
+                          child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
                           // 全屏保留旧的 10/6 内边距与无分割线外观。
@@ -18472,6 +18494,7 @@ class _PlayerPageState extends State<PlayerPage>
                                   ]),
                                 ]),
                           ),
+                        ),
                         ),
                       ),
                     ),

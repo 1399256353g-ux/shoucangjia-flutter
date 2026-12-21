@@ -63,6 +63,11 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
   /// （日志面板刷新、文本域聚焦）触发一次重新挂载，共享的 primary 位置就可能
   /// 被重置成 0。这里把 controller 与 PageStorageKey 都归本页，滚动位置只由
   /// 本页读写。
+  /// 页面自己的滚动控制器：与系统共享的 PrimaryScrollController 解绑，
+  /// 滚动位置只由本页维护。
+  final ScrollController _scroll = ScrollController();
+  bool _stickBottom = false;
+
   bool loading = true;
   bool saving = false;
   bool running = false;
@@ -105,8 +110,65 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _ownClient?.close();
     super.dispose();
+  }
+
+  bool _onScrollNotification(ScrollNotification n) {
+    final m = n.metrics;
+    if (m.axis == Axis.vertical) {
+      _stickBottom = m.pixels >= m.maxScrollExtent - 8;
+    }
+    return false;
+  }
+
+  bool _onMetricsNotification(ScrollMetricsNotification n) {
+    if (_stickBottom) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients) return;
+        final p = _scroll.position;
+        if (p.hasContentDimensions && p.pixels < p.maxScrollExtent) {
+          p.jumpTo(p.maxScrollExtent);
+        }
+      });
+    }
+    return false;
+  }
+
+  Widget _scrollWrap(Widget child) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onMetricsNotification,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onScrollNotification,
+          child: child,
+        ),
+      );
+
+  /// 同步设置「恢复默认设置」：重置开关/间隔/冷却/备注，保留一个真实可运行的
+  /// 脚本（默认 sync.sh 不存在时不要凭空变成一个不能保存的脚本）。
+  Future<void> _restoreDefaults() async {
+    if (!hasScript) return;
+    const base = UnitCrawlerConfig();
+    var script = base.script;
+    if (!runnableScripts.any((s) => s.name == script)) {
+      if (runnableScripts.any((s) => s.name == config.script)) {
+        script = config.script;
+      } else if (runnableScripts.isNotEmpty) {
+        script = runnableScripts.first.name;
+      }
+    }
+    setState(() => config = UnitCrawlerConfig(
+          enabled: base.enabled,
+          quickCheck: base.quickCheck,
+          quickMin: base.quickMin,
+          fullMin: base.fullMin,
+          cooldownMin: base.cooldownMin,
+          note: base.note,
+          script: script,
+        ));
+    await save();
+    if (mounted) showToast(this, '已恢复默认同步设置');
   }
 
   Future<void> load() async {
@@ -217,8 +279,9 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
           ? _errorView()
           : loading
               ? const LoadingView()
-              : ListView(
+              : _scrollWrap(ListView(
                   key: const PageStorageKey('unit-crawler-scroll'),
+                  controller: _scroll,
                   primary: false,
                   padding: const EdgeInsets.all(16),
                   children: [
@@ -380,8 +443,20 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                       '脚本写入该单元库的 crawler/ 目录；每个单元库独立运行，互不影响。',
                       style: kHintTextStyle,
                     ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey('unit-crawler-reset-defaults'),
+                        onPressed: (hasScript && !saving)
+                            ? _restoreDefaults
+                            : null,
+                        icon: const Icon(Icons.restart_alt, size: 18),
+                        label: const Text('恢复默认设置'),
+                      ),
+                    ),
                   ],
-                ),
+                )),
     );
   }
 

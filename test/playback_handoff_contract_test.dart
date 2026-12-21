@@ -14,6 +14,14 @@ void main() {
     expect(body, contains('_fsPending = want;'));
   });
 
+  test('首个作品即应用方向策略，竖版图文/横屏视频可自动旋转', () {
+    expect(source, contains('bool? _portraitVideo;'));
+    expect(source, isNot(contains('bool _portraitVideo = false;')));
+    expect(source, contains('DeviceOrientation.values'));
+    expect(source, contains('seekBandHeight'));
+    expect(source, contains('taskbar-seek-area'));
+  });
+
   test('退出播放页时移动端一律恢复竖屏锁定', () {
     final marker =
         source.indexOf('播放器外的界面不跟随系统自动旋转：退出播放页后一律恢复竖屏锁定。');
@@ -87,9 +95,9 @@ void main() {
   });
 
   test('底部双轴拖动优先，全屏横拖共用一次提交', () {
-    expect(source, contains('onPanCancel: () => _scrubEnd(commit: false)'));
+    expect(source, contains('onHorizontalDragCancel: () =>\n                                      _scrubEnd(commit: false)'));
     expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
-    expect(source, contains('onPanStart: (d)'));
+    expect(source, contains('onHorizontalDragStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
     expect(source, contains('child: LockedStageControls('));
     expect(source, contains('onTap: ui ? hideUiNow : showUi'));
@@ -97,7 +105,7 @@ void main() {
     expect(source, contains('_lockedProgressBar'));
     expect(source, contains('if (_locked && ui)'));
     expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
-    expect('_scrubStart('.allMatches(source), hasLength(3));
+    expect('_scrubStart('.allMatches(source), hasLength(4));
     expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));
     expect(source, contains('fs && !ui && !_scrubActive'));
