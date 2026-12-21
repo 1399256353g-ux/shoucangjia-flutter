@@ -12483,6 +12483,11 @@ class _PlayerPageState extends State<PlayerPage>
   bool _stageSeeking = false;
   bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
 
+  void _toggleScreenLock() {
+    setState(() => _locked = !_locked);
+    showUi();
+  }
+
   void _holdControls() {
     hideTimer?.cancel();
     hideTimer = null;
@@ -17767,7 +17772,7 @@ class _PlayerPageState extends State<PlayerPage>
       availableWidth: viewSize.width -
           pad.left -
           pad.right -
-          (fs ? 24 : kTaskbarSidePadding * 2),
+          (fs ? 24 + TaskbarLockButton.extent : kTaskbarSidePadding * 2),
       widthOf: (s) => tbWidthOf[s] ?? tbBtnW,
       maxVisible: taskbar.showRotate ? 8 : 99,
     );
@@ -18407,6 +18412,11 @@ class _PlayerPageState extends State<PlayerPage>
                                     // 不再用 FittedBox(scaleDown) 整体缩放——那会把 44dp
                                     // 触达区压到 30dp 以下；放不下的槽位改收进「更多」菜单，
                                     // 每个按钮都保持原尺寸与触达区。
+                                    if (fs)
+                                      TaskbarLockButton(
+                                        locked: false,
+                                        onPressed: _toggleScreenLock,
+                                      ),
                                     Expanded(
                                       child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -18478,18 +18488,15 @@ class _PlayerPageState extends State<PlayerPage>
           ),
               ),
               ),
-              if (fs && !_draggingProgress && (_locked || ui))
-                Positioned(
-                  right: pad.right + 8,
-                  top: pad.top + kStageToolbarTopOffset + 38,
-                  child: IconButton(
-                    tooltip: _locked ? '解锁' : '锁屏',
-                    color: Colors.white,
-                    icon: Icon(_locked ? Icons.lock : Icons.lock_open),
-                    onPressed: () {
-                      setState(() => _locked = !_locked);
-                      showUi();
-                    },
+              if (_locked)
+                Listener(
+                  onPointerDown: (_) => _holdControls(),
+                  onPointerUp: (_) => _releaseControls(),
+                  onPointerCancel: (_) => _releaseControls(),
+                  child: LockedStageControls(
+                    visible: ui,
+                    onTap: ui ? hideUiNow : showUi,
+                    onUnlock: _toggleScreenLock,
                   ),
                 ),
             ]),

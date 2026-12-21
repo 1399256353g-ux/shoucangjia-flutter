@@ -79,7 +79,10 @@ void main() {
     expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
     expect(source, contains('onPanStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
-    expect(source, contains('fs && !_draggingProgress && (_locked || ui)'));
+    expect(source, contains('child: LockedStageControls('));
+    expect(source, contains('onTap: ui ? hideUiNow : showUi'));
+    expect(source, contains('onUnlock: _toggleScreenLock'));
+    expect(source, contains('24 + TaskbarLockButton.extent'));
     expect('_scrubStart('.allMatches(source), hasLength(3));
     expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));

@@ -474,6 +474,58 @@ const double kPlayerNoticePaddingY = 7;
 const double kPlayerNoticeRadius = 999;
 const double kPlayerNoticeFontSize = 13;
 
+/// 锁定时单击只切换控件。解锁键独立命中，不透传给播放舞台。
+class LockedStageControls extends StatelessWidget {
+  const LockedStageControls({
+    super.key,
+    required this.visible,
+    required this.onTap,
+    required this.onUnlock,
+  });
+
+  final bool visible;
+  final VoidCallback onTap;
+  final VoidCallback onUnlock;
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.paddingOf(context);
+    return Stack(fit: StackFit.expand, children: [
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+      ),
+      if (visible)
+        Positioned(
+          left: pad.left + 12,
+          bottom: pad.bottom + 6,
+          child: TaskbarLockButton(locked: true, onPressed: onUnlock),
+        ),
+    ]);
+  }
+}
+
+class TaskbarLockButton extends StatelessWidget {
+  const TaskbarLockButton({
+    super.key,
+    required this.locked,
+    required this.onPressed,
+  });
+
+  static const extent = 46.0;
+  final bool locked;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => StageIconButton(
+        key: const ValueKey('taskbar-lock'),
+        width: extent,
+        tooltip: locked ? '解锁' : '锁屏',
+        icon: locked ? Icons.lock : Icons.lock_open,
+        onPressed: onPressed,
+      );
+}
+
 /// §6 左上角操作按钮：常态透明，仅按压时出现 40dp white24 圆底并轻微缩放。
 class StageIconButton extends StatefulWidget {
   const StageIconButton({
