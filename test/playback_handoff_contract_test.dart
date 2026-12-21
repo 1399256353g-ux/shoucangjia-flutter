@@ -87,6 +87,12 @@ void main() {
     expect(source, contains('dragging: _draggingProgress'));
     expect(source, contains('canPop: !_locked && !fs'));
     expect(source, contains('absorbing: _locked'));
+    expect(source, contains('if (_locked) return KeyEventResult.handled;'));
+    final progress = source.substring(source.indexOf('Widget _scrubOverlay()'),
+        source.indexOf('Widget _picProgressFlush('));
+    expect(progress, contains('bottom: 0,'));
+    expect(progress, isNot(contains('bottom: lift')));
+
   });
 
   test('推荐续播从可见列表追加且过期批次不能合并', () {

@@ -12459,7 +12459,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 拖动中的比例：只驱动进度条自身重绘，不触发整页 setState。
   final ValueNotifier<double> _scrubFracVN = ValueNotifier<double>(0);
 
-  /// 图文拖动中的目标段：同样只驱动分段条自身重绘。
+  /// 拖动索引只通知主图与分段条。
   final ValueNotifier<int?> _picDragVN = ValueNotifier<int?>(null);
   bool _scrubThin = false;
   Timer? _scrubThinTimer;
@@ -15858,6 +15858,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   KeyEventResult onKey(FocusNode node, KeyEvent e) {
+    if (_locked) return KeyEventResult.handled;
     final k = e.logicalKey;
     final down = e is KeyDownEvent;
     final repeat = e is KeyRepeatEvent;
@@ -17366,13 +17367,12 @@ class _PlayerPageState extends State<PlayerPage>
   }) {
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
-      return _picProgressFlush(pics: pics, idx: idx,
-          lift: fs && !_locked ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0);
+      return _picProgressFlush(pics: pics, idx: idx);
     }
-    return _scrubOverlay(lift: 0);
+    return _scrubOverlay();
   }
 
-  Widget _scrubOverlay({required double lift}) {
+  Widget _scrubOverlay() {
     // Fullscreen scrubbing remains available even when controls were hidden.
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -17416,7 +17416,7 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 命中层：只有贴底的 kScrubHotZoneHeight 条带响应拖动/悬停。
+          // 鼠标悬停与点击只在细条附近生效，拖动由舞台热区识别。
           Positioned(
             left: 0,
             right: 0,
@@ -17447,7 +17447,7 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned(
       left: 0,
       right: 0,
-      bottom: lift,
+      bottom: 0,
       height: kScrubHotZoneHeight + kScrubBubbleSpace,
       child: AnimatedOpacity(
         opacity: _scrubActive ? 1 : fade,
@@ -17533,15 +17533,10 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
 
-  /// 图文分段进度：按图片数量分段，当前张高亮；拖动不震动，松手才切图。
-  /// 图文分段进度条（贴任务栏上缘、通栏、细条）。
-  ///
-  /// 与视频的呼出式进度条同一位置基准：常态 2.5dp，手指按住放大到 6dp，
-  /// 左右拖动切图，松手落定。
+  /// 图文主图和分段条同步跟手，松手提交，取消后恢复原图。
   Widget _picProgressFlush({
     required List<String> pics,
     required int idx,
-    double lift = 0,
   }) {
     int picAt(Offset p, double width) =>
         picIndexAtFraction(width <= 0 ? 0 : p.dx / width, pics.length);
@@ -17553,8 +17548,10 @@ class _PlayerPageState extends State<PlayerPage>
       key: const ValueKey('picture-progress'),
       left: 0,
       right: 0,
-      bottom: lift,
-      height: kPictureProgressHotZoneHeight,
+      bottom: 0,
+      // 全屏任务栏覆盖在舞台上，轨道仍贴底，只扩展可拖动区域。
+      height: kPictureProgressHotZoneHeight +
+          (fs && !_locked ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0),
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
