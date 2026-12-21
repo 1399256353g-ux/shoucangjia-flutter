@@ -1,3 +1,5 @@
+import 'dart:math' show sqrt;
+
 import 'package:flutter/material.dart';
 
 Rect? cardBounds(BuildContext context) {
@@ -18,11 +20,38 @@ class PlayerRoute extends PageRouteBuilder<void> {
 
   PlayerRoute({required WidgetBuilder builder, this.origin})
       : super(
-          opaque: false,
-          transitionDuration: const Duration(milliseconds: 260),
-          reverseTransitionDuration: const Duration(milliseconds: 220),
+          opaque: true,
+          transitionDuration: const Duration(milliseconds: 160),
+          reverseTransitionDuration: const Duration(milliseconds: 130),
           pageBuilder: (context, _, __) => builder(context),
         );
+
+  bool get inTransition => controller!.isAnimating;
+
+  // 反解二次缓出曲线，让缩小比例跟手，松手直接从当前位置返回。
+  double get backProgress {
+    final remaining = 1 - controller!.value;
+    return remaining * remaining;
+  }
+
+  set backProgress(double progress) {
+    controller!.value = 1 - sqrt(progress.clamp(0.0, .999));
+  }
+
+  void cancelBack() => controller!.forward();
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation, Widget child) {
+    final size = MediaQuery.sizeOf(context);
+    final rect = playerBounds(size, origin, 1 - backProgress);
+    return Transform(
+      transform: Matrix4.diagonal3Values(
+          rect.width / size.width, rect.height / size.height, 1)
+        ..setTranslationRaw(rect.left, rect.top, 0),
+      child: child,
+    );
+  }
 }
 
 // Descendant horizontal controls enter the gesture arena first.

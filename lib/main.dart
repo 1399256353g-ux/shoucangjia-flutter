@@ -12160,27 +12160,16 @@ class _PlayerPageState extends State<PlayerPage>
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
 
-  late final _backSlide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
+  PlayerRoute get _playerRoute => ModalRoute.of(context)! as PlayerRoute;
 
   Future<void> _settleBack(double velocity, {bool cancelled = false}) async {
+    final route = _playerRoute;
     final leave = !cancelled &&
         (_returningLeft
-            ? AuthorDrag.completes(progress: _backSlide.value, velocity: velocity)
-            : shouldCompletePlayerBack(_backSlide.value, velocity));
-    try {
-      await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
-      if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
-        await Navigator.of(context).maybePop();
-      }
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        _backSlide.value = 0;
-      }
-    } on TickerCanceled {
-      // 新手势接管或页面已销毁。
-    }
+            ? AuthorDrag.completes(progress: route.backProgress, velocity: velocity)
+            : shouldCompletePlayerBack(route.backProgress, velocity));
+    if (leave && route.isCurrent) await Navigator.of(context).maybePop();
+    if (mounted && route.isCurrent) route.cancelBack();
   }
   bool _appForeground = true;
 
@@ -14985,7 +14974,7 @@ class _PlayerPageState extends State<PlayerPage>
               _picZoom.isZoomed ||
               _pinching ||
               pointers > 0 ||
-              _backSlide.isAnimating;
+              _playerRoute.inTransition;
           _swipe = blocked ? StageSwipe.none : null;
         },
         onHorizontalDragUpdate: (d) {
@@ -15039,9 +15028,9 @@ class _PlayerPageState extends State<PlayerPage>
           }
           _swipeDx += dx;
           if (_swipe == StageSwipe.back) {
-            _backSlide.value += dx / width;
+            _playerRoute.backProgress += dx / width;
           } else if (_swipe == StageSwipe.returnToAuthor) {
-            _backSlide.value = AuthorDrag.progress(dx: -_swipeDx, width: width);
+            _playerRoute.backProgress = AuthorDrag.progress(dx: -_swipeDx, width: width);
           } else if (_swipe == StageSwipe.author) {
             _authorPreview!.drag.progress =
                 AuthorDrag.progress(dx: -_swipeDx, width: width);
@@ -15912,7 +15901,6 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadGen++;
     _cancelVideoPrefetch();
     _videoPrefetch.dispose();
-    _backSlide.dispose();
     _authorPreview?.cancel();
     _authorPreview = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
@@ -17707,25 +17695,6 @@ class _PlayerPageState extends State<PlayerPage>
           _silence();
         }
       },
-      // Use one rectangle for both the route animation and interactive return.
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_backSlide, ModalRoute.of(context)?.animation]),
-        builder: (context, child) {
-          final route = ModalRoute.of(context);
-          final t = Curves.easeOutCubic.transform(route?.animation?.value ?? 1);
-          final open = t < 1 - _backSlide.value ? t : 1 - _backSlide.value;
-          final rect = playerBounds(viewSize,
-              route is PlayerRoute ? route.origin : null, open);
-          return Transform.translate(
-            offset: rect.topLeft,
-            child: Transform.scale(
-              alignment: Alignment.topLeft,
-              scaleX: rect.width / viewSize.width,
-              scaleY: rect.height / viewSize.height,
-              child: child,
-            ),
-          );
-        },
       child: Focus(
       focusNode: focus,
       autofocus: true,
@@ -18374,7 +18343,6 @@ class _PlayerPageState extends State<PlayerPage>
                 ),
             ]),
         ),
-      ),
       ),
     );
   }
