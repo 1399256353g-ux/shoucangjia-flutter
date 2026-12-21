@@ -74,10 +74,12 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('底部和全屏横拖共用一次提交，纵拖留给翻页', () {
-    expect(source, contains('onHorizontalDragCancel: cancel'));
-    expect(source, isNot(contains('onVerticalDragStart: desktop ? null : start')));
-    expect(source, contains('void cancel() => _scrubEnd(commit: false)'));
+  test('底部双轴拖动优先，全屏横拖共用一次提交', () {
+    expect(source, contains('onPanCancel: () => _scrubEnd(commit: false)'));
+    expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
+    expect(source, contains('onPanStart: (d)'));
+    expect(source, contains('picView(pics[drag ?? idx]'));
+    expect(source, contains('fs && !_draggingProgress && (_locked || ui)'));
     expect('_scrubStart('.allMatches(source), hasLength(3));
     expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));
@@ -85,20 +87,25 @@ void main() {
     expect(source, contains('dragging: _draggingProgress'));
     expect(source, contains('canPop: !_locked && !fs'));
     expect(source, contains('absorbing: _locked'));
+    expect(source, contains('if (_locked) return KeyEventResult.handled;'));
+    final progress = source.substring(source.indexOf('Widget _scrubOverlay()'),
+        source.indexOf('Widget _picProgressFlush('));
+    expect(progress, contains('bottom: 0,'));
+    expect(progress, isNot(contains('bottom: lift')));
+
   });
 
   test('推荐续播从可见列表追加且过期批次不能合并', () {
-    final start = source.indexOf('Future<bool> _loadMore({List? target})');
-    expect(start, greaterThanOrEqualTo(0));
-    final end = source.indexOf('Future<void> _loadMeta()', start);
-    final body = source.substring(start, end);
-    expect(body, contains('_appendVisible(target, _visibleWorks)'));
-    expect(body, contains('await _fillVisibleToCap()'));
-    expect(source, contains('List _visibleFor(AuthorFilterState f) => filterWorksHidden('));
+    final start = source.indexOf('Future<bool> _loadMore(List target)');
+    final body = source.substring(start, source.indexOf('Future<void> _collect', start));
+    expect(body, contains('_visibleFor(_filter, candidates: page)'));
+    expect(body, contains('target.addAll(next.take(_cap))'));
+    expect(body, isNot(contains('_fillVisibleToCap')));
     expect(source, contains('works: visible.take(_cap).toList()'));
-    expect(body, isNot(contains('target.addAll(appended)')));
-    final check = body.indexOf('requestBatch != batch');
+    expect(source, contains('n is OverscrollNotification'));
+    expect(source, contains('if (stillAtEnd()) _moveToPage(base + 1'));
+    final check = body.indexOf('generation != batch');
     expect(check, greaterThan(body.indexOf('await _fetchPage')));
-    expect(check, lessThan(body.indexOf('mergeRecommendPages(')));
+    expect(check, lessThan(body.indexOf('target.addAll')));
   });
 }

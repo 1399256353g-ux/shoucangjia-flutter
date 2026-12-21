@@ -5324,6 +5324,16 @@ List mergeRecommendPages(List existing, List incoming) {
   addAll(incoming);
   return out;
 }
+/// 优先未看过的作品。有限库全部看完后允许新一轮播放，避免首项重复当前作品。
+List recommendContinuation(List history, List page) {
+  final seen = history.map(recommendWorkKey).toSet();
+  final current = history.isEmpty ? '' : recommendWorkKey(history.last);
+  final unique = mergeRecommendPages(const [], page);
+  final fresh = unique.where((w) => !seen.contains(recommendWorkKey(w))).toList();
+  if (fresh.isNotEmpty) return fresh;
+  return unique.where((w) => recommendWorkKey(w) != current).toList();
+}
+
 
 /// 生成未用过的推荐 seed：同一秒内多次续播也不会重复请求同一批。
 int nextRecommendSeed({
@@ -9001,6 +9011,74 @@ Future<TotalRefreshOutcome> performTotalRefresh({http.Client? client}) async {
   );
 }
 
+/// 推荐按连接汇总，作者榜只取榜单请求所在连接，避免同号基础库串库。
+Future<Map<String, LibMeta>> _filterMetasFor(MetaSource source,
+    {String selected = ''}) async {
+  final ids = <String>{if (selected.isNotEmpty && selected != 'all') selected};
+  try {
+    final response = await http
+        .get(Uri.parse(joinApiUrl(source.base, '/api/libraries')),
+            headers: source.headers())
+        .timeout(kTimeoutReadSlow);
+    if (response.statusCode == 200) {
+      final data = jsonOf(response);
+      if (data is Map) {
+        for (final row in mapsOf(data['libraries'])) {
+          final id = '${row['id'] ?? ''}'.trim();
+          if (id.isNotEmpty) ids.add(id);
+        }
+      }
+    }
+  } catch (_) {
+    // 注册表不可用时仍可按已知库读取结构。
+  }
+  if (ids.isEmpty && cfg.lib.isNotEmpty) ids.add(cfg.lib);
+  final keys = ids.toList();
+  final loaded = await mapConcurrent<String, LibMeta?>(
+      keys, 4, (id) async {
+    try {
+      return await LibMeta.load(id, source: source);
+    } catch (_) {
+      // 单库不可用时仍显示同一连接上其他库的选项。
+      return null;
+    }
+  });
+  return {
+    for (var i = 0; i < keys.length; i++)
+      if (loaded[i] != null) keys[i]: loaded[i]!,
+  };
+}
+
+/// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
+///
+/// 只在结构与元数据都拿不到时使用；读到空/失败返回空列表，面板照旧。
+Future<List<LibTreeEntry>> _fallbackBasicTree(Iterable<LibMeta> metas) async {
+  try {
+    final r = await http
+        .get(
+            Uri.parse(
+                joinApiUrl(cfg.base, cacheBusted('/api/libraries.json'))),
+            headers: {'Authorization': basicAuthHeader(cfg.user, cfg.pass)})
+        .timeout(kTimeoutReadSlow);
+    if (r.statusCode != 200) return const <LibTreeEntry>[];
+    final j = jsonOf(r);
+    final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
+    final bs = <BasicLib>[];
+    for (final e in listOf(raw)) {
+      if (e is! Map) continue;
+      final id = '${e['id'] ?? ''}'.trim();
+      if (id.isEmpty) continue;
+      final rel = normalizeRelPath('${e['rel'] ?? ''}'.trim());
+      bs.add(basicLibFromJson(e, id: id, rel: rel));
+    }
+    if (bs.isEmpty) return const <LibTreeEntry>[];
+    return libTreeRootsFromBasics(bs,
+        rootName: libMediaNameOf(metas));
+  } catch (_) {
+    return const <LibTreeEntry>[];
+  }
+}
+
 class RankPage extends StatefulWidget {
   final String? initialLib;
   const RankPage({super.key, this.initialLib});
@@ -9071,42 +9149,25 @@ class _RankPageState extends State<RankPage> {
       if (mounted) setState(() => _filter = v.withoutWorkTypes());
     });
     sel = widget.initialLib ?? 'all';
+    unawaited(_ensureMetadata());
     load();
-    // 从「各库排行」点某一行进来时 `sel` 是注册库 id：这一页要靠它的
-    // 基础库集合收敛作者，元数据必须跟着装。原来这段挂在 `loadLibs` 的
-    // 尾上，而 `loadLibs` 唯一的作用是把 `/api/libraries` 存进一个
-    // **没人读**的列表（见下），于是整条请求连同这段一起消失。
-    if (sel.isNotEmpty && sel != 'all') _loadMetaFor(sel);
   }
 
-  /// 为某个库装载元数据并写进 [metas]（**本页唯一的写入点**）。
-  ///
-  /// 此前 `loadLibs` 与 `load` 各自 `LibMeta.load(cfg.lib)` 再各自
-  /// `metas[cfg.lib] = meta`：`initState` 同时启动两者 → 两次 await、两次
-  /// setState，第二份结果无条件覆盖第一份。缓存命中时是浪费；一旦两次请求
-  /// 落在不同的 5 分钟窗口里，先写好的那份会被更旧的一份顶掉（谁后 return
-  /// 谁说话）。现在两条路径都走这里，`LibMeta` 自身的缓存与并发合并在
-  /// 下层完成，页面只负责「装完写一次」。
-  Future<LibMeta?> _ensureMeta(String lib, {bool showLoading = false}) async {
-    if (lib.trim().isEmpty) return null;
-    if (showLoading && mounted) setState(() => metaLoading = true);
-    LibMeta? meta;
+  Future<void>? _metadata;
+
+  Future<void> _ensureMetadata() => _metadata ??= _loadMetadata();
+
+  Future<void> _loadMetadata() async {
+    metaLoading = true;
     try {
-      meta = await LibMeta.load(lib);
-    } catch (_) {
-      meta = null;
+      final loaded = await _filterMetasFor(
+          MetaSource(base: cfg.base, user: cfg.user, pass: cfg.pass),
+          selected: sel);
+      if (mounted) metas.addAll(loaded);
+    } finally {
+      if (mounted) setState(() => metaLoading = false);
     }
-    if (!mounted) return meta;
-    setState(() {
-      if (meta != null) metas[lib] = meta;
-      if (showLoading) metaLoading = false;
-    });
-    return meta;
   }
-
-  /// 为选中的库加载元数据（`loadLibs` 只装了当前库那份）。
-  Future<void> _loadMetaFor(String lib) =>
-      _ensureMeta(lib, showLoading: true);
 
   Future<void> load() async {
     final request = ++_request;
@@ -9131,7 +9192,6 @@ class _RankPageState extends State<RankPage> {
           .timeout(kTimeoutReadHeavy);
       throwIfHttpFailed(r.statusCode);
       final j = jsonOf(r);
-      await _ensureMeta(cfg.lib);
       if (!mounted || request != _request) return;
       final list = listOf(j is Map ? j['authors'] : null);
       setState(() {
@@ -9213,10 +9273,17 @@ class _RankPageState extends State<RankPage> {
 
   /// 打开筛选面板。与推荐/搜索/作者总览同一份实现与同一份状态。
   Future<void> _openFilter() async {
-    // 榜单行的归属要靠 meta 算（哪个基础库属于哪个单元库/媒体库），
-    // 没有 meta 时先补当前库那一份，避免面板里全是「未归属」。
-    if (metas.isEmpty) {
-      await _ensureMeta(sel == 'all' || sel.isEmpty ? cfg.lib : sel);
+    await _ensureMetadata();
+    if (!mounted) return;
+    var roots = libTreeRootsWithFallback(metas.values);
+    if (roots.isEmpty) {
+      roots = await _fallbackBasicTree(metas.values);
+      if (!mounted) return;
+      if (roots.isEmpty) {
+        _metadata = null;
+        showToastIn(context, '媒体库信息加载失败，请重新点击筛选');
+        return;
+      }
     }
     if (!mounted) return;
     final opts = _options;
@@ -9236,7 +9303,7 @@ class _RankPageState extends State<RankPage> {
       // 等级是固定维度，始终列出完整清单，与推荐/搜索一致。
       grades: AuthorGrade.gradesDescending,
       showWorkTypes: false,
-      treeRoots: libTreeRootsWithFallback(metas.values),
+      treeRoots: roots,
       mediaName: libMediaNameOf(metas.values),
       count: (f) => _rankRowsFor(f).length,
     );
@@ -9296,11 +9363,13 @@ class _RankPageState extends State<RankPage> {
     // 于是在推荐页勾过作品类型的人进排行榜会看到整张榜是空的。
     final fa = f.withoutWorkTypes();
     if (!fa.isActive) return true;
-    final m = _rowMeta(e);
     final libs = stringsOf(e['libs']);
     final name = '${e['name'] ?? ''}';
-    final probe = libs.isEmpty ? <String>[cfg.lib] : libs;
+    final fallback = _rowMeta(e)?.basicIdForPath('${e['avatar'] ?? ''}') ?? '';
+    final probe = libs.isEmpty ? [fallback.isEmpty ? cfg.lib : fallback] : libs;
     for (final b in probe) {
+      final m = metas.values.where((meta) => meta.basicById(b) != null)
+          .firstOrNull ?? _rowMeta(e);
       final unit = m?.unitOfBasic(b) ?? '';
       final top = unit.isEmpty ? '' : (m?.topIdFor(unit) ?? '');
       if (fa.matches(
@@ -12135,6 +12204,7 @@ class _PlayerPageState extends State<PlayerPage>
   bool _wheelLock = false;
   // A2：列表到底续播请求进行中，避免重复请求。
   bool _fetchingMore = false;
+  double _tailDrag = 0;
   Timer? _wheelUnlock;
   Timer? _wheelIdle;
   bool _fsBusy = false;
@@ -12160,27 +12230,16 @@ class _PlayerPageState extends State<PlayerPage>
   // playing=false（卡顿、解码器被回收、音频设备切换）走自救流程。
   bool _userPaused = false;
 
-  late final _backSlide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
+  PlayerRoute get _playerRoute => ModalRoute.of(context)! as PlayerRoute;
 
   Future<void> _settleBack(double velocity, {bool cancelled = false}) async {
+    final route = _playerRoute;
     final leave = !cancelled &&
         (_returningLeft
-            ? AuthorDrag.completes(progress: _backSlide.value, velocity: velocity)
-            : shouldCompletePlayerBack(_backSlide.value, velocity));
-    try {
-      await _backSlide.animateTo(leave ? 1 : 0, curve: Curves.easeOut).orCancel;
-      if (leave && mounted && ModalRoute.of(context)?.isCurrent == true) {
-        await Navigator.of(context).maybePop();
-      }
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        _backSlide.value = 0;
-      }
-    } on TickerCanceled {
-      // 新手势接管或页面已销毁。
-    }
+            ? AuthorDrag.completes(progress: route.backProgress, velocity: velocity)
+            : shouldCompletePlayerBack(route.backProgress, velocity));
+    if (leave && route.isCurrent) await Navigator.of(context).maybePop();
+    if (mounted && route.isCurrent) route.cancelBack();
   }
   bool _appForeground = true;
 
@@ -12376,7 +12435,6 @@ class _PlayerPageState extends State<PlayerPage>
 
   // owner 2026-11-18：呼出式进度条——常态不可见，触底才在指下放大。
   bool _locked = false;
-  bool _seekBand = false;
   bool _stageSeeking = false;
   bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
 
@@ -12400,7 +12458,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 拖动中的比例：只驱动进度条自身重绘，不触发整页 setState。
   final ValueNotifier<double> _scrubFracVN = ValueNotifier<double>(0);
 
-  /// 图文拖动中的目标段：同样只驱动分段条自身重绘。
+  /// 拖动索引只通知主图与分段条。
   final ValueNotifier<int?> _picDragVN = ValueNotifier<int?>(null);
   bool _scrubThin = false;
   Timer? _scrubThinTimer;
@@ -14380,6 +14438,10 @@ class _PlayerPageState extends State<PlayerPage>
   void _step(int delta, {bool instant = false}) {
     if (_pageSwiping) return;
     final base = _pendingPage ?? cur;
+    if (delta > 0 && widget.onNeedMore != null && base == widget.works.length - 1) {
+      unawaited(_continueQueue(base, instant: instant));
+      return;
+    }
     // 乱序模式：按随机序列前后走；否则按原顺序并跳过数据异常的作品。
     final target = (shuffle && base == cur)
         ? _shuffleTarget(delta)
@@ -14388,32 +14450,37 @@ class _PlayerPageState extends State<PlayerPage>
             count: widget.works.length,
             step: delta,
             playable: (i) => _canPlayIndex(i));
-    if (target < 0 || target == base) {
-      // A2：最后一条再往后走时向来源页续拉新一批，成功后重试一次。
-      if (delta > 0 &&
-          !_fetchingMore &&
-          widget.onNeedMore != null &&
-          base >= widget.works.length - 1) {
-        _fetchingMore = true;
-        final requestToken = _openToken;
-        widget.onNeedMore!().then((ok) {
-          _fetchingMore = false;
-          if (!mounted) return;
-          if (ok && widget.works.length > base + 1) {
-            setState(() {});
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && requestToken == _openToken &&
-                  (_pendingPage ?? cur) == base) {
-                _step(delta, instant: instant);
-              }
-            });
-          }
-        }).catchError((_) {
-          _fetchingMore = false;
-        });
-      }
+    if (target < 0 || target == base) return;
+    _moveToPage(target, instant: instant);
+  }
+
+  Future<void> _continueQueue(int base, {required bool instant}) async {
+    if (_fetchingMore) return;
+    _fetchingMore = true;
+    final token = _openToken;
+    bool appended;
+    try {
+      appended = await widget.onNeedMore!();
+    } catch (_) {
+      appended = false;
+    } finally {
+      _fetchingMore = false;
+    }
+    if (!mounted) return;
+    bool stillAtEnd() => mounted && token == _openToken &&
+        !_pageSwiping && (_pendingPage ?? cur) == base;
+    if (!appended) {
+      if (stillAtEnd()) _toast('未能加载更多推荐，请再次上滑或切到下一条重试');
       return;
     }
+    // 先更新 PageView 的 itemCount，再定位到新批次首项。
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (stillAtEnd()) _moveToPage(base + 1, instant: instant);
+    });
+  }
+
+  void _moveToPage(int target, {required bool instant}) {
     _pendingPage = target;
     final now = DateTime.now().millisecondsSinceEpoch;
     // I2：110ms 动画结束后再按键仍走动画，只有连击间隔短于动画才直接跳页
@@ -14977,15 +15044,13 @@ class _PlayerPageState extends State<PlayerPage>
           _stageSeeking = false;
           _swipeWork = cur;
           _swipeIndex = index;
-          _seekBand = d.localPosition.dy >=
-              MediaQuery.sizeOf(context).height - _taskbarH - 96;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
           _swipeDx = 0;
           final blocked = _authorPreview != null ||
               _picZoom.isZoomed ||
               _pinching ||
               pointers > 0 ||
-              _backSlide.isAnimating;
+              _playerRoute.inTransition;
           _swipe = blocked ? StageSwipe.none : null;
         },
         onHorizontalDragUpdate: (d) {
@@ -15001,7 +15066,7 @@ class _PlayerPageState extends State<PlayerPage>
           final dx = d.delta.dx;
           if (dx == 0) return;
           if (_swipe == null) {
-            if (video && (fs || (_seekBand && !_backEdge))) {
+            if (video && fs) {
               _stageSeeking = true;
               _scrubStart(d.localPosition, width);
               return;
@@ -15039,9 +15104,9 @@ class _PlayerPageState extends State<PlayerPage>
           }
           _swipeDx += dx;
           if (_swipe == StageSwipe.back) {
-            _backSlide.value += dx / width;
+            _playerRoute.backProgress += dx / width;
           } else if (_swipe == StageSwipe.returnToAuthor) {
-            _backSlide.value = AuthorDrag.progress(dx: -_swipeDx, width: width);
+            _playerRoute.backProgress = AuthorDrag.progress(dx: -_swipeDx, width: width);
           } else if (_swipe == StageSwipe.author) {
             _authorPreview!.drag.progress =
                 AuthorDrag.progress(dx: -_swipeDx, width: width);
@@ -15558,7 +15623,12 @@ class _PlayerPageState extends State<PlayerPage>
     Breadcrumb.mark('fs:toggle', next ? 'enter' : 'exit');
     try {
       // 先刷新界面：按钮立即响应，不再等窗口管理器回来才变。
-      if (mounted) setState(() => fs = next);
+      if (mounted) {
+        setState(() {
+          fs = next;
+          if (!fs) _locked = false;
+        });
+      }
       if (fs) {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
         showUi();
@@ -15602,7 +15672,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 可见时不再重建，只顺延自动隐藏的截止时刻。
     if (!ui) setState(() => ui = true);
     // P2：任何呼出功能区都重置非全屏沉浸计时（全屏内部会取消）。
-    if (_locked || _draggingProgress || (fs && pointers > 0)) return;
+    if (_draggingProgress || (fs && pointers > 0)) return;
     _scheduleImmersive();
     if (!UiAutoHidePolicy.shouldSchedule(fullscreen: fs, uiVisible: ui)) {
       hideTimer?.cancel();
@@ -15787,6 +15857,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   KeyEventResult onKey(FocusNode node, KeyEvent e) {
+    if (_locked) return KeyEventResult.handled;
     final k = e.logicalKey;
     final down = e is KeyDownEvent;
     final repeat = e is KeyRepeatEvent;
@@ -15912,7 +15983,6 @@ class _PlayerPageState extends State<PlayerPage>
     _preloadGen++;
     _cancelVideoPrefetch();
     _videoPrefetch.dispose();
-    _backSlide.dispose();
     _authorPreview?.cancel();
     _authorPreview = null;
     // M2：曾主动锁定方向时恢复系统默认（全部方向），避免影响后续页面。
@@ -17296,23 +17366,17 @@ class _PlayerPageState extends State<PlayerPage>
   }) {
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
-      // owner 2026-11-18：图文的分段进度条也紧贴任务栏上缘（通栏细条）。
-      return _picProgressFlush(
-          pics: pics,
-          idx: idx,
-          lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0.0);
+      return _picProgressFlush(pics: pics, idx: idx);
     }
-    return _scrubOverlay(
-      lift: fs ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0,
-    );
+    return _scrubOverlay();
   }
 
-  Widget _scrubOverlay({required double lift}) {
+  Widget _scrubOverlay() {
     // Fullscreen scrubbing remains available even when controls were hidden.
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
     final persistent = ui && (desktop || fs);
-    final active = _scrubActive || (_scrubHover && (!fs || ui));
+    final active = _scrubActive || (!_locked && _scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
         ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
         : null;
@@ -17323,12 +17387,6 @@ class _PlayerPageState extends State<PlayerPage>
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
-        // 两轴共用同一个结算出口。竖向与 PageView 使用同类识别器，
-        // 让热区内的下滑在翻页之前被识别，转为横拖时继续使用指针横坐标。
-        void start(DragStartDetails d) => _scrubStart(d.localPosition, width);
-        void move(DragUpdateDetails d) => _scrubMove(d.localPosition, width);
-        void end(DragEndDetails _) => _scrubEnd();
-        void cancel() => _scrubEnd(commit: false);
         return Stack(children: [
           // 绘制层：轨道与气泡。气泡预留的 34dp 是**视觉空间**，必须不可
           // 命中——整块 62dp 都当热区时，它会盖住上方信息区，头像/作者名
@@ -17357,7 +17415,7 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 命中层：只有贴底的 kScrubHotZoneHeight 条带响应拖动/悬停。
+          // 鼠标悬停与点击只在细条附近生效，拖动由舞台热区识别。
           Positioned(
             left: 0,
             right: 0,
@@ -17380,11 +17438,6 @@ class _PlayerPageState extends State<PlayerPage>
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
-                dragStartBehavior: DragStartBehavior.down,
-                onHorizontalDragStart: start,
-                onHorizontalDragUpdate: move,
-                onHorizontalDragEnd: end,
-                onHorizontalDragCancel: cancel,
               ),
             ),
           ),
@@ -17393,7 +17446,7 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned(
       left: 0,
       right: 0,
-      bottom: lift,
+      bottom: 0,
       height: kScrubHotZoneHeight + kScrubBubbleSpace,
       child: AnimatedOpacity(
         opacity: _scrubActive ? 1 : fade,
@@ -17479,15 +17532,10 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
 
-  /// 图文分段进度：按图片数量分段，当前张高亮；拖动不震动，松手才切图。
-  /// 图文分段进度条（贴任务栏上缘、通栏、细条）。
-  ///
-  /// 与视频的呼出式进度条同一位置基准：常态 2.5dp，手指按住放大到 6dp，
-  /// 左右拖动切图，松手落定。
+  /// 图文主图和分段条同步跟手，松手提交，取消后恢复原图。
   Widget _picProgressFlush({
     required List<String> pics,
     required int idx,
-    double lift = 0,
   }) {
     int picAt(Offset p, double width) =>
         picIndexAtFraction(width <= 0 ? 0 : p.dx / width, pics.length);
@@ -17499,8 +17547,10 @@ class _PlayerPageState extends State<PlayerPage>
       key: const ValueKey('picture-progress'),
       left: 0,
       right: 0,
-      bottom: lift,
-      height: kPictureProgressHotZoneHeight,
+      bottom: 0,
+      // 全屏任务栏覆盖在舞台上，轨道仍贴底，只扩展可拖动区域。
+      height: kPictureProgressHotZoneHeight +
+          (fs && !_locked ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0),
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
@@ -17518,8 +17568,7 @@ class _PlayerPageState extends State<PlayerPage>
           },
           onHorizontalDragUpdate: (d) {
             final k = picAt(d.localPosition, width);
-            // 只让分段条重绘；整页 setState 会在拖动中重建播放器树，
-            // 是图文拖动闪退的直接原因。
+            // 主图和分段条只在索引变化时重建。
             _picDragVN.value = k;
           },
           onHorizontalDragEnd: (_) {
@@ -17707,25 +17756,6 @@ class _PlayerPageState extends State<PlayerPage>
           _silence();
         }
       },
-      // Use one rectangle for both the route animation and interactive return.
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_backSlide, ModalRoute.of(context)?.animation]),
-        builder: (context, child) {
-          final route = ModalRoute.of(context);
-          final t = Curves.easeOutCubic.transform(route?.animation?.value ?? 1);
-          final open = t < 1 - _backSlide.value ? t : 1 - _backSlide.value;
-          final rect = playerBounds(viewSize,
-              route is PlayerRoute ? route.origin : null, open);
-          return Transform.translate(
-            offset: rect.topLeft,
-            child: Transform.scale(
-              alignment: Alignment.topLeft,
-              scaleX: rect.width / viewSize.width,
-              scaleY: rect.height / viewSize.height,
-              child: child,
-            ),
-          );
-        },
       child: Focus(
       focusNode: focus,
       autofocus: true,
@@ -17854,8 +17884,19 @@ class _PlayerPageState extends State<PlayerPage>
                             !_pageSwiping)) {
                       _pendingPage = null;
                       _setPageSwiping(true);
+                      _tailDrag = 0;
+                    } else if (n is OverscrollNotification &&
+                        n.dragDetails != null && widget.onNeedMore != null &&
+                        cur == widget.works.length - 1 && n.overscroll > 0) {
+                      _tailDrag += n.overscroll;
+                    } else if (n is ScrollUpdateNotification && n.scrollDelta != null &&
+                        n.scrollDelta! < 0) {
+                      _tailDrag = 0;
                     } else if (n is ScrollEndNotification) {
+                      final advance = _tailDrag >= 24;
+                      _tailDrag = 0;
                       _settlePage();
+                      if (advance) _step(1);
                     }
                     return false;
                   },
@@ -17877,7 +17918,10 @@ class _PlayerPageState extends State<PlayerPage>
                             Platform.isMacOS)
                         ? const NeverScrollableScrollPhysics()
                         : DiziPageScrollPhysics(
-                            parent: const ClampingScrollPhysics(),
+                            parent: widget.onNeedMore == null
+                                ? const ClampingScrollPhysics()
+                                : const ClampingScrollPhysics(
+                                    parent: AlwaysScrollableScrollPhysics()),
                             dragOrigin: () => _pageSwiping ? cur.toDouble() : null),
                     // I2：移动端抖音式手感——越界阻尼 + 松手快速吸附（三端一致无回弹）
                     dragStartBehavior: DragStartBehavior.down,
@@ -18023,6 +18067,29 @@ class _PlayerPageState extends State<PlayerPage>
                                 railOpacity: railOpacity,
                                 railMs: railMs,
                               ),
+                            // 透明命中层先参加手势竞争，点按仍交给下方信息区。
+                            Positioned(
+                              key: const ValueKey('video-seek-band'),
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 128 + (fs ? _taskbarHNow : 0),
+                              child: MediaQuery(
+                                data: MediaQuery.of(context).copyWith(
+                                  gestureSettings: const DeviceGestureSettings(touchSlop: 3),
+                                ),
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  dragStartBehavior: DragStartBehavior.down,
+                                  onPanStart: (d) =>
+                                      _scrubStart(d.localPosition, viewSize.width),
+                                  onPanUpdate: (d) =>
+                                      _scrubMove(d.localPosition, viewSize.width),
+                                  onPanEnd: (_) => _scrubEnd(),
+                                  onPanCancel: () => _scrubEnd(commit: false),
+                                ),
+                              ),
+                            ),
                             ]),
                         );
                       }
@@ -18051,7 +18118,11 @@ class _PlayerPageState extends State<PlayerPage>
                                       _picZoom.scale, _picZoom.scale, 1)
                                     ..setTranslationRaw(_picZoom.offset.dx,
                                         _picZoom.offset.dy, 0),
-                                  child: picView(pics[idx], lib: _curLib),
+                                  child: ValueListenableBuilder<int?>(
+                                    valueListenable: _picDragVN,
+                                    builder: (_, drag, __) =>
+                                        picView(pics[drag ?? idx], lib: _curLib),
+                                  ),
                                 ),
                               ),
                             );
@@ -18354,7 +18425,7 @@ class _PlayerPageState extends State<PlayerPage>
           ),
               ),
               ),
-              if (!_draggingProgress && (_locked || ui))
+              if (fs && !_draggingProgress && (_locked || ui))
                 Positioned(
                   right: pad.right + 8,
                   top: pad.top + kStageToolbarTopOffset + 38,
@@ -18364,17 +18435,12 @@ class _PlayerPageState extends State<PlayerPage>
                     icon: Icon(_locked ? Icons.lock : Icons.lock_open),
                     onPressed: () {
                       setState(() => _locked = !_locked);
-                      if (_locked) {
-                        _holdControls();
-                      } else {
-                        showUi();
-                      }
+                      showUi();
                     },
                   ),
                 ),
             ]),
         ),
-      ),
       ),
     );
   }
@@ -18623,24 +18689,31 @@ class _RecommendPageState extends State<RecommendPage> {
     });
   }
 
-  Future<bool> _loadMore({List? target}) async {
-    if (!mounted || loading) return false;
+  int _nextSeed() {
+    final seed = nextRecommendSeed(
+        nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        seq: ++_moreSeq, used: _usedSeeds);
+    _usedSeeds.add(seed);
+    return seed;
+  }
+
+  // 播放历史独立于网格上限，每次到尾部只请求一批。
+  Future<bool> _loadMore(List target) async {
     final generation = batch;
-    if (target != null && _appendVisible(target, _visibleWorks)) return true;
-    await _fillVisibleToCap();
-    if (!mounted || generation != batch || target == null) return false;
-    return _appendVisible(target, _visibleWorks);
+    final page = await _fetchPage(_nextSeed(), _fetchCount);
+    if (!mounted || generation != batch) return false;
+    final visible = _visibleFor(_filter, candidates: page);
+    final next = recommendContinuation(target, visible.where(workPlayable).toList());
+    target.addAll(next.take(_cap));
+    return next.isNotEmpty;
   }
 
   Future<void> _collect(int requestBatch) async {
-    // 沿用原有批次预算，网格与播放器等待同一次补齐。
+    // 网格补齐到展示上限。
     for (var pageIndex = 0; pageIndex < 20; pageIndex++) {
       final n = _fetchCount;
       for (var attempt = 0; attempt < 3; attempt++) {
-        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        final seed = nextRecommendSeed(
-            nowSeconds: now, seq: ++_moreSeq, used: _usedSeeds);
-        _usedSeeds.add(seed);
+        final seed = _nextSeed();
         List<Map<String, dynamic>> page;
         try {
           page = await _fetchPage(seed, n);
@@ -18686,53 +18759,18 @@ class _RecommendPageState extends State<RecommendPage> {
       fallbackPass: cfg.pass,
     );
     final use = servers.where((s) => s.enabled && s.base.isNotEmpty).toList();
-    final jobs = <({String lib, MetaSource source})>[];
-    if (use.isEmpty) {
-      jobs.add((lib: cfg.lib, source: MetaSource.none));
-    } else {
-      final perServer = await mapConcurrent<ServerConn,
-          ({String id, List<Map<String, dynamic>> libs})>(use, 4, (s) async {
-        try {
-          final lr = await http
-              .get(Uri.parse(joinApiUrl(s.base, '/api/libraries')),
-                  headers: {
-                    'Authorization': basicAuthHeader(s.user, s.pass),
-                  })
-              .timeout(kTimeoutReadSlow);
-          if (lr.statusCode != 200) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          final lj = jsonOf(lr);
-          if (lj is! Map) return (id: s.id, libs: const <Map<String, dynamic>>[]);
-          return (
-            id: s.id,
-            libs: librariesWithDisplayNames(mapsOf(lj['libraries'])),
-          );
-        } catch (_) {
-          return (id: s.id, libs: const <Map<String, dynamic>>[]);
-        }
-      });
-      for (var i = 0; i < perServer.length; i++) {
-        final s = use[i];
-        for (final e in perServer[i].libs) {
-          final id = '${e['id'] ?? ''}'.trim();
-          if (id.isEmpty) continue;
-          jobs.add((
-            lib: id,
-            source: MetaSource(
-              serverId: s.id,
-              base: s.base,
-              user: s.user,
-              pass: s.pass,
-            ),
-          ));
-        }
+    final sources = [
+      for (final s in use)
+        MetaSource(serverId: s.id, base: s.base, user: s.user, pass: s.pass),
+      if (use.isEmpty)
+        MetaSource(base: cfg.base, user: cfg.user, pass: cfg.pass),
+    ];
+    final groups = await mapConcurrent<MetaSource, Map<String, LibMeta>>(
+        sources, 4, (source) => _filterMetasFor(source));
+    for (var i = 0; i < sources.length; i++) {
+      for (final entry in groups[i].entries) {
+        metas['${sources[i].serverId}|${entry.key}'] = entry.value;
       }
-    }
-    for (final job in jobs) {
-      final key = '${job.source.serverId}|${job.lib}';
-      if (metas.containsKey(key)) continue;
-      try {
-        metas[key] = await LibMeta.load(job.lib, source: job.source);
-      } catch (_) {}
     }
     if (!_authorWorksLoaded) {
       try {
@@ -18833,42 +18871,11 @@ class _RecommendPageState extends State<RecommendPage> {
     );
   }
 
-  List _visibleFor(AuthorFilterState f) => filterWorksHidden(
-      applyAuthorFilter(works, f, _matches),
+  List _visibleFor(AuthorFilterState f, {List? candidates}) => filterWorksHidden(
+      applyAuthorFilter(candidates ?? works, f, _matches),
       libOf: (w) => workLibOf(w, fallback: cfg.lib));
 
   List get _visibleWorks => _visibleFor(_filter);
-
-  /// `/api/libraries.json` 的基础库清单 → 一层筛选树（媒体库 → 基础库）。
-  ///
-  /// 只在结构与元数据都拿不到时使用；读到空/失败返回空列表，面板照旧。
-  Future<List<LibTreeEntry>> _fallbackBasicTree() async {
-    try {
-      final r = await http
-          .get(
-              Uri.parse(
-                  joinApiUrl(cfg.base, cacheBusted('/api/libraries.json'))),
-              headers: cfg.headers)
-          .timeout(kTimeoutReadSlow);
-      if (r.statusCode != 200) return const <LibTreeEntry>[];
-      final j = jsonOf(r);
-      final raw = j is Map ? (j['basicLibraries'] ?? j['libraries']) : null;
-      final bs = <BasicLib>[];
-      for (final e in listOf(raw)) {
-        if (e is! Map) continue;
-        final id = '${e['id'] ?? ''}'.trim();
-        if (id.isEmpty) continue;
-        final rel = normalizeRelPath('${e['rel'] ?? ''}'.trim());
-        bs.add(basicLibFromJson(e, id: id, rel: rel));
-      }
-      if (bs.isEmpty) return const <LibTreeEntry>[];
-      return libTreeRootsFromBasics(bs,
-          rootName: libMediaNameOf(metas.values));
-    } catch (_) {
-      return const <LibTreeEntry>[];
-    }
-  }
-
 
   Future<void> _openFilter() async {
     // owner 2026-12-13：「推荐页没媒体库筛选」。此前只在 `meta == null`
@@ -18885,7 +18892,7 @@ class _RecommendPageState extends State<RecommendPage> {
     // basicLibraries 生成「媒体库 → 基础库」一层树，保证有可勾的库。
     var roots = libTreeRootsWithFallback(metas.values);
     if (roots.isEmpty) {
-      roots = await _fallbackBasicTree();
+      roots = await _fallbackBasicTree(metas.values);
       if (!mounted) return;
     }
     final res = await showAuthorFilterSheet(
@@ -18906,17 +18913,6 @@ class _RecommendPageState extends State<RecommendPage> {
     );
     if (res == null || !mounted) return;
     _applyFilter(res);
-  }
-
-  bool _appendVisible(List target, List visible) {
-    final seen = target.toSet();
-    final cap = _cap;
-    final before = target.length;
-    for (final w in visible) {
-      if (target.length >= cap) break;
-      if (seen.add(w)) target.add(w);
-    }
-    return target.length > before;
   }
 
 
@@ -18988,9 +18984,8 @@ class _RecommendPageState extends State<RecommendPage> {
                                 child: WorkGrid(
                                   works: visible.take(_cap).toList(),
                                   lib: cfg.lib,
-                                  onEndReached: () => _loadMore(),
-                                  onNeedMoreWorks: (list) =>
-                                      _loadMore(target: list),
+                                  onEndReached: _fillVisibleToCap,
+                                  onNeedMoreWorks: _loadMore,
                                 ),
                               ),
                   ),
@@ -21272,7 +21267,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 漏抄。只换字体特性，12px 原样。
               if (_topFilterOptions.length > 1)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-top-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21311,7 +21305,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 界面上原本没有出口。作者只挂一处（常态）时整行不出现。
               if (_dirChoices.isNotEmpty)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-dir-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21353,7 +21346,6 @@ class _AuthorPageState extends State<AuthorPage> {
               // 单库作者（常态）不额外占一行。
               if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -21388,7 +21380,6 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               if (works.isNotEmpty)
                 HorizontalChipBar(
-                  showScrollbar: false,
                   height: 46,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [

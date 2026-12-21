@@ -3,13 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/dizi_route.dart';
 
 void main() {
-  test('卡片与屏幕端点可逆，播放路由保留下层', () {
+  test('卡片与屏幕端点可逆，播放完成后遮挡下层', () {
     const size = Size(400, 800);
     const card = Rect.fromLTWH(10, 20, 100, 150);
     expect(playerBounds(size, card, 0), card);
     expect(playerBounds(size, card, 1), Offset.zero & size);
     expect(playerBounds(size, card, .5).width, 250);
-    expect(PlayerRoute(builder: (_) => const SizedBox()).opaque, isFalse);
+    final route = PlayerRoute(builder: (_) => const SizedBox());
+    expect(route.opaque, isTrue);
+    expect(route.transitionDuration.inMilliseconds, 160);
+    expect(route.reverseTransitionDuration.inMilliseconds, 130);
   });
 
   testWidgets('中部右拉返回，横向控件先消费', (tester) async {
