@@ -77,7 +77,10 @@ void main() {
     expect(decoder, contains('controller: _controller'));
     expect(decoder, contains('play: false'));
     expect(decoder, contains('_controller.waitUntilFirstFrameRendered'));
-    expect(decoder, contains('await _player.seek(target)'));
+    expect(decoder, contains('output.wid.addListener(onSurface)'));
+    expect(decoder, contains('await output.lock.synchronized'));
+    expect(decoder.indexOf('await _waitForOutput()'),
+        inInclusiveRange(0, decoder.indexOf('await _player.seek(target)')));
     expect(decoder, isNot(contains('.screenshot(')));
   });
 

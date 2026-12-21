@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+// 1.3.1 exposes no public completion event for Android's surface reset.
+// ignore: implementation_imports
+import 'package:media_kit_video/src/video_controller/android_video_controller/android_video_controller.dart';
 
 import 'unit_fraction.dart';
 
@@ -116,6 +119,31 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
     await decoder.open(widget.media, play: false, synchronized: false);
   }
 
+  Future<void> _waitForOutput() async {
+    final output = await _controller.platform.future;
+    if (output is! AndroidVideoController) {
+      await Future.any([_controller.waitUntilFirstFrameRendered, _closed.future]);
+      return;
+    }
+
+    // In 1.3.1 the first-frame completer can fire at SetSurfaceSize,
+    // before the Resize callback. widListener queues its seek(0) on
+    // this lock before our listener runs. Join that queue after binding.
+    final bound = Completer<void>();
+    void onSurface() {
+      if ((output.wid.value ?? 0) != 0 && !bound.isCompleted) bound.complete();
+    }
+
+    output.wid.addListener(onSurface);
+    try {
+      onSurface();
+      await Future.any([bound.future, _closed.future]);
+      await output.lock.synchronized(() {});
+    } finally {
+      output.wid.removeListener(onSurface);
+    }
+  }
+
   Future<void> _seek(Duration target) =>
       _running = _present(target, first: _running == null);
 
@@ -124,9 +152,7 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
       if (first) {
         await _open();
         if (_closed.isCompleted) return;
-        // Let the platform attach its output before the first user seek.
-        // Android initializes the surface with its own seek to zero.
-        await Future.any([_controller.waitUntilFirstFrameRendered, _closed.future]);
+        await _waitForOutput();
         target = _queue.takeLatest(target);
       }
       if (_closed.isCompleted) return;
@@ -160,6 +186,7 @@ class _VideoScrubPreviewState extends State<VideoScrubPreview> {
     return Video(
       controller: _controller,
       controls: NoVideoControls,
+      wakelock: false,
       fit: BoxFit.contain,
       pauseUponEnteringBackgroundMode: false,
       resumeUponEnteringForegroundMode: false,
