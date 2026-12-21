@@ -13,6 +13,24 @@ void main() {
     return tester.element(find.byKey(stage));
   }
 
+  testWidgets('预览连续位移时复用已绘制的页面', (tester) async {
+    final context = await mountStage(tester);
+    var paints = 0;
+    final preview = AuthorDragPreview(
+      context,
+      CustomPaint(painter: _PaintCounter(() => paints++)),
+    );
+    preview.drag.progress = .2;
+    await tester.pump();
+    expect(paints, greaterThan(0));
+    final first = paints;
+    preview.drag.progress = .6;
+    await tester.pump();
+    expect(paints, first);
+    preview.cancel();
+    await tester.pump();
+  });
+
   testWidgets('拖动预览不入栈，回弹后舞台仍是当前路由', (tester) async {
     final context = await mountStage(tester);
     final preview = AuthorDragPreview(context, const Scaffold(key: page));
@@ -63,4 +81,15 @@ void main() {
     await popped;
     expect(ModalRoute.of(context)!.isCurrent, isTrue);
   });
+}
+
+class _PaintCounter extends CustomPainter {
+  _PaintCounter(this.onPaint);
+  final VoidCallback onPaint;
+
+  @override
+  void paint(Canvas canvas, Size size) => onPaint();
+
+  @override
+  bool shouldRepaint(_PaintCounter oldDelegate) => false;
 }

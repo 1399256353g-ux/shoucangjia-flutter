@@ -83,8 +83,13 @@ class DiziRoute<T> extends PageRouteBuilder<T> {
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation) {
-    final width = MediaQuery.sizeOf(context).width;
     final page = super.buildPage(context, animation, secondaryAnimation);
+    // 窗口尺寸与主题只影响滑动外壳，不让它们使路由的页面缓存失效。
+    return Builder(builder: (context) => _slide(context, animation, page));
+  }
+
+  Widget _slide(BuildContext context, Animation<double> animation, Widget page) {
+    final width = MediaQuery.sizeOf(context).width;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) {

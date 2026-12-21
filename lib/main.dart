@@ -14803,7 +14803,7 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned.fill(
       child: AnimatedBuilder(
         animation: _menuAnim,
-        builder: (_, __) {
+        builder: (_, panel) {
           final t = Curves.easeOut.transform(unitFraction(_menuAnim.value));
           return Stack(fit: StackFit.expand, children: [
             GestureDetector(
@@ -14817,57 +14817,61 @@ class _PlayerPageState extends State<PlayerPage>
               alignment: Alignment.bottomCenter,
               child: Transform.translate(
                 offset: Offset(0, (1 - t) * 320),
-                child: GestureDetector(
-                  // 吞掉面板内空白处点击，避免误关
-                  onTap: () {},
-                  child: Container(
-                    key: const Key('stage-menu'),
-                    width: double.infinity,
-                    decoration: const BoxDecoration(
-                      color: kStageMenuBackground,
-                      borderRadius:
-                          BorderRadius.vertical(top: Radius.circular(16)),
-                    ),
-                    child: SafeArea(
-                      top: false,
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Container(
-                          width: 36,
-                          height: 4,
-                          margin: const EdgeInsets.only(top: 8, bottom: 4),
-                          decoration: BoxDecoration(
-                              color: Colors.white24,
-                              borderRadius: BorderRadius.circular(2)),
-                        ),
-                        // 键用枚举名（稳定，不随文案改），文案读枚举字段。
-                        for (final a in StageMenuAction.values)
-                          ListTile(
-                            key: Key('stage-menu-${a.name}'),
-                            dense: true,
-                            title: Text(a.label,
-                                style: const TextStyle(
-                                    fontSize: 15, color: Colors.white)),
-                            onTap: () => _onStageMenuAction(a),
-                          ),
-                        const Divider(height: 1, color: Colors.white12),
-                        ListTile(
-                          key: const Key('stage-menu-cancel'),
-                          dense: true,
-                          title: const Center(
-                            child: Text('取消',
-                                style: TextStyle(
-                                    fontSize: 15, color: Colors.white70)),
-                          ),
-                          onTap: _closeStageMenu,
-                        ),
-                      ]),
-                    ),
-                  ),
-                ),
+                child: panel,
               ),
             ),
           ]);
         },
+        // 仅遮罩和位移逐帧变化，菜单项与安全区复用同一子树。
+        child: RepaintBoundary(
+          child: GestureDetector(
+            // 吞掉面板内空白处点击，避免误关
+            onTap: () {},
+            child: Container(
+              key: const Key('stage-menu'),
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                color: kStageMenuBackground,
+                borderRadius:
+                    BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 8, bottom: 4),
+                    decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2)),
+                  ),
+                  // 键用枚举名（稳定，不随文案改），文案读枚举字段。
+                  for (final a in StageMenuAction.values)
+                    ListTile(
+                      key: Key('stage-menu-${a.name}'),
+                      dense: true,
+                      title: Text(a.label,
+                          style: const TextStyle(
+                              fontSize: 15, color: Colors.white)),
+                      onTap: () => _onStageMenuAction(a),
+                    ),
+                  const Divider(height: 1, color: Colors.white12),
+                  ListTile(
+                    key: const Key('stage-menu-cancel'),
+                    dense: true,
+                    title: const Center(
+                      child: Text('取消',
+                          style: TextStyle(
+                              fontSize: 15, color: Colors.white70)),
+                    ),
+                    onTap: _closeStageMenu,
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -18289,11 +18293,11 @@ class _PlayerPageState extends State<PlayerPage>
                 Positioned.fill(
                   child: IgnorePointer(
                     ignoring: !ui,
-                    child: AnimatedOpacity(
-                      opacity: chromeOpacity,
-                      duration: Duration(milliseconds: chromeMs),
-                      curve: Curves.easeOut,
-                      child: Center(
+                    child: Center(
+                      child: AnimatedOpacity(
+                        opacity: chromeOpacity,
+                        duration: Duration(milliseconds: chromeMs),
+                        curve: Curves.easeOut,
                         child: GestureDetector(
                           key: const Key('center-pause'),
                           behavior: HitTestBehavior.opaque,
@@ -18558,6 +18562,16 @@ class _PlayerTopNotice extends StatelessWidget {
   final EdgeInsets pad;
   const _PlayerTopNotice({required this.text, required this.pad});
 
+  // 保持函数身份稳定，父层刷新时 AnimatedSwitcher 可复用进出中的过渡。
+  static Widget _noticeTransition(Widget child, Animation<double> anim) =>
+      FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1).animate(anim),
+          child: child,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Positioned(
@@ -18572,13 +18586,7 @@ class _PlayerTopNotice extends StatelessWidget {
             duration: const Duration(milliseconds: 160),
             switchInCurve: Curves.easeOut,
             switchOutCurve: Curves.easeIn,
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.94, end: 1).animate(anim),
-                child: child,
-              ),
-            ),
+            transitionBuilder: _noticeTransition,
             child: Container(
               key: ValueKey<String>(text),
               margin:

@@ -15,6 +15,42 @@ void main() {
     expect(route.reverseTransitionDuration.inMilliseconds, 130);
   });
 
+  testWidgets('播放器从卡片推入、跟手缩回和取消共用页面', (tester) async {
+    const home = Key('under');
+    const top = Key('player');
+    const card = Rect.fromLTWH(24, 64, 120, 200);
+    var builds = 0;
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(key: home)));
+    final size = tester.getSize(find.byKey(home));
+    final route = PlayerRoute(
+      origin: card,
+      builder: (_) {
+        builds++;
+        return const Scaffold(key: top);
+      },
+    );
+    Navigator.of(tester.element(find.byKey(home))).push(route);
+    await tester.pump();
+    // 路由推入首帧页面还在 Offstage，等一帧进入可见再取 State；
+    // 这是 Flutter 路由的正常挂载时序，不是页面重建。
+    await tester.pump(const Duration(milliseconds: 1));
+    final state = tester.state(find.byKey(top));
+    await tester.pumpAndSettle();
+    final before = builds;
+    route.backProgress = .25;
+    await tester.pump();
+    final expected = playerBounds(size, card, .75);
+    expect(tester.getTopLeft(find.byKey(top)), expected.topLeft);
+    expect(tester.getBottomRight(find.byKey(top)), expected.bottomRight);
+    expect(find.byKey(home), findsOneWidget);
+    route.cancelBack();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(top)), Offset.zero);
+    expect(tester.state(find.byKey(top)), same(state));
+    expect(builds, before);
+    expect(find.byKey(home), findsNothing);
+  });
+
   testWidgets('中部右拉返回，横向控件先消费', (tester) async {
     const home = Key('home');
     var moved = false;
