@@ -79,7 +79,12 @@ void main() {
     expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
     expect(source, contains('onPanStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
-    expect(source, contains('fs && !_draggingProgress && (_locked || ui)'));
+    expect(source, contains('child: LockedStageControls('));
+    expect(source, contains('onTap: ui ? hideUiNow : showUi'));
+    expect(source, contains('stage-lock'));
+    expect(source, contains('_lockedProgressBar'));
+    expect(source, contains('if (_locked && ui)'));
+    expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
     expect('_scrubStart('.allMatches(source), hasLength(3));
     expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
     expect(source, contains('seek: commit && f != null'));
@@ -90,7 +95,7 @@ void main() {
     expect(source, contains('if (_locked) return KeyEventResult.handled;'));
     final progress = source.substring(source.indexOf('Widget _scrubOverlay()'),
         source.indexOf('Widget _picProgressFlush('));
-    expect(progress, contains('bottom: 0,'));
+    expect(progress, contains('bottom: fs && !_locked'));
     expect(progress, isNot(contains('bottom: lift')));
 
   });

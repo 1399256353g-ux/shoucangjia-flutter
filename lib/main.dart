@@ -12483,6 +12483,11 @@ class _PlayerPageState extends State<PlayerPage>
   bool _stageSeeking = false;
   bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
 
+  void _toggleScreenLock() {
+    setState(() => _locked = !_locked);
+    showUi();
+  }
+
   void _holdControls() {
     hideTimer?.cancel();
     hideTimer = null;
@@ -17414,11 +17419,38 @@ class _PlayerPageState extends State<PlayerPage>
     required List<String> pics,
     required int idx,
   }) {
+    // 锁屏时进度条由底端只读细条承担，原位进度条隐藏。
+    if (_locked) return const SizedBox.shrink();
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
       return _picProgressFlush(pics: pics, idx: idx);
     }
     return _scrubOverlay();
+  }
+
+  /// 锁屏状态屏幕底端的只读进度细条（不可交互）。
+  Widget _lockedProgressBar({
+    required bool isV,
+    required List<String> pics,
+    required int idx,
+  }) {
+    Widget bar(double f) => Stack(fit: StackFit.expand, children: [
+          Container(color: Colors.white24),
+          FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: unitFraction(f),
+            child: Container(color: Colors.white),
+          ),
+        ]);
+    return SizedBox(
+      height: kScrubThinHeight,
+      child: isV
+          ? ValueListenableBuilder<double>(
+              valueListenable: _progressVN,
+              builder: (_, f, __) => bar(f),
+            )
+          : bar(pics.isEmpty ? 0 : (idx + 1) / pics.length),
+    );
   }
 
   Widget _scrubOverlay() {
@@ -17496,8 +17528,12 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned(
       left: 0,
       right: 0,
-      bottom: 0,
-      height: kScrubHotZoneHeight + kScrubBubbleSpace,
+      // 未锁屏时全屏进度条保持在任务栏上方（原来位置）；只有锁屏才贴屏幕底端。
+      bottom: fs && !_locked
+          ? _liveTaskbarHeight(MediaQuery.paddingOf(context))
+          : 0,
+      height: kScrubHotZoneHeight + kScrubBubbleSpace +
+          (source == null ? 0 : ScrubBubble.previewHeight(context)),
       child: AnimatedOpacity(
         opacity: _scrubActive ? 1 : fade,
         duration: _scrubActive ? Duration.zero : Duration(milliseconds: fadeMs),
@@ -17597,10 +17633,10 @@ class _PlayerPageState extends State<PlayerPage>
       key: const ValueKey('picture-progress'),
       left: 0,
       right: 0,
-      bottom: 0,
-      // 全屏任务栏覆盖在舞台上，轨道仍贴底，只扩展可拖动区域。
-      height: kPictureProgressHotZoneHeight +
-          (fs && !_locked ? _liveTaskbarHeight(MediaQuery.paddingOf(context)) : 0),
+      bottom: fs && !_locked
+          ? _liveTaskbarHeight(MediaQuery.paddingOf(context))
+          : 0,
+      height: kPictureProgressHotZoneHeight,
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
         return GestureDetector(
@@ -17715,9 +17751,6 @@ class _PlayerPageState extends State<PlayerPage>
         ImmersivePolicy.opacity(uiVisible: ui, immersive: immersiveFade);
     final railMs = ImmersivePolicy.durationMs(
         immersive: immersiveFade, fallbackMs: chromeMs);
-    // 圆点历史上不受 ui 控制（清屏时仍显示），M5 只叠加滑动淡化，避免改变全屏行为。
-    final dotsOpacity = ChromeFade.opacity(
-        uiVisible: true, fullscreen: fs, swiping: _pageSwiping);
     final isV = w['t'] == 'v';
     final pics = isV ? <String>[] : workMediaPaths(w);
     final idx = pics.isEmpty ? 0 : img.clamp(0, pics.length - 1);
@@ -18179,32 +18212,6 @@ class _PlayerPageState extends State<PlayerPage>
                               ),
                             );
                           }),
-                          if (pics.length > 1 && !_draggingProgress && !_locked)
-                            Positioned(
-                              top: pad.top + 2,
-                              right: pad.right + 4,
-                              child: AnimatedOpacity(
-                                opacity: dotsOpacity,
-                                duration: Duration(milliseconds: chromeMs),
-                                curve: Curves.easeOut,
-                                child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: List.generate(
-                                        pics.length,
-                                        (k) => Container(
-                                              width: 4,
-                                              height: 4,
-                                              margin:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 1.5),
-                                              decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: k == idx
-                                                      ? Colors.white
-                                                      : Colors.white24),
-                                            ))),
-                              ),
-                            ),
                           if (pics.length > 1)
                             _stageProgressOverlay(
                               isV: false,
@@ -18477,18 +18484,37 @@ class _PlayerPageState extends State<PlayerPage>
           ),
               ),
               ),
-              if (fs && !_draggingProgress && (_locked || ui))
+              if (_locked)
+                Listener(
+                  onPointerDown: (_) => _holdControls(),
+                  onPointerUp: (_) => _releaseControls(),
+                  onPointerCancel: (_) => _releaseControls(),
+                  child: LockedStageControls(
+                    onTap: ui ? hideUiNow : showUi,
+                  ),
+                ),
+              // 锁屏键保持在播放页原位置（右上工具列下方），样式与播放页其它
+              // 按钮统一（StageIconButton）；锁定后也随 ui 自动隐藏，点屏幕唤出。
+              if (fs && !_draggingProgress && ui)
                 Positioned(
                   right: pad.right + 8,
                   top: pad.top + kStageToolbarTopOffset + 38,
-                  child: IconButton(
+                  child: StageIconButton(
+                    key: const ValueKey('stage-lock'),
+                    width: 46,
                     tooltip: _locked ? '解锁' : '锁屏',
-                    color: Colors.white,
-                    icon: Icon(_locked ? Icons.lock : Icons.lock_open),
-                    onPressed: () {
-                      setState(() => _locked = !_locked);
-                      showUi();
-                    },
+                    icon: _locked ? Icons.lock : Icons.lock_open,
+                    onPressed: _toggleScreenLock,
+                  ),
+                ),
+              // 锁屏时屏幕最底端的细进度条：只读展示进度，不可交互；随 ui 显隐。
+              if (_locked && ui)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: _lockedProgressBar(isV: isV, pics: pics, idx: idx),
                   ),
                 ),
             ]),

@@ -474,6 +474,19 @@ const double kPlayerNoticePaddingY = 7;
 const double kPlayerNoticeRadius = 999;
 const double kPlayerNoticeFontSize = 13;
 
+/// 锁定时单击只切换提示控件：全屏拦截触摸，不让点击穿透到播放舞台。
+class LockedStageControls extends StatelessWidget {
+  const LockedStageControls({super.key, required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+      );
+}
+
 /// §6 左上角操作按钮：常态透明，仅按压时出现 40dp white24 圆底并轻微缩放。
 class StageIconButton extends StatefulWidget {
   const StageIconButton({
@@ -852,6 +865,9 @@ double scrubKnobX({
 }
 
 class ScrubBubble extends StatelessWidget {
+  static double previewHeight(BuildContext context) =>
+      (MediaQuery.sizeOf(context).height * .18).clamp(44.0, 90.0).toDouble();
+
   const ScrubBubble({super.key, required this.label, this.preview});
 
   final String label;
@@ -870,8 +886,7 @@ class ScrubBubble extends StatelessWidget {
           if (preview != null)
             SizedBox(
               width: 144,
-              height: (MediaQuery.sizeOf(context).height * .18)
-                  .clamp(44.0, 90.0).toDouble(),
+              height: previewHeight(context),
               child: RepaintBoundary(child: preview),
             ),
           Text(label, style: kSeekBubbleTextStyle),
@@ -908,7 +923,8 @@ class ScrubBar extends StatelessWidget {
       curve: Curves.easeOut,
       child: SizedBox(
         // 高度包含气泡空间：气泡画在进度条上方，不能被父级裁剪。
-        height: kScrubHotZoneHeight + kScrubBubbleSpace,
+        height: kScrubHotZoneHeight + kScrubBubbleSpace +
+            (previewFor == null ? 0 : ScrubBubble.previewHeight(context)),
         child: ValueListenableBuilder<double>(
           valueListenable: fraction,
           builder: (_, f, __) => LayoutBuilder(builder: (_, c) {

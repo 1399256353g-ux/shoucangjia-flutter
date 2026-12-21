@@ -38,4 +38,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(home), findsOneWidget);
   });
+
+  testWidgets('右拉按像素移动，首帧露出下层，取消后恢复且不重建页面', (tester) async {
+    const home = Key('under');
+    const top = Key('top');
+    var builds = 0;
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(key: home)));
+    Navigator.of(tester.element(find.byKey(home))).push(DiziRoute<void>(
+      builder: (_) {
+        builds++;
+        return const Scaffold(key: top);
+      },
+    ));
+    await tester.pumpAndSettle();
+    final before = builds;
+    final drag = await tester.startGesture(const Offset(80, 300));
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await drag.moveBy(const Offset(100, 0));
+    await tester.pump();
+    expect(tester.getTopLeft(find.byKey(top)).dx, closeTo(140, .01));
+    expect(find.byKey(home), findsOneWidget);
+    await drag.moveBy(const Offset(50, 0));
+    await tester.pump();
+    expect(tester.getTopLeft(find.byKey(top)).dx, closeTo(190, .01));
+    expect(builds, before);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(top)).dx, 0);
+    expect(find.byKey(home), findsNothing);
+  });
 }
