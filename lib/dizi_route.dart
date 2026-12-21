@@ -43,6 +43,11 @@ class PlayerRoute extends PageRouteBuilder<void> {
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
+    // 上层路由的 secondaryAnimation 也会触发这里。保持 Transform 节点，
+    // 全开时跳过卡片插值和尺寸除法，避免换父节点导致播放器重新挂载。
+    if (animation.isCompleted) {
+      return Transform.translate(offset: Offset.zero, child: child);
+    }
     final size = MediaQuery.sizeOf(context);
     final rect = playerBounds(size, origin, 1 - backProgress);
     return Transform(
@@ -83,8 +88,13 @@ class DiziRoute<T> extends PageRouteBuilder<T> {
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation) {
-    final width = MediaQuery.sizeOf(context).width;
     final page = super.buildPage(context, animation, secondaryAnimation);
+    // 窗口尺寸与主题只影响滑动外壳，不让它们使路由的页面缓存失效。
+    return Builder(builder: (context) => _slide(context, animation, page));
+  }
+
+  Widget _slide(BuildContext context, Animation<double> animation, Widget page) {
+    final width = MediaQuery.sizeOf(context).width;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) {

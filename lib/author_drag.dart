@@ -277,7 +277,10 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
           // 轻微压暗下层播放页，进度越大越暗
           Positioned.fill(
             child: IgnorePointer(
-              child: ColoredBox(color: Colors.black.withValues(alpha: 0.25 * p)),
+              // 作者页 Scaffold 完全覆盖舞台后不再绘制整屏遮罩。
+              child: p == 1
+                  ? null
+                  : ColoredBox(color: Colors.black.withValues(alpha: 0.25 * p)),
             ),
           ),
           Transform.translate(
@@ -293,7 +296,8 @@ class _AuthorDragHostState extends State<_AuthorDragHost> {
           ),
         ]);
       },
-      child: widget.child,
+      // 预览尚未入栈，没有 ModalRoute 的页面绘制边界。
+      child: widget.preview ? RepaintBoundary(child: widget.child) : widget.child,
     );
     if (widget.preview) return surface;
     return PopScope(
