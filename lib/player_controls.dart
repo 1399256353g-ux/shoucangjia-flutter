@@ -972,6 +972,12 @@ class _BubblePosition extends SingleChildLayoutDelegate {
   const _BubblePosition(this.x);
   final double x;
 
+  // 气泡按自身内容宽度收缩，再按 x 居中；不能继承外层 Positioned 的紧宽度，
+  // 否则整条轨道都会变成气泡底色。
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
   @override
   Size getSize(BoxConstraints constraints) => Size(constraints.maxWidth, 0);
 

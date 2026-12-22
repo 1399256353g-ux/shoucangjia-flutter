@@ -11,7 +11,6 @@ void main() {
     var active = false;
     await t.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
       builder: (_, refresh) => Stack(children: [
-        if (!active) const SizedBox(),
         Positioned(
           key: const ValueKey('player-taskbar'),
           bottom: 0, left: 0, right: 0, height: 56,
