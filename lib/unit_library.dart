@@ -124,6 +124,7 @@ class UnitLibrary {
   });
 
   String get id => node.id;
+  String get badgeId => LibraryBadge.scopedId(node.serverId, id);
   String get name => node.name;
   String get rel => node.rel;
 
@@ -743,13 +744,15 @@ List<UnitLibrary> flattenUnits(UnitLibrary root) {
 /// 基础库所属的单元库节点；没有归属时返回 null。
 ///
 /// 作者来源词条＝作者所属基础库的单元库名/配色，用它反查。
-UnitLibrary? unitForBasic(UnitLibrary root, String basicId) {
+UnitLibrary? unitForBasic(UnitLibrary root, String basicId,
+    {String serverId = ''}) {
   if (basicId.isEmpty) return null;
   UnitLibrary? hit;
   void walk(UnitLibrary u) {
     if (hit != null) return;
     for (final b in u.basics) {
-      if (b.id == basicId) {
+      if (b.id == basicId &&
+          (serverId.isEmpty || (b.serverId.isEmpty ? u.node.serverId : b.serverId) == serverId)) {
         hit = u;
         return;
       }
@@ -767,10 +770,12 @@ UnitLibrary? unitForBasic(UnitLibrary root, String basicId) {
 ///
 /// 单连接/旧形态下根的直接子节点就是单元库本身，没有媒体库这一层；
 /// 那种形态返回 null，调用方不贴媒体库词条（不编一个假的一级）。
-UnitLibrary? mediaRootForBasic(UnitLibrary root, String basicId) {
+UnitLibrary? mediaRootForBasic(UnitLibrary root, String basicId,
+    {String serverId = ''}) {
   if (basicId.isEmpty) return null;
   for (final c in root.children) {
     if (!c.isMediaRoot) continue;
+    if (serverId.isNotEmpty && serverId != c.node.serverId) continue;
     if (unitForBasic(c, basicId) != null) return c;
   }
   return null;
@@ -903,6 +908,14 @@ class UnitBadgeRegistry {
   static Map<String, String> get topOf => LibraryBadge.topOfUnit;
 
   // 首页提交整棵树，单连接元数据只替换自己的分支。
+  static final mediaNames = <String, String>{};
+
+  static String mediaForUnit(String id) {
+    final top = lookupByLibId(topOf, id);
+    if (top == null) return '';
+    return mediaNames.containsKey('secret') ? 'secret' : top;
+  }
+
   static final _branches = <String, UnitLibrary>{};
 
   static void setFrom(UnitLibrary root, {bool partial = false}) {
@@ -942,8 +955,32 @@ class UnitBadgeRegistry {
     LibraryBadge.parentOfUnit
       ..clear()
       ..addAll(parentOfUnitIds(root));
+    mediaNames.clear();
+    void register(UnitLibrary u, String parent, String media) {
+      final key = LibraryBadge.scopedId(
+          media.substring(kMediaRootIdPrefix.length), u.id);
+      for (final b in u.basics) {
+        final basic = LibraryBadge.scopedId(nodeKeyServerId(key), b.id);
+        keys[basic] = key;
+        labels[basic] = u.name;
+      }
+      if (key.contains(kNodeKeySep)) {
+        LibraryBadge.parentOfUnit[key] = parent;
+        LibraryBadge.topOfUnit[key] = media;
+      }
+      for (final child in u.children) {
+        register(child, key, media);
+      }
+    }
+    for (final media in root.children.where((u) => u.isMediaRoot)) {
+      mediaNames[media.id] = media.name;
+      for (final child in media.children) {
+        register(child, media.id, media.id);
+      }
+    }
     // In a single connection the tree itself owns the media color.
     if (root.id == 'secret' && !root.children.any((u) => u.isMediaRoot)) {
+      mediaNames[root.id] = root.name;
       for (final child in root.children) {
         for (final id in idFormsOf(child.id)) {
           LibraryBadge.parentOfUnit[id] = root.id;

@@ -1655,7 +1655,7 @@ class _UnitLibraryPageState extends State<UnitLibraryPage> {
                     coverUrlOf: coverOf,
                     headers: headersOf?.call(sorted[i].id) ?? const {},
                     unitLabel: libEntryTitle(unit.id, unit.name),
-                    unitKey: unit.id,
+                    unitKey: unit.badgeId,
                     starred: liveStars.contains(basicStarKey(sorted[i].id,
                         serverId: sorted[i].serverId)),
                     onToggleStar: widget.onToggleBasicStar == null
@@ -1784,24 +1784,17 @@ class _BasicLibCardState extends State<BasicLibCard> {
   }
 
   Widget _badge() {
-    // 位置词条只由「单元库」生成：取所属单元库名称与配色，不再用基础库自身。
-    // K17：有单元库就用单元库词条；没有则回退到「库名」灰色词条。
-    //
-    // P1：末梢基础库词条颜色优先级＝本库自定义 → 上级单元库自定义 →
-    // 顶级单元库继承 → 自动配色；层级外观固定为 basic（形状/尺寸与上层一致，
-    // 只改边框/底纹）。
-    final hasUnit = widget.unitLabel.isNotEmpty;
-    final unitId = widget.unitKey.isEmpty ? widget.unitLabel : widget.unitKey;
+    final unitId = LibraryBadge.scopedId(widget.basic.serverId,
+        widget.unitKey.isEmpty ? widget.unitLabel : widget.unitKey);
     // 后缀与颜色走同一个分发链：本库设过用本库，否则向上逐级到单元库/媒体库。
     // 此前只在有单元库时拼后缀，且拼的是**单元库**的后缀：基础库自己设的
     // 后缀在这张卡上永远不出现（作者卡那排基础库词条却会出现）——同为
     // 「基础库词条」，两张卡的后缀来源不同。
     final emoji = LibraryBadge.basicEmojiFor(widget.basic.id, unitId);
-    final text = BasicLibCard.badgeText(hasUnit ? unitId : widget.basic.id,
-        hasUnit ? widget.unitLabel : widget.basic.name);
+    final text = BasicLibCard.badgeText(widget.basic.id, widget.basic.name);
     final color = colorFromArgb(LibraryBadge.basicColorFor(widget.basic.id, unitId,
         order: UnitBadgeRegistry.order));
-    return LibBadgeChip(
+    final basic = LibBadgeChip(
       // 截断走 text_clip：按 UTF-16 单元数切会切开 emoji 代理对，
       // 词条本身带库 emoji 后缀（`emoji`），切点正好落在 emoji 上时
       // 卡片上就是一个替换方块。
@@ -1815,6 +1808,33 @@ class _BasicLibCardState extends State<BasicLibCard> {
       emoji: emoji.isEmpty ? '' : emoji,
       kind: LibEntryKind.basic,
     );
+    final media = UnitBadgeRegistry.mediaForUnit(unitId);
+    final name = UnitBadgeRegistry.mediaNames[media];
+    final showUnit = widget.unitLabel.isNotEmpty && unitId != media;
+    if (name == null && !showUnit) return basic;
+    final order = List.of(UnitBadgeRegistry.order);
+    return Row(children: [
+      if (name != null) ...[
+        Flexible(child: LibBadgeChip(
+          label: libEntryTitle(media, name),
+          color: LibraryBadge.colorForUnit(media, order: order),
+          unitId: media,
+          order: order,
+          kind: LibEntryKind.top,
+        )),
+        const SizedBox(width: 3),
+      ],
+      if (showUnit) ...[
+        Flexible(child: LibBadgeChip(
+          label: widget.unitLabel,
+          color: LibraryBadge.colorForUnit(unitId, order: order),
+          unitId: unitId,
+          order: order,
+        )),
+        const SizedBox(width: 3),
+      ],
+      Flexible(child: basic),
+    ]);
   }
 
   @override
@@ -1854,7 +1874,10 @@ class _BasicLibCardState extends State<BasicLibCard> {
             right: 0,
             bottom: 0,
             child: LibCardInfo(
-              badge: _badge(),
+              badge: ValueListenableBuilder<int>(
+                valueListenable: LibraryBadge.revision,
+                builder: (_, __, ___) => _badge(),
+              ),
               // 0.9.352：同上，基础库卡片标题不允许因名字缺失而空白。
               title: libEntryTitle(basic.id, basic.name),
               unitId: widget.unitKey,
