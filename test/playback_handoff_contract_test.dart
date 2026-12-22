@@ -109,18 +109,18 @@ void main() {
     expect(source, contains('child: LockedStageControls('));
     expect(source, contains('onTap: ui ? hideUiNow : showUi'));
     expect(source, contains('stage-lock'));
-    expect(source, contains('_lockedProgressBar'));
-    expect(source, contains('if (_locked && ui)'));
+    expect(source, isNot(contains('_lockedProgressBar')));
+    expect(source, contains('if (_locked && ui && !broken)'));
     expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
     expect('_scrubStart('.allMatches(source), hasLength(2));
     expect(source, contains('seek: commit && f != null'));
     final stage = source.substring(source.indexOf('Widget _stageGestures('),
         source.indexOf('Future<void> _finishSwipe('));
     expect(stage, isNot(contains('_scrubStart(')));
-    expect(source, contains('height: active ? kScrubActiveHeight : kScrubThinHeight'));
+    expect(source, contains('height: kScrubHitHeight'));
     expect(source, isNot(contains('_scrubThin')));
     expect(source, contains('ignoring: fs && !ui'));
-    expect(source, contains('onPointerCancel: (e) {\n            _finishProgress(commit: false)'));
+    expect(source, contains('onPointerCancel: (_) {\n        _finishProgress(commit: false)'));
     expect(source, contains('onVerticalDragEnd: taskbar'));
     expect(source, contains('await target.seek(position)'));
     expect(source, contains('fs && !ui && !_scrubActive'));

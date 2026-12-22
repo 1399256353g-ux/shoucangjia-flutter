@@ -17476,38 +17476,13 @@ class _PlayerPageState extends State<PlayerPage>
     required List<String> pics,
     required int idx,
   }) {
-    // 锁屏时进度条由底端只读细条承担，原位进度条隐藏。
+    // 锁屏时进度条移到锁屏遮罩上方，原位进度条隐藏。
     if (_locked) return const SizedBox.shrink();
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
       return _picProgressFlush(pics: pics, idx: idx);
     }
     return _scrubOverlay();
-  }
-
-  /// 锁屏状态屏幕底端的只读进度细条（不可交互）。
-  Widget _lockedProgressBar({
-    required bool isV,
-    required List<String> pics,
-    required int idx,
-  }) {
-    Widget bar(double f) => Stack(fit: StackFit.expand, children: [
-          Container(color: Colors.white24),
-          FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: unitFraction(f),
-            child: Container(color: Colors.white),
-          ),
-        ]);
-    return SizedBox(
-      height: kScrubThinHeight,
-      child: isV
-          ? ValueListenableBuilder<double>(
-              valueListenable: _progressVN,
-              builder: (_, f, __) => bar(f),
-            )
-          : bar(pics.isEmpty ? 0 : (idx + 1) / pics.length),
-    );
   }
 
   // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
@@ -17533,8 +17508,15 @@ class _PlayerPageState extends State<PlayerPage>
     bool taskbar = false,
   }) {
     int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
-    return GestureDetector(
+    return Listener(
       key: key,
+      onPointerDown: (_) => _holdControls(),
+      onPointerUp: (_) => _releaseControls(),
+      onPointerCancel: (_) {
+        _finishProgress(commit: false);
+        _releaseControls();
+      },
+      child: GestureDetector(
       behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
       dragStartBehavior: DragStartBehavior.down,
       onTapUp: onTapUp,
@@ -17562,6 +17544,7 @@ class _PlayerPageState extends State<PlayerPage>
       onHorizontalDragEnd: (_) => _finishProgress(commit: true),
       onHorizontalDragCancel: () => _finishProgress(commit: false),
       child: child,
+      ),
     );
   }
 
@@ -17607,12 +17590,12 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
+          // 命中带止于信息区下缘，预览和气泡的绘制空间始终留给舞台。
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            height: active ? kScrubActiveHeight : kScrubThinHeight,
+            height: kScrubHitHeight,
             child: MouseRegion(
               // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
               onEnter: (_) {
@@ -17638,6 +17621,7 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned(
       left: 0,
       right: 0,
+      key: const ValueKey('video-progress'),
       // 未锁屏时全屏进度条保持在任务栏上方（原来位置）；只有锁屏才贴屏幕底端。
       bottom: fs && !_locked
           ? _liveTaskbarHeight(MediaQuery.paddingOf(context))
@@ -17910,7 +17894,7 @@ class _PlayerPageState extends State<PlayerPage>
     // T：进度层贴在本页舞台底边（PageView 子页 Stack 内）；作者/标题信息行
     // 在进度层上方避让，避免压住进度条。
     final chapterCount = workChapterCount(w);
-    const infoBottomInPage = 16.0;
+    const infoBottomInPage = kScrubHitHeight;
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
     _neighborPages.removeWhere((k, _) => k.index < cur - 2 || k.index > cur + 2);
@@ -18011,7 +17995,6 @@ class _PlayerPageState extends State<PlayerPage>
                 _releaseControls();
           },
           onPointerCancel: (e) {
-            _finishProgress(commit: false);
             _lpTracker.cancel();
             _lpTimer?.cancel();
             _stagePointers.remove(e.pointer);
@@ -18425,10 +18408,11 @@ class _PlayerPageState extends State<PlayerPage>
                     ),
                   ),
                 ),
-              // T：任务栏只放自身控件并固定屏幕最底；移动端全屏时隐藏，
-              // 舞台铺满（进度条仍在页内舞台底部随页滑动）。
+                ],
+              // 拖动时保留任务栏识别器和布局。
               if (!broken && !hideTaskbar)
                 Positioned(
+                  key: const ValueKey('player-taskbar'),
                   left: 0,
                   right: 0,
                   // A：实底任务栏贴屏幕底；视频舞台已按其高度内缩。
@@ -18438,7 +18422,7 @@ class _PlayerPageState extends State<PlayerPage>
                     child: IgnorePointer(
                       ignoring: fs && !ui,
                       child: AnimatedOpacity(
-                        opacity: chromeOpacity,
+                        opacity: _draggingProgress ? 0 : chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
                         curve: Curves.easeOut,
                         child: _progressDrag(
@@ -18447,7 +18431,7 @@ class _PlayerPageState extends State<PlayerPage>
                           taskbar: true,
                           pictures: isV ? 0 : pics.length,
                           child: IgnorePointer(
-                            ignoring: !ui,
+                            ignoring: !ui || _draggingProgress,
                             child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
@@ -18551,7 +18535,6 @@ class _PlayerPageState extends State<PlayerPage>
               // 自带手势域，不与 PageView 竖向翻页抢手势。
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
-                ],
             ]),
           ),
               ),
@@ -18579,16 +18562,11 @@ class _PlayerPageState extends State<PlayerPage>
                     onPressed: _toggleScreenLock,
                   ),
                 ),
-              // 锁屏时屏幕最底端的细进度条：只读展示进度，不可交互；随 ui 显隐。
-              if (_locked && ui)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: IgnorePointer(
-                    child: _lockedProgressBar(isV: isV, pics: pics, idx: idx),
-                  ),
-                ),
+              if (_locked && ui && !broken)
+                if (isV)
+                  _scrubOverlay()
+                else if (pics.length > 1)
+                  _picProgressFlush(pics: pics, idx: idx),
             ]),
         ),
       ),
