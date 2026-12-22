@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'author_grade.dart';
 import 'prefs_json.dart';
 import 'level_names.dart';
+import 'lib_id.dart';
 import 'library_badge.dart' show LibEntryKind;
 import 'http_json.dart';
 import 'json_num.dart';
@@ -163,9 +164,9 @@ class AuthorFilterState {
         tops.isNotEmpty) {
       final byBasic = basicId.isNotEmpty && basics.contains(basicId);
       final byBig = bigId.isNotEmpty && bigs.contains(bigId);
-      final byUnit = unitId.isNotEmpty && units.contains(unitId);
+      final byUnit = units.isNotEmpty && idFormsOf(unitId).any(units.contains);
       // P3：顶级节点是单元库的祖先，选中它即收敛整棵子树。
-      final byTop = topId.isNotEmpty && tops.contains(topId);
+      final byTop = tops.isNotEmpty && idFormsOf(topId).any(tops.contains);
       // 库维度内取并集：基础库 / 旧分组 / 单元库 / 媒体库任一命中即可。
       if (!byBasic && !byBig && !byUnit && !byTop) return false;
     }

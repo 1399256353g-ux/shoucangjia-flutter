@@ -18640,6 +18640,8 @@ class _RecommendPageState extends State<RecommendPage> {
   // A2：无限续播状态。失败静默；空结果/连续重复则停止继续请求。
   Future<void>? _fill;
   Future<void>? _metadata;
+  // 基础库 id 不一定是绑定表中的注册库 id。按元数据来源路由筛选请求。
+  final _registeredByBasic = <String, Set<String>>{};
   bool _moreExhausted = false;
   int _moreSeq = 0;
   final Set<int> _usedSeeds = {};
@@ -18709,8 +18711,9 @@ class _RecommendPageState extends State<RecommendPage> {
       ..add(seed);
     try {
       final metadata = _ensureMetadata();
-      final merged = await _fetchPage(seed, _fetchCount);
       if (_filter.isActive) await metadata;
+      if (!mounted || requestBatch != batch) return;
+      final merged = await _fetchPage(seed, _fetchCount);
       if (!mounted || requestBatch != batch) return;
       setState(() {
         works = mergeRecommendPages(const [], merged);
@@ -18746,7 +18749,9 @@ class _RecommendPageState extends State<RecommendPage> {
 
   Future<List<Map<String, dynamic>>> _fetchPage(int seed, int n) async {
     final routes = <String, String>{
-      for (final id in _filter.basics) cfg.baseFor(id): id,
+      for (final id in _filter.basics)
+        for (final registered in _registeredByBasic[id] ?? {id})
+          cfg.baseFor(registered): registered,
     };
     if (routes.isEmpty) routes[cfg.base] = cfg.lib;
     final pages = await mapConcurrent<String, List<Map<String, dynamic>>>(
@@ -18779,7 +18784,10 @@ class _RecommendPageState extends State<RecommendPage> {
       if (w is! Map) continue;
       final m = Map<String, dynamic>.from(w);
       final bid = '${m['_bid'] ?? ''}'.trim();
-      final lib = workLibOf(m, fallback: bid.isEmpty ? cfg.lib : bid);
+      final registered = _registeredByBasic[bid]
+          ?.where((id) => cfg.baseFor(id) == base).firstOrNull;
+      final lib = workLibOf(m,
+          fallback: registered ?? (bid.isEmpty ? cfg.lib : bid));
       // 避免把其他连接的同号作品交给错误的媒体路由。
       if (cfg.baseFor(lib) != base) continue;
       out.add(withWorkLib(m, lib));
@@ -18883,8 +18891,16 @@ class _RecommendPageState extends State<RecommendPage> {
     ];
     final groups = await mapConcurrent<MetaSource, Map<String, LibMeta>>(
         sources, 4, (source) => _filterMetasFor(source));
+    if (!mounted) return;
+    metas.clear();
+    _registeredByBasic.clear();
     for (var i = 0; i < sources.length; i++) {
       for (final entry in groups[i].entries) {
+        if (cfg.baseFor(entry.key) == sources[i].base) {
+          for (final b in entry.value.basics) {
+            _registeredByBasic.putIfAbsent(b.id, () => <String>{}).add(entry.key);
+          }
+        }
         metas['${sources[i].serverId}|${entry.key}'] = entry.value;
       }
     }
@@ -18979,7 +18995,7 @@ class _RecommendPageState extends State<RecommendPage> {
     }
     return f.matches(
       basicId: basic,
-      bigId: m?.bigIdFor(av) ?? '',
+      bigId: m?.basicById(basic)?.bigId ?? m?.bigIdFor(av) ?? '',
       unitId: unit,
       topId: unit.isEmpty ? '' : (m?.topIdFor(unit) ?? ''),
       grade: grade,
@@ -19365,7 +19381,7 @@ class _SearchPageState extends State<SearchPage> {
     final type = workFilterType(Map<String, dynamic>.from(w));
     // 同上：按作品自身类型过滤，不用作者聚合类型。
     final types = type == 'other' ? const <String>{} : <String>{type};
-    final bid = '${e['_bid'] ?? ''}';
+    final bid = '${e['_bid'] ?? w['_bid'] ?? ''}'.trim();
     final known = bid.isNotEmpty ? meta?.basicById(bid) : null;
     // 归属链只有 `LibMeta.ownershipOf` 一处（与作者页同一条规则）。
     final own = meta?.ownershipOf(bid: bid, libTag: lib, mediaPath: av) ??
