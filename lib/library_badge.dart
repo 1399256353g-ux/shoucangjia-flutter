@@ -367,7 +367,7 @@ class LibraryBadge {
       if (sourceFor(unitId) == BadgeColorSource.autoAssign) {
         return autoColorOf(unitId, order: order);
       }
-      return topColorFor('secret') ?? gray;
+      return colorValueAt(unitId) ?? gray;
     }
     // owner 2026-11-25：按「颜色来源」决定走哪条链，不再写死「先继承顶级」。
     // owner 2026-11-29：判定顺序与来源表一致——**先看本层设没设色**，再看
@@ -1094,7 +1094,7 @@ class LibraryBadge {
     // 媒体库根的色归 [topCustom]（与 [colorValueAt] 同一归属），其余写 [custom]；
     // 两张表都清一次，切来源时不留残留（[removeByLibId] 是空操作安全的）。
     final root = mediaRootKeyOf(libId);
-    removeByLibId(topCustom, libId);
+    final removedLegacy = removeByLibId(topCustom, libId) > 0;
     if (root.isNotEmpty && root != libId) removeByLibId(topCustom, root);
     if (argb != null) {
       if (root.isNotEmpty) {
@@ -1105,7 +1105,7 @@ class LibraryBadge {
     }
     _bump();
     await save();
-    if (root.isNotEmpty) await saveTop();
+    if (root.isNotEmpty || removedLegacy) await saveTop();
   }
 
   static Future<void> saveEmoji() =>

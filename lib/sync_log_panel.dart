@@ -452,7 +452,7 @@ class SyncLogPanelState extends State<SyncLogPanel> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
                   child: Text(
-                    r.hasFail ? '本轮失败 $r.fail 条（无逐条明细）' : '本轮无逐条明细',
+                    r.hasFail ? '本轮失败 ${r.fail} 条（无逐条明细）' : '本轮无逐条明细',
                     style: withTabularNumerals(
                         TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
                   ),

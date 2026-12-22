@@ -18,7 +18,12 @@ void main() {
     expect(source, contains('bool? _portraitVideo;'));
     expect(source, isNot(contains('bool _portraitVideo = false;')));
     expect(source, contains('DeviceOrientation.values'));
-    expect(source, contains('seekBandHeight'));
+    final open = source.substring(source.indexOf('Future<void> open(int i,'),
+        source.indexOf('Future<void> _refreshDrop', source.indexOf('Future<void> open(int i,')));
+    expect(open.indexOf('_requestedOrientation = null;'),
+        inInclusiveRange(0, open.indexOf('_syncPortraitVideo(') - 1));
+    expect(source, contains('if (w[\'t\'] == \'v\') _syncPortraitVideo(a);'));
+    expect(source, isNot(contains('seekBandHeight')));
     expect(source, contains('taskbar-seek-area'));
   });
 
@@ -94,9 +99,11 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('底部双轴拖动优先，全屏横拖共用一次提交', () {
-    expect(source, contains('onHorizontalDragCancel: () =>\n                                      _scrubEnd(commit: false)'));
-    expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
+  test('只有任务栏与进度条可以横拖，取消不提交', () {
+    expect(source, isNot(contains('video-seek-band')));
+    expect(source, isNot(contains('_stageSeeking')));
+    expect(source, contains('onHorizontalDragCancel: () => finish(false)'));
+    expect(source, contains('pictures: isV ? 0 : pics.length'));
     expect(source, contains('onHorizontalDragStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
     expect(source, contains('child: LockedStageControls('));
@@ -105,9 +112,15 @@ void main() {
     expect(source, contains('_lockedProgressBar'));
     expect(source, contains('if (_locked && ui)'));
     expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
-    expect('_scrubStart('.allMatches(source), hasLength(4));
-    expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
+    expect('_scrubStart('.allMatches(source), hasLength(2));
     expect(source, contains('seek: commit && f != null'));
+    final stage = source.substring(source.indexOf('Widget _stageGestures('),
+        source.indexOf('Future<void> _finishSwipe('));
+    expect(stage, isNot(contains('_scrubStart(')));
+    expect(source, contains('height: active ? kScrubActiveHeight : kScrubThinHeight'));
+    expect(source, contains('if (persistent || _scrubThin || active)'));
+    expect(source, contains('onVerticalDragEnd: taskbar'));
+    expect(source, contains('await target.seek(position)'));
     expect(source, contains('fs && !ui && !_scrubActive'));
     expect(source, contains('dragging: _draggingProgress'));
     expect(source, contains('canPop: !_locked && !fs'));

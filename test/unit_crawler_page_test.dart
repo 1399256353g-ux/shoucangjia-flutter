@@ -31,13 +31,57 @@ Map<String, dynamic> state({List<Map<String, dynamic>> scripts = const []}) => {
 Widget host(http.Client client) => MaterialApp(
       home: UnitCrawlerPage(
         unit: unit(),
-        base: 'http://nas:8090',
+        base: 'http://192.168.2.4:8091',
         headers: const {'Authorization': 'Basic x'},
         client: client,
       ),
     );
 
 void main() {
+  testWidgets('重复脚本只显示一项，重置失败保留表单，成功清空备注并保持滚动', (t) async {
+    var posts = 0;
+    var logs = 0;
+    final client = MockClient((req) async {
+      if (req.url.path == '/api/sync/logs') {
+        logs++;
+        return http.Response(jsonEncode({'ok': true, 'runs': []}), 200);
+      }
+      if (req.method == 'POST') {
+        posts++;
+        final body = jsonDecode(req.body) as Map;
+        expect(body['note'], '');
+        expect(body['enabled'], isFalse);
+        return http.Response(jsonEncode({'ok': posts > 1}), posts == 1 ? 500 : 200);
+      }
+      final data = state(scripts: [
+        {'name': 'sync.sh', 'size': 1},
+        {'name': 'sync.sh', 'size': 2},
+      ]);
+      (data['crawler'] as Map)['note'] = '1';
+      return http.Response(jsonEncode(data), 200);
+    });
+    await t.pumpWidget(host(client));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final reset = find.byKey(const ValueKey('unit-crawler-reset-defaults'));
+    await t.ensureVisible(reset);
+    await t.pumpAndSettle();
+    await t.tap(reset);
+    await t.pumpAndSettle();
+    expect(find.text('已恢复默认同步设置'), findsNothing);
+    expect(t.widget<EditableText>(find.byType(EditableText)).controller.text, '1');
+    ScaffoldMessenger.of(t.element(reset)).removeCurrentSnackBar();
+    await t.pumpAndSettle();
+    await t.tap(reset);
+    await t.pumpAndSettle();
+    expect(posts, 2);
+    expect(logs, 1);
+    expect(t.widget<EditableText>(find.byType(EditableText)).controller.text, isEmpty);
+    final scroll = t.widget<SingleChildScrollView>(
+        find.byKey(const PageStorageKey('unit-crawler-scroll')));
+    expect(scroll.controller!.offset, greaterThan(0));
+  });
+
   testWidgets('无脚本时同步设置置灰并说明不支持（不再出现内部代号）', (t) async {
     final client = MockClient((req) async {
       if (req.url.path == '/api/settings') {

@@ -5,6 +5,14 @@ import 'package:shoucangjia/work_forms.dart';
 
 void main() {
   group('AuthorFilterState', () {
+    test('目录树与旧索引的节点前缀等价，同名末级目录仍分开', () {
+      final f = AuthorFilterState(units: {'node:1/3'});
+      bool matches(String unit) => f.matches(
+          basicId: '', bigId: '', unitId: unit, grade: '', workTypes: const {});
+      expect(matches('1/3'), isTrue);
+      expect(matches('2/3'), isFalse);
+    });
+
     test('empty filter matches everything', () {
       final f = AuthorFilterState();
       expect(f.isActive, isFalse);

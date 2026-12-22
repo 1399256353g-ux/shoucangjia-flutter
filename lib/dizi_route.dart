@@ -59,8 +59,8 @@ class DiziRoute<T> extends PageRouteBuilder<T> {
   DiziRoute({required WidgetBuilder builder, super.settings})
       : super(
           allowSnapshotting: false,
-          transitionDuration: const Duration(milliseconds: 180),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
+          transitionDuration: const Duration(milliseconds: 150),
+          reverseTransitionDuration: const Duration(milliseconds: 120),
           pageBuilder: (context, _, __) => builder(context),
         );
 

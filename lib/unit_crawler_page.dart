@@ -66,7 +66,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
   /// 页面自己的滚动控制器：与系统共享的 PrimaryScrollController 解绑，
   /// 滚动位置只由本页维护。
   final ScrollController _scroll = ScrollController();
-  bool _stickBottom = false;
+  int _formRevision = 0;
 
   bool loading = true;
   bool saving = false;
@@ -115,60 +115,13 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
     super.dispose();
   }
 
-  bool _onScrollNotification(ScrollNotification n) {
-    final m = n.metrics;
-    if (m.axis == Axis.vertical) {
-      _stickBottom = m.pixels >= m.maxScrollExtent - 8;
-    }
-    return false;
-  }
-
-  bool _onMetricsNotification(ScrollMetricsNotification n) {
-    if (_stickBottom) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients) return;
-        final p = _scroll.position;
-        if (p.hasContentDimensions && p.pixels < p.maxScrollExtent) {
-          p.jumpTo(p.maxScrollExtent);
-        }
-      });
-    }
-    return false;
-  }
-
-  Widget _scrollWrap(Widget child) =>
-      NotificationListener<ScrollMetricsNotification>(
-        onNotification: _onMetricsNotification,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScrollNotification,
-          child: child,
-        ),
-      );
-
-  /// 同步设置「恢复默认设置」：重置开关/间隔/冷却/备注，保留一个真实可运行的
-  /// 脚本（默认 sync.sh 不存在时不要凭空变成一个不能保存的脚本）。
   Future<void> _restoreDefaults() async {
-    if (!hasScript) return;
-    const base = UnitCrawlerConfig();
-    var script = base.script;
-    if (!runnableScripts.any((s) => s.name == script)) {
-      if (runnableScripts.any((s) => s.name == config.script)) {
-        script = config.script;
-      } else if (runnableScripts.isNotEmpty) {
-        script = runnableScripts.first.name;
-      }
-    }
-    setState(() => config = UnitCrawlerConfig(
-          enabled: base.enabled,
-          quickCheck: base.quickCheck,
-          quickMin: base.quickMin,
-          fullMin: base.fullMin,
-          cooldownMin: base.cooldownMin,
-          note: base.note,
-          script: script,
-        ));
-    await save();
-    if (mounted) showToast(this, '已恢复默认同步设置');
+    const defaults = UnitCrawlerConfig();
+    final names = runnableScripts.map((s) => s.name).toSet();
+    final script = names.contains(defaults.script)
+        ? defaults.script
+        : names.contains(config.script) ? config.script : names.first;
+    await save(defaults.copyWith(script: script));
   }
 
   Future<void> load() async {
@@ -186,6 +139,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
       throwIfApiFailed(r.statusCode, j);
       if (!mounted) return;
       setState(() {
+        _formRevision++;
         path = '${j['path'] ?? ''}';
         config = UnitCrawlerConfig.fromJson(mapOrNull(j['crawler']));
         scripts = UnitCrawlerScript.listFrom(j['scripts']);
@@ -211,8 +165,8 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
     }
   }
 
-  Future<void> save() async {
-    if (!hasScript) return;
+  Future<void> save([UnitCrawlerConfig? reset]) async {
+    final submitted = reset ?? config;
     setState(() => saving = true);
     try {
       final r = await _client
@@ -221,16 +175,20 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                 ...widget.headers,
                 'Content-Type': 'application/json',
               },
-              body: jsonEncode(config.toJson()))
+              body: jsonEncode(submitted.toJson()))
           .timeout(kTimeoutWrite);
       final j = jsonMapOf(r);
       throwIfApiFailed(r.statusCode, j);
       if (!mounted) return;
       setState(() {
-        config = UnitCrawlerConfig.fromJson(mapOrNull(j['crawler']));
-        scripts = UnitCrawlerScript.listFrom(j['scripts']);
+        final data = mapOrNull(j['crawler']);
+        config = data == null ? submitted : UnitCrawlerConfig.fromJson(data);
+        if (j['scripts'] is List) {
+          scripts = UnitCrawlerScript.listFrom(j['scripts']);
+        }
+        _formRevision++;
       });
-      showToast(this, '单元库爬虫配置已保存');
+      showToast(this, reset == null ? '单元库爬虫配置已保存' : '已恢复默认同步设置');
     } catch (e) {
       if (mounted) {
         failureToast(this, '保存', errorText(e));
@@ -279,12 +237,14 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
           ? _errorView()
           : loading
               ? const LoadingView()
-              : _scrollWrap(ListView(
+              : SingleChildScrollView(
                   key: const PageStorageKey('unit-crawler-scroll'),
                   controller: _scroll,
                   primary: false,
                   padding: const EdgeInsets.all(16),
-                  children: [
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     if (warn != null) _warnBanner(),
                     // 标题已经写明是哪个单元库，这里只留一行「这个库在磁盘
                     // 上的绝对路径」。此前还有一行 `单元库：<相对路径>`，与
@@ -340,7 +300,6 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                     // 单元库，入口也只放在这里，不再在总设置页出现一份。
                     if (widget.onOpenDeletedMonitor != null)
                       _deletedMonitorTile(),
-                    const Divider(height: 28),
                     const Divider(height: 28),
                     SwitchListTile(
                       key: const ValueKey('unit-crawler-quick'),
@@ -422,6 +381,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                         style: withTabularNumerals(
                             const TextStyle(fontSize: 11, color: Colors.grey))),
                     TextFormField(
+                      key: ValueKey(_formRevision),
                       initialValue: config.note,
                       enabled: hasScript,
                       decoration: const InputDecoration(labelText: '备注'),
@@ -430,7 +390,10 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                           config = config.copyWith(note: clipNote(v)),
                     ),
                     const Divider(height: 28),
-                    _scriptPicker(),
+                    KeyedSubtree(
+                      key: ValueKey('scripts-$_formRevision'),
+                      child: _scriptPicker(),
+                    ),
                     const SizedBox(height: 18),
                     FilledButton.icon(
                       key: const ValueKey('unit-crawler-run'),
@@ -448,7 +411,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         key: const ValueKey('unit-crawler-reset-defaults'),
-                        onPressed: (hasScript && !saving)
+                        onPressed: (runnableScripts.isNotEmpty && !saving && !running)
                             ? _restoreDefaults
                             : null,
                         icon: const Icon(Icons.restart_alt, size: 18),
@@ -538,7 +501,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
   }
 
   Widget _scriptPicker() {
-    final list = runnableScripts;
+    final list = {for (final s in runnableScripts) s.name: s}.values;
     final current =
         list.any((s) => s.name == config.script) ? config.script : null;
     return Column(
@@ -552,6 +515,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
         else
           DropdownButtonFormField<String>(
             key: const ValueKey('unit-crawler-script'),
+            isExpanded: true,
             initialValue: current,
             decoration: const InputDecoration(labelText: '选择要运行的脚本'),
             items: [

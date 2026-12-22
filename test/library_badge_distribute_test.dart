@@ -102,6 +102,33 @@ void main() {
         isNot(0xFF00AA55));
   });
 
+  test('单个连接刷新保留另一连接的分发链，整树刷新移除失效连接', () {
+    UnitLibrary tree(String id) => UnitLibrary(
+      node: const LibNode(id: 'secret', rel: '', name: '0'),
+      basics: const [],
+      children: [
+        UnitLibrary(
+          node: LibNode(id: mediaRootId(id), rel: '', name: id),
+          basics: const [],
+          children: [
+            UnitLibrary(
+              node: LibNode(id: id, rel: id, name: id),
+              basics: const [],
+              children: const [],
+            ),
+          ],
+        ),
+      ],
+    );
+    UnitBadgeRegistry.setFrom(tree('1'));
+    LibraryBadge.topCustom[mediaRootId('1')] = 0xff982344;
+    UnitBadgeRegistry.setFrom(tree('2'), partial: true);
+    expect(LibraryBadge.basicColorFor('3', '1'), 0xff982344);
+    expect(LibraryBadge.parentOfUnit['2'], mediaRootId('2'));
+    UnitBadgeRegistry.setFrom(tree('2'));
+    expect(LibraryBadge.parentOfUnit.containsKey('1'), isFalse);
+  });
+
   test('注册表 setFrom 刷新 topOf / parentOf，两者同源且无第三份表', () {
     final root = _tree();
     UnitBadgeRegistry.setFrom(root);

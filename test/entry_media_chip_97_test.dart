@@ -150,8 +150,8 @@ void main() {
     });
   });
 
-  group('3b. 单连接旧形态不贴媒体库词条（不编造一级）', () {
-    test('树里没有媒体库层时 mediaIdFor 返回空串', () {
+  group('3b. 单连接旧形态树根即媒体库，仍贴媒体库词条', () {
+    test('单连接使用自己的树根，不借用别的连接', () {
       // 单连接：root 的直接子节点就是单元库自己，没有 media: 这一层。
       final tree = buildUnitTree(
         nodes: const [LibNode(id: 'U1', rel: 'U1', name: 'U1')],
@@ -168,10 +168,11 @@ void main() {
         basicToUnit: unitOfBasics(tree),
         topName: 'ROOT',
       );
-      expect(meta.mediaIdFor('U1'), '');
+      expect(meta.mediaIdFor('U1'), tree.id);
+      expect(meta.mediaIdFor('U2'), '');
     });
 
-    testWidgets('只有一个单元库词条时不出现重复的一级', (t) async {
+    testWidgets('只有一个单元库时仍显示媒体库+单元库两级', (t) async {
       final tree = buildUnitTree(
         nodes: const [LibNode(id: 'U1', rel: 'U1', name: 'U1')],
         basics: [b('bx', 'U1/x')],
@@ -194,7 +195,7 @@ void main() {
           .whereType<String>()
           .where((s) => !RegExp(r'^\d+$').hasMatch(s))
           .toList();
-      expect(texts, <String>['U1']);
+      expect(texts, <String>['ROOT', 'U1']);
     });
   });
 
