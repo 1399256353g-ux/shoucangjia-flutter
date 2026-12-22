@@ -12321,7 +12321,9 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   void _returnFromRoute(bool resume) {
-    if (!mounted || !resume) return;
+    if (!mounted) return;
+    _restoreOrientation();
+    if (!resume) return;
     _userPaused = false;
     _stallAttempts = 0;
     if (_appForeground) {
@@ -12415,7 +12417,7 @@ class _PlayerPageState extends State<PlayerPage>
   /// 记住播放器比例；与已有值相差 <2% 时不覆盖，避免来回抖动。
   void _rememberPlayerAspect(dynamic w, double a) {
     if (a <= 0 || !a.isFinite) return;
-    _syncPortraitVideo(a);
+    if (w['t'] == 'v') _syncPortraitVideo(a);
     final key = _workKeyFor(w);
     final old = _playerAspectByWork[key];
     if (old != null && old > 0 && (old - a).abs() / old < 0.02) return;
@@ -12810,7 +12812,10 @@ class _PlayerPageState extends State<PlayerPage>
         ? basic : source;
   }
 
-  String avatarFor(Map w) => authorAvatarPathFor(authorNameOf(w));
+  String avatarFor(Map w) => authorAvatarPathFor(
+        authorNameOf(w),
+        workAv: scopedAvatarPath('${w['av'] ?? ''}', _libFor(w)),
+      );
 
   String _portraitKey = '';
   late Future<void> _portrait;
@@ -13387,6 +13392,7 @@ class _PlayerPageState extends State<PlayerPage>
       _appForeground = true;
       _stallAttempts = 0;
       PauseTrace.mark('lifecycle:resumed');
+      _restoreOrientation();
       if (_slots.isEmpty) {
         _slots.add(_PlaybackSlot('a', mode: _decodeMode));
         _slotActive = 0;
@@ -14025,8 +14031,9 @@ class _PlayerPageState extends State<PlayerPage>
     final switching = i != cur;
     _stallTimer?.cancel();
     _blackGuard?.cancel();
-    if (switching) _resetOverlaysOnSwitch();
     if (switching) {
+      _resetOverlaysOnSwitch();
+      _requestedOrientation = null;
       _stallAttempts = 0;
       _videoAspect = null;
     }
@@ -15104,6 +15111,7 @@ class _PlayerPageState extends State<PlayerPage>
     required bool video,
     required int index,
     required int count,
+    required double width,
   }) =>
       GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
@@ -15295,7 +15303,19 @@ class _PlayerPageState extends State<PlayerPage>
     if (mounted) showUi();
   }
 
-  // A manual orientation request owns the policy until the page closes.
+  // 系统方向是进程级状态。上层播放页退出或恢复前台时重新声明当前作品策略。
+  void _restoreOrientation() {
+    if (!_mobileStageTap || ModalRoute.of(context)?.isCurrent == false) return;
+    final manual = _requestedOrientation;
+    if (manual != null) {
+      unawaited(_requestOrientation(manual));
+    } else {
+      final w = _workAt(cur);
+      _portraitVideo = null;
+      _syncPortraitVideo(w['t'] == 'v' ? _videoAspectFor(w) : null);
+    }
+  }
+
   void _syncPortraitVideo(double? aspect) {
     if (!_mobileStageTap || _requestedOrientation != null) return;
     final portrait = aspect != null && aspect > 0 && aspect < 1;
@@ -15307,16 +15327,14 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   Future<void> _requestOrientation(ScreenMode target) async {
+    _portraitVideo = null;
     _requestedOrientation = target;
     try {
       await SystemChrome.setPreferredOrientations(orientationsFor(target));
     } on PlatformException {
+      if (!mounted || _requestedOrientation != target) return;
       _requestedOrientation = null;
-      // 请求失败也不能放开全部方向：移动端回到竖屏锁定，避免退出后乱转。
-      await SystemChrome.setPreferredOrientations(
-          Platform.isAndroid || Platform.isIOS
-              ? orientationsFor(ScreenMode.portrait)
-              : DeviceOrientation.values);
+      _restoreOrientation();
     }
   }
 
@@ -18010,6 +18028,7 @@ class _PlayerPageState extends State<PlayerPage>
                     video: isV,
                     index: idx,
                     count: pics.length,
+                    width: viewSize.width,
                     child: PageView.builder(
                     controller: pc,
                     pageSnapping: false,
