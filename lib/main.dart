@@ -8381,6 +8381,7 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
 
   /// 是否成功读到过至少一次配置：决定失败时是错误页还是横幅。
   bool _hasLoaded = false;
+  int _formRevision = 0;
   bool enabled = false;
   String schedule = '04:10';
   int intervalMin = 0;
@@ -8426,6 +8427,7 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
         schedule = '${c['schedule'] ?? '04:10'}';
         intervalMin = intOf(c['intervalMin']);
         note = '${c['note'] ?? ''}';
+        _formRevision++;
         scripts = UnitCrawlerScript.listFrom(j['scripts']);
         _hasLoaded = true;
         loading = false;
@@ -8484,14 +8486,14 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
               '${libraryDisplayName('${widget.lib['id']}', '${widget.lib['name']}')}'),
           actions: [
         TextButton(
-            onPressed: saving ? null : save,
+            onPressed: saving || !_hasLoaded ? null : save,
             child: Text(saving ? '保存中…' : '保存')),
       ]),
       body: err != null && !_hasLoaded
           ? LoadErrorView.loadFailed(err!, onRetry: load)
           : loading && !_hasLoaded
               ? const LoadingView()
-              : ListView(padding: const EdgeInsets.all(16), children: [
+              : ListView(primary: false, padding: const EdgeInsets.all(16), children: [
                   if (warn != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -8547,12 +8549,24 @@ class _CrawlerConfigPageState extends State<CrawlerConfigPage> {
                       style: withTabularNumerals(
                           const TextStyle(fontSize: 11, color: Colors.grey))),
                   TextFormField(
+                    key: ValueKey(_formRevision),
                     initialValue: note,
                     decoration: const InputDecoration(labelText: '备注'),
                     maxLines: 2,
                     onChanged: (v) => note = v,
                   ),
                   const Divider(height: 28),
+                  TextButton.icon(
+                    onPressed: saving ? null : () => setState(() {
+                      enabled = false;
+                      schedule = '04:10';
+                      intervalMin = 0;
+                      note = '';
+                      _formRevision++;
+                    }),
+                    icon: const Icon(Icons.restart_alt),
+                    label: const Text('恢复默认设置（保存后生效）'),
+                  ),
                   const Text('库根脚本',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),
