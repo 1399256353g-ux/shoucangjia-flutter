@@ -12545,8 +12545,6 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// 拖动索引只通知主图与分段条。
   final ValueNotifier<int?> _picDragVN = ValueNotifier<int?>(null);
-  bool _scrubThin = false;
-  Timer? _scrubThinTimer;
   // H13：简介在任务栏内展开（不再弹独立窗口）
   bool captionOpen = false;
   int pointers = 0;
@@ -15013,7 +15011,6 @@ class _PlayerPageState extends State<PlayerPage>
     // owner 2026-11-21：呼出的进度条要能被单击收回。
     // 进度条本身只认拖动（点按已不 seek），所以单击落到舞台时统一收起。
     if (_scrubActive || _scrubHover) {
-      _scrubThinTimer?.cancel();
       setState(() {
         _scrubActive = false;
         _scrubHover = false;
@@ -15105,7 +15102,6 @@ class _PlayerPageState extends State<PlayerPage>
     // 与进度条同步收起：清掉拖动/悬停状态，避免残留让进度条“粘”在屏幕上
     _scrubActive = false;
     _scrubHover = false;
-    _scrubThinTimer?.cancel();
     hideTimer?.cancel();
     hideTimer = null;
     _hideDeadline.clear();
@@ -16091,7 +16087,6 @@ class _PlayerPageState extends State<PlayerPage>
     _releasePlayerPool();
     pc.dispose();
     focus.dispose();
-    _scrubThinTimer?.cancel();
     _winResizeTimer?.cancel();
     _scrubFracVN.dispose();
     _picDragVN.dispose();
@@ -17487,6 +17482,17 @@ class _PlayerPageState extends State<PlayerPage>
   // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
   double _taskbarDy = 0;
 
+  void _finishProgress({required bool commit}) {
+    if (_scrubActive) return _scrubEnd(commit: commit);
+    final k = _picDragVN.value;
+    if (k == null) return;
+    setState(() {
+      if (commit) _setPicIndex(k);
+      _picDragVN.value = null;
+    });
+    _releaseControls();
+  }
+
   Widget _progressDrag({
     Key? key,
     required double width,
@@ -17496,17 +17502,6 @@ class _PlayerPageState extends State<PlayerPage>
     bool taskbar = false,
   }) {
     int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
-    void finish(bool commit) {
-      if (pictures == 0) return _scrubEnd(commit: commit);
-      final k = _picDragVN.value;
-      if (k == null) return;
-      setState(() {
-        if (commit) _setPicIndex(k);
-        _picDragVN.value = null;
-      });
-      _releaseControls();
-    }
-
     return GestureDetector(
       key: key,
       behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
@@ -17533,8 +17528,8 @@ class _PlayerPageState extends State<PlayerPage>
         if (pictures == 0) return _scrubMove(d.localPosition, width);
         if (_picDragVN.value != null) _picDragVN.value = index(d.localPosition);
       },
-      onHorizontalDragEnd: (_) => finish(true),
-      onHorizontalDragCancel: () => finish(false),
+      onHorizontalDragEnd: (_) => _finishProgress(commit: true),
+      onHorizontalDragCancel: () => _finishProgress(commit: false),
       child: child,
     );
   }
@@ -17542,7 +17537,6 @@ class _PlayerPageState extends State<PlayerPage>
   Widget _scrubOverlay() {
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-    final persistent = ui && (desktop || fs);
     final active = _scrubActive || (!_locked && _scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
         ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
@@ -17550,7 +17544,7 @@ class _PlayerPageState extends State<PlayerPage>
     // owner 2026-11-22：进度条属于「信息层」，非全屏滑动时与信息区一起淡化；
     // 全屏走原有的显示/隐藏，不叠加第二套透明度。
     final fade = ChromeFade.infoOpacity(
-        uiVisible: ui, fullscreen: fs, swiping: _pageSwiping);
+        uiVisible: !fs || ui, fullscreen: fs, swiping: _pageSwiping);
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
@@ -17574,7 +17568,7 @@ class _PlayerPageState extends State<PlayerPage>
                             target: previewPosition(dur, f),
                           ),
                   active: active,
-                  visible: active || _scrubThin || persistent,
+                  visible: true,
                   labelFor: (f) => dur.inMilliseconds > 0
                       ? '${fmt(dur * f)} / ${fmt(dur)}'
                       : '',
@@ -17583,33 +17577,32 @@ class _PlayerPageState extends State<PlayerPage>
             ),
           ),
           // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
-          if (persistent || _scrubThin || active)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: active ? kScrubActiveHeight : kScrubThinHeight,
-              child: MouseRegion(
-                // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
-                onEnter: (_) {
-                  if (_scrubHover) return;
-                  if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
-                  setState(() => _scrubHover = true);
-                },
-                onExit: (_) {
-                  if (!_scrubHover) return;
-                  setState(() => _scrubHover = false);
-                },
-                child: _progressDrag(
-                  width: width,
-                  child: const ColoredBox(color: Colors.transparent),
-                  onTapUp: desktop
-                      ? (d) => _scrubTapSeek(d.localPosition, width)
-                      : null,
-                ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: active ? kScrubActiveHeight : kScrubThinHeight,
+            child: MouseRegion(
+              // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
+              onEnter: (_) {
+                if (_scrubHover) return;
+                if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
+                setState(() => _scrubHover = true);
+              },
+              onExit: (_) {
+                if (!_scrubHover) return;
+                setState(() => _scrubHover = false);
+              },
+              child: _progressDrag(
+                width: width,
+                child: const ColoredBox(color: Colors.transparent),
+                onTapUp: desktop
+                    ? (d) => _scrubTapSeek(d.localPosition, width)
+                    : null,
               ),
             ),
-        ]);
+          ),
+      ]);
       });
     return Positioned(
       left: 0,
@@ -17642,7 +17635,6 @@ class _PlayerPageState extends State<PlayerPage>
     final f = _scrubFractionOf(p, width);
     if (f == null) return;
     _holdControls();
-    _scrubThinTimer?.cancel();
     _scrubFrac = f;
     _scrubFracVN.value = f;
     setState(() => _scrubActive = true);
@@ -17694,17 +17686,11 @@ class _PlayerPageState extends State<PlayerPage>
     setState(() {
       _scrubActive = false;
       _scrubFrac = null;
-      _scrubThin = true;
     });
     _releaseControls();
     // 全屏松手后重新给功能区完整的一段停留时间，避免拖动前残留的
     // 隐藏截止时刻在松手瞬间就把 UI 收走。
     if (fs) showUi();
-    _scrubThinTimer?.cancel();
-    _scrubThinTimer = Timer(const Duration(milliseconds: kScrubThinHoldMs), () {
-      if (!mounted) return;
-      setState(() => _scrubThin = false);
-    });
   }
 
 
@@ -17994,6 +17980,7 @@ class _PlayerPageState extends State<PlayerPage>
                 _releaseControls();
           },
           onPointerCancel: (e) {
+            _finishProgress(commit: false);
             _lpTracker.cancel();
             _lpTimer?.cancel();
             _stagePointers.remove(e.pointer);
@@ -18418,7 +18405,7 @@ class _PlayerPageState extends State<PlayerPage>
                   // P2：任务栏自成一画层，视频层/进度条的局部重绘不波及它。
                   child: RepaintBoundary(
                     child: IgnorePointer(
-                      ignoring: !ui,
+                      ignoring: fs && !ui,
                       child: AnimatedOpacity(
                         opacity: chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
@@ -18428,7 +18415,9 @@ class _PlayerPageState extends State<PlayerPage>
                           width: viewSize.width,
                           taskbar: true,
                           pictures: isV ? 0 : pics.length,
-                          child: Container(
+                          child: IgnorePointer(
+                            ignoring: !ui,
+                            child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
                           // 全屏保留旧的 10/6 内边距与无分割线外观。
@@ -18518,6 +18507,7 @@ class _PlayerPageState extends State<PlayerPage>
                                 ]),
                           ),
                         ),
+                          ),
                         ),
                       ),
                     ),

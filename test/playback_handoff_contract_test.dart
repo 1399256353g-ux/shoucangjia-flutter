@@ -102,7 +102,7 @@ void main() {
   test('只有任务栏与进度条可以横拖，取消不提交', () {
     expect(source, isNot(contains('video-seek-band')));
     expect(source, isNot(contains('_stageSeeking')));
-    expect(source, contains('onHorizontalDragCancel: () => finish(false)'));
+    expect(source, contains('onHorizontalDragCancel: () => _finishProgress(commit: false)'));
     expect(source, contains('pictures: isV ? 0 : pics.length'));
     expect(source, contains('onHorizontalDragStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
@@ -118,7 +118,9 @@ void main() {
         source.indexOf('Future<void> _finishSwipe('));
     expect(stage, isNot(contains('_scrubStart(')));
     expect(source, contains('height: active ? kScrubActiveHeight : kScrubThinHeight'));
-    expect(source, contains('if (persistent || _scrubThin || active)'));
+    expect(source, isNot(contains('_scrubThin')));
+    expect(source, contains('ignoring: fs && !ui'));
+    expect(source, contains('onPointerCancel: (e) {\n            _finishProgress(commit: false)'));
     expect(source, contains('onVerticalDragEnd: taskbar'));
     expect(source, contains('await target.seek(position)'));
     expect(source, contains('fs && !ui && !_scrubActive'));
