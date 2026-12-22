@@ -18,6 +18,11 @@ void main() {
     expect(source, contains('bool? _portraitVideo;'));
     expect(source, isNot(contains('bool _portraitVideo = false;')));
     expect(source, contains('DeviceOrientation.values'));
+    final open = source.substring(source.indexOf('Future<void> open(int i,'),
+        source.indexOf('Future<void> _refreshDrop', source.indexOf('Future<void> open(int i,')));
+    expect(open.indexOf('_requestedOrientation = null;'),
+        inInclusiveRange(0, open.indexOf('_syncPortraitVideo(') - 1));
+    expect(source, contains('if (w[\'t\'] == \'v\') _syncPortraitVideo(a);'));
     expect(source, isNot(contains('seekBandHeight')));
     expect(source, contains('taskbar-seek-area'));
   });
@@ -109,6 +114,13 @@ void main() {
     expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
     expect('_scrubStart('.allMatches(source), hasLength(2));
     expect(source, contains('seek: commit && f != null'));
+    final stage = source.substring(source.indexOf('Widget _stageGestures('),
+        source.indexOf('Future<void> _finishSwipe('));
+    expect(stage, isNot(contains('_scrubStart(')));
+    expect(source, contains('height: active ? kScrubActiveHeight : kScrubThinHeight'));
+    expect(source, contains('if (persistent || _scrubThin || active)'));
+    expect(source, contains('onVerticalDragEnd: taskbar'));
+    expect(source, contains('await target.seek(position)'));
     expect(source, contains('fs && !ui && !_scrubActive'));
     expect(source, contains('dragging: _draggingProgress'));
     expect(source, contains('canPop: !_locked && !fs'));

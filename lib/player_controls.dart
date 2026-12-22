@@ -919,7 +919,7 @@ class ScrubBar extends StatelessWidget {
     final h = active ? kScrubActiveHeight : kScrubThinHeight;
     return AnimatedOpacity(
       opacity: visible ? 1 : 0,
-      duration: const Duration(milliseconds: kScrubFadeMs),
+      duration: active ? Duration.zero : const Duration(milliseconds: kScrubFadeMs),
       curve: Curves.easeOut,
       child: SizedBox(
         // 高度包含气泡空间：气泡画在进度条上方，不能被父级裁剪。

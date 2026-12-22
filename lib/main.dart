@@ -17512,16 +17512,19 @@ class _PlayerPageState extends State<PlayerPage>
 
     return GestureDetector(
       key: key,
-      behavior: HitTestBehavior.opaque,
+      behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
       dragStartBehavior: DragStartBehavior.down,
       onTapUp: onTapUp,
       onVerticalDragStart: taskbar ? (_) => _taskbarDy = 0 : null,
       onVerticalDragUpdate: taskbar ? (d) => _taskbarDy += d.delta.dy : null,
       onVerticalDragEnd: taskbar ? (d) {
-        final v = d.primaryVelocity ?? 0;
-        if (v.abs() >= kMinFlingVelocity || _taskbarDy.abs() >= kTouchSlop) {
-          _step((v.abs() >= kMinFlingVelocity ? v : _taskbarDy) < 0 ? 1 : -1);
-        }
+        final height = pc.position.viewportDimension;
+        final target = pageSwipeTarget(
+          page: 1 - _taskbarDy / height,
+          fromPage: 1,
+          velocity: -(d.primaryVelocity ?? 0),
+        );
+        if (target != 1) _step(target.toInt() - 1);
       } : null,
       onHorizontalDragStart: (d) {
         if (pictures == 0) return _scrubStart(d.localPosition, width);
@@ -17582,32 +17585,33 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 鼠标悬停与点击只在细条附近生效，拖动仅限细条和任务栏。
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 18,
-            child: MouseRegion(
-              // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
-              onEnter: (_) {
-                if (_scrubHover) return;
-                if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
-                setState(() => _scrubHover = true);
-              },
-              onExit: (_) {
-                if (!_scrubHover) return;
-                setState(() => _scrubHover = false);
-              },
-              child: _progressDrag(
-                width: width,
-                child: const SizedBox.expand(),
-                onTapUp: desktop
-                    ? (d) => _scrubTapSeek(d.localPosition, width)
-                    : null,
+          // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
+          if (persistent || _scrubThin || active)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: active ? kScrubActiveHeight : kScrubThinHeight,
+              child: MouseRegion(
+                // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
+                onEnter: (_) {
+                  if (_scrubHover) return;
+                  if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
+                  setState(() => _scrubHover = true);
+                },
+                onExit: (_) {
+                  if (!_scrubHover) return;
+                  setState(() => _scrubHover = false);
+                },
+                child: _progressDrag(
+                  width: width,
+                  child: const ColoredBox(color: Colors.transparent),
+                  onTapUp: desktop
+                      ? (d) => _scrubTapSeek(d.localPosition, width)
+                      : null,
+                ),
               ),
             ),
-          ),
         ]);
       });
     return Positioned(
@@ -17675,16 +17679,20 @@ class _PlayerPageState extends State<PlayerPage>
     _settleScrub(f);
   }
 
+  Future<void> _seekPlayer(Player target, Duration position) async {
+    try {
+      await target.seek(position);
+    } catch (_) {
+      // 切条可能已释放原槽位，不向新作品重发旧跳转。
+      PauseTrace.mark('scrub:seek-failed');
+    }
+  }
+
   /// 进度条跳转的唯一出口：[f] 为 0–1；[seek] 为 false 时只收尾不跳转。
   void _settleScrub(double f, {bool seek = true}) {
     if (!mounted) return;
     if (seek && dur.inMilliseconds > 0) {
-      // 页面可能正在切走，播放器已释放；seek 失败不能让整个 App 崩。
-      try {
-        player.seek(dur * f);
-      } catch (e) {
-        debugPrint('[scrub] seek failed: $e');
-      }
+      unawaited(_seekPlayer(player, dur * f));
     }
     setState(() {
       _scrubActive = false;
