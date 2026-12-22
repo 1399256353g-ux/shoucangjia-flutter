@@ -45,7 +45,7 @@ void main() {
     });
 
     test('「本轮失败 N 条」经过唯一出口，11px 原样', () {
-      final hit = src.indexOf("'本轮失败 \$r.fail 条（无逐条明细）'");
+      final hit = src.indexOf("'本轮失败 \${r.fail} 条（无逐条明细）'");
       expect(hit, greaterThan(0), reason: '文案变了，测试需同步更新');
       final tail = window(src, hit);
       expect(tail.contains('withTabularNumerals('), isTrue);

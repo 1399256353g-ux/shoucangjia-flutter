@@ -242,7 +242,9 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                   controller: _scroll,
                   primary: false,
                   padding: const EdgeInsets.all(16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     if (warn != null) _warnBanner(),
                     // 标题已经写明是哪个单元库，这里只留一行「这个库在磁盘
                     // 上的绝对路径」。此前还有一行 `单元库：<相对路径>`，与
@@ -298,7 +300,6 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                     // 单元库，入口也只放在这里，不再在总设置页出现一份。
                     if (widget.onOpenDeletedMonitor != null)
                       _deletedMonitorTile(),
-                    const Divider(height: 28),
                     const Divider(height: 28),
                     SwitchListTile(
                       key: const ValueKey('unit-crawler-quick'),
@@ -389,7 +390,10 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                           config = config.copyWith(note: clipNote(v)),
                     ),
                     const Divider(height: 28),
-                    _scriptPicker(),
+                    KeyedSubtree(
+                      key: ValueKey('scripts-$_formRevision'),
+                      child: _scriptPicker(),
+                    ),
                     const SizedBox(height: 18),
                     FilledButton.icon(
                       key: const ValueKey('unit-crawler-run'),
@@ -407,7 +411,7 @@ class _UnitCrawlerPageState extends State<UnitCrawlerPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         key: const ValueKey('unit-crawler-reset-defaults'),
-                        onPressed: (runnableScripts.isNotEmpty && !saving)
+                        onPressed: (runnableScripts.isNotEmpty && !saving && !running)
                             ? _restoreDefaults
                             : null,
                         icon: const Icon(Icons.restart_alt, size: 18),
