@@ -18,7 +18,7 @@ void main() {
     expect(source, contains('bool? _portraitVideo;'));
     expect(source, isNot(contains('bool _portraitVideo = false;')));
     expect(source, contains('DeviceOrientation.values'));
-    expect(source, contains('seekBandHeight'));
+    expect(source, isNot(contains('seekBandHeight')));
     expect(source, contains('taskbar-seek-area'));
   });
 
@@ -94,9 +94,11 @@ void main() {
     expect(source, contains('if (queued == _preloadGen) unawaited(_runPreloads());'));
   });
 
-  test('底部双轴拖动优先，全屏横拖共用一次提交', () {
-    expect(source, contains('onHorizontalDragCancel: () =>\n                                      _scrubEnd(commit: false)'));
-    expect(source, contains('DeviceGestureSettings(touchSlop: 3)'));
+  test('只有任务栏与进度条可以横拖，取消不提交', () {
+    expect(source, isNot(contains('video-seek-band')));
+    expect(source, isNot(contains('_stageSeeking')));
+    expect(source, contains('onHorizontalDragCancel: () => finish(false)'));
+    expect(source, contains('pictures: isV ? 0 : pics.length'));
     expect(source, contains('onHorizontalDragStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
     expect(source, contains('child: LockedStageControls('));
@@ -105,8 +107,7 @@ void main() {
     expect(source, contains('_lockedProgressBar'));
     expect(source, contains('if (_locked && ui)'));
     expect(source, contains('(fs ? 24 : kTaskbarSidePadding * 2)'));
-    expect('_scrubStart('.allMatches(source), hasLength(4));
-    expect(source, contains('_scrubEnd(commit: !cancelled && _swipeWork == cur)'));
+    expect('_scrubStart('.allMatches(source), hasLength(2));
     expect(source, contains('seek: commit && f != null'));
     expect(source, contains('fs && !ui && !_scrubActive'));
     expect(source, contains('dragging: _draggingProgress'));

@@ -12482,7 +12482,6 @@ class _PlayerPageState extends State<PlayerPage>
 
   // owner 2026-11-18：呼出式进度条——常态不可见，触底才在指下放大。
   bool _locked = false;
-  bool _stageSeeking = false;
   bool get _draggingProgress => _scrubActive || _picDragVN.value != null;
 
   void _toggleScreenLock() {
@@ -14771,7 +14770,6 @@ class _PlayerPageState extends State<PlayerPage>
   /// 切条时收起评论面板/长按菜单，避免带到下一条。
   void _resetOverlaysOnSwitch() {
     // 预览只属于起手时的作品，切条后旧手势不能提交到新媒体。
-    _stageSeeking = false;
     _scrubActive = false;
     _scrubFrac = null;
     _picDragVN.value = null;
@@ -15092,12 +15090,10 @@ class _PlayerPageState extends State<PlayerPage>
     required bool video,
     required int index,
     required int count,
-    required double width,
   }) =>
       GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
         onHorizontalDragDown: (d) {
-          _stageSeeking = false;
           _swipeWork = cur;
           _swipeIndex = index;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
@@ -15110,10 +15106,6 @@ class _PlayerPageState extends State<PlayerPage>
           _swipe = blocked ? StageSwipe.none : null;
         },
         onHorizontalDragUpdate: (d) {
-          if (_stageSeeking) {
-            _scrubMove(d.localPosition, width);
-            return;
-          }
           if (_swipeWork != cur || _pageSwiping || _scrubActive ||
               _picZoom.isZoomed || _pinching || pointers > 1) {
             _finishSwipe(0, cancelled: true);
@@ -15122,11 +15114,6 @@ class _PlayerPageState extends State<PlayerPage>
           final dx = d.delta.dx;
           if (dx == 0) return;
           if (_swipe == null) {
-            if (video && fs) {
-              _stageSeeking = true;
-              _scrubStart(d.localPosition, width);
-              return;
-            }
             _swipe = stageSwipe(
               dx: dx,
               video: video,
@@ -15174,11 +15161,6 @@ class _PlayerPageState extends State<PlayerPage>
       );
 
   Future<void> _finishSwipe(double velocity, {bool cancelled = false}) async {
-    if (_stageSeeking) {
-      _stageSeeking = false;
-      _scrubEnd(commit: !cancelled && _swipeWork == cur);
-      return;
-    }
     final action = _swipe;
     _swipe = StageSwipe.none;
     final abort = cancelled || _swipeWork != cur || _pageSwiping;
@@ -15506,24 +15488,13 @@ class _PlayerPageState extends State<PlayerPage>
     _persistPlaybackPrefs();
   }
 
-  // 长按/横向拖动喇叭调音量：以按下时的音量为基准累加位移。
-  void _volDragStart(DragStartDetails d) {
+  void _volLongPressStart(LongPressStartDetails d) {
     _volHintTimer?.cancel();
     setState(() {
       _volAdjusting = true;
       _volStart = muted ? 0 : volume;
       _volStartDx = d.globalPosition.dx;
     });
-  }
-
-  void _volDragUpdate(DragUpdateDetails d) {
-    if (!_volAdjusting) return;
-    _setVolume(volumeFromDrag(_volStart, d.globalPosition.dx - _volStartDx));
-  }
-
-  // 长按拖动同样按横向位移调音量（长按后手指滑动的偏移从原点算）。
-  void _volLongPressStart(LongPressStartDetails d) {
-    _volDragStart(DragStartDetails(globalPosition: d.globalPosition));
   }
 
   void _volLongPressMove(LongPressMoveUpdateDetails d) {
@@ -17184,7 +17155,7 @@ class _PlayerPageState extends State<PlayerPage>
           onPressed: _showPlaybackSettings,
         );
       case TaskbarSlot.sound:
-        // H14：点击=静音切换；长按/左右拖动调音量（不弹模块）。
+        // H14：点击=静音切换；长按后拖动调音量（不弹模块）。
         return TaskbarSoundButton(
           muted: muted,
           volume: volume,
@@ -17193,9 +17164,6 @@ class _PlayerPageState extends State<PlayerPage>
           onLongPressStart: _volLongPressStart,
           onLongPressMoveUpdate: _volLongPressMove,
           onLongPressEnd: (_) => _volDragEnd(),
-          onHorizontalDragStart: _volDragStart,
-          onHorizontalDragUpdate: _volDragUpdate,
-          onHorizontalDragEnd: _volDragEnd,
         );
       case TaskbarSlot.volume:
         // L6：桌面端音量模块常驻任务栏（声音按钮右侧）。
@@ -17256,6 +17224,7 @@ class _PlayerPageState extends State<PlayerPage>
               child: Slider(
                 value: volumeSliderValue(volume, muted: muted),
                 max: 100,
+                allowedInteraction: SliderInteraction.tapOnly,
                 onChanged: _setVolume,
               ),
             ),
@@ -17464,8 +17433,59 @@ class _PlayerPageState extends State<PlayerPage>
     );
   }
 
+  // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
+  double _taskbarDy = 0;
+
+  Widget _progressDrag({
+    Key? key,
+    required double width,
+    required Widget child,
+    int pictures = 0,
+    GestureTapUpCallback? onTapUp,
+    bool taskbar = false,
+  }) {
+    int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
+    void finish(bool commit) {
+      if (pictures == 0) return _scrubEnd(commit: commit);
+      final k = _picDragVN.value;
+      if (k == null) return;
+      setState(() {
+        if (commit) _setPicIndex(k);
+        _picDragVN.value = null;
+      });
+      _releaseControls();
+    }
+
+    return GestureDetector(
+      key: key,
+      behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
+      onTapUp: onTapUp,
+      onVerticalDragStart: taskbar ? (_) => _taskbarDy = 0 : null,
+      onVerticalDragUpdate: taskbar ? (d) => _taskbarDy += d.delta.dy : null,
+      onVerticalDragEnd: taskbar ? (d) {
+        final v = d.primaryVelocity ?? 0;
+        if (v.abs() >= kMinFlingVelocity || _taskbarDy.abs() >= kTouchSlop) {
+          _step((v.abs() >= kMinFlingVelocity ? v : _taskbarDy) < 0 ? 1 : -1);
+        }
+      } : null,
+      onHorizontalDragStart: (d) {
+        if (pictures == 0) return _scrubStart(d.localPosition, width);
+        stopAuto();
+        _holdControls();
+        setState(() => _picDragVN.value = index(d.localPosition));
+      },
+      onHorizontalDragUpdate: (d) {
+        if (pictures == 0) return _scrubMove(d.localPosition, width);
+        if (_picDragVN.value != null) _picDragVN.value = index(d.localPosition);
+      },
+      onHorizontalDragEnd: (_) => finish(true),
+      onHorizontalDragCancel: () => finish(false),
+      child: child,
+    );
+  }
+
   Widget _scrubOverlay() {
-    // Fullscreen scrubbing remains available even when controls were hidden.
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
     final persistent = ui && (desktop || fs);
@@ -17508,12 +17528,12 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 鼠标悬停与点击只在细条附近生效，拖动由舞台热区识别。
+          // 鼠标悬停与点击只在细条附近生效，拖动仅限细条和任务栏。
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            height: kScrubHotZoneHeight,
+            height: 18,
             child: MouseRegion(
               // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
               onEnter: (_) {
@@ -17525,9 +17545,9 @@ class _PlayerPageState extends State<PlayerPage>
                 if (!_scrubHover) return;
                 setState(() => _scrubHover = false);
               },
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                // 移动端点按仍交给舞台，桌面端保留点击跳转。
+              child: _progressDrag(
+                width: width,
+                child: const SizedBox.expand(),
                 onTapUp: desktop
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
@@ -17650,35 +17670,13 @@ class _PlayerPageState extends State<PlayerPage>
       height: kPictureProgressHotZoneHeight,
       child: LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
-        return GestureDetector(
-          // 命中跟随下层 IgnorePointer，清屏时让出整个热区。
-          behavior: HitTestBehavior.deferToChild,
+        return _progressDrag(
+          width: width,
+          pictures: pics.length,
           onTapUp: (d) {
             stopAuto();
             setState(() => _setPicIndex(picAt(d.localPosition, width)));
             hapticTap();
-          },
-          onHorizontalDragStart: (d) {
-            stopAuto();
-            _holdControls();
-            setState(() => _picDragVN.value = picAt(d.localPosition, width));
-          },
-          onHorizontalDragUpdate: (d) {
-            final k = picAt(d.localPosition, width);
-            // 主图和分段条只在索引变化时重建。
-            _picDragVN.value = k;
-          },
-          onHorizontalDragEnd: (_) {
-            final k = _picDragVN.value;
-            setState(() {
-              if (k != null) _setPicIndex(k);
-              _picDragVN.value = null;
-            });
-            _releaseControls();
-          },
-          onHorizontalDragCancel: () {
-            setState(() => _picDragVN.value = null);
-            _releaseControls();
           },
           // owner 2026-11-18：全屏清屏时图文/图片合集的进度条必须跟任务栏
           // 一起消失；非全屏与拖动中保持可见。
@@ -17826,11 +17824,6 @@ class _PlayerPageState extends State<PlayerPage>
         ? _taskbarH
         : taskbarReservedHeight(
             contentHeight: kTaskbarHeight, safeBottom: pad.bottom);
-    // owner 2026-12-21：「把任务栏上面大部分区域设置成呼出进度条热区」。
-    // 竖向翻页仍需可用，所以扩大的是横向拖动条带（垂直方向仍归 PageView）；
-    // 信息区的可点控件画在它之上，仍会优先拦截命中。
-    final seekBandHeight = (viewSize.height * 0.55).clamp(160.0, 520.0) +
-        (fs ? _taskbarHNow : 0);
     final stageInset = broken
         ? 0.0
         : stageBottomInset(
@@ -18003,7 +17996,6 @@ class _PlayerPageState extends State<PlayerPage>
                     video: isV,
                     index: idx,
                     count: pics.length,
-                    width: viewSize.width,
                     child: PageView.builder(
                     controller: pc,
                     pageSnapping: false,
@@ -18150,33 +18142,6 @@ class _PlayerPageState extends State<PlayerPage>
                               isV: true,
                               pics: const <String>[],
                               idx: 0,
-                            ),
-                            // 透明命中层：只在进度条/任务栏上方的窄带内响应拖动。
-                            // 必须画在信息区之下，否则会抢走头像/作者名/简介区的手势
-                            // （owner 2026-12-21：热区太宽，摸简介区都能触发进度条）。
-                            Positioned(
-                              key: const ValueKey('video-seek-band'),
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              height: seekBandHeight,
-                              child: MediaQuery(
-                                data: MediaQuery.of(context).copyWith(
-                                  gestureSettings: const DeviceGestureSettings(touchSlop: 3),
-                                ),
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  dragStartBehavior: DragStartBehavior.down,
-                                  // 横滑呼出/拖动进度；竖滑仍交给 PageView 切换作品。
-                                  onHorizontalDragStart: (d) =>
-                                      _scrubStart(d.localPosition, viewSize.width),
-                                  onHorizontalDragUpdate: (d) =>
-                                      _scrubMove(d.localPosition, viewSize.width),
-                                  onHorizontalDragEnd: (_) => _scrubEnd(),
-                                  onHorizontalDragCancel: () =>
-                                      _scrubEnd(commit: false),
-                                ),
-                              ),
                             ),
                             if (!_draggingProgress && !_locked)
                               ..._stageOverlayChildren(
@@ -18396,19 +18361,11 @@ class _PlayerPageState extends State<PlayerPage>
                         opacity: chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
                         curve: Curves.easeOut,
-                        child: GestureDetector(
+                        child: _progressDrag(
                           key: const ValueKey('taskbar-seek-area'),
-                          behavior: HitTestBehavior.translucent,
-                          dragStartBehavior: DragStartBehavior.down,
-                          // owner 2026-12-21：整条任务栏横向滑动也能呼出进度条。
-                          // 只有横滑被这里接管；点按按钮仍走各自原有手势。
-                          onHorizontalDragStart: (d) => _scrubStart(
-                              Offset(d.localPosition.dx, 0), viewSize.width),
-                          onHorizontalDragUpdate: (d) => _scrubMove(
-                              Offset(d.localPosition.dx, 0), viewSize.width),
-                          onHorizontalDragEnd: (_) => _scrubEnd(),
-                          onHorizontalDragCancel: () =>
-                              _scrubEnd(commit: false),
+                          width: viewSize.width,
+                          taskbar: true,
+                          pictures: isV ? 0 : pics.length,
                           child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
