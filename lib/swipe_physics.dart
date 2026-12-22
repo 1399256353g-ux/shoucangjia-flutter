@@ -29,7 +29,7 @@ const double kPageSwipeVelocity = 120;
 
 /// 松手后的目标页（唯一实现）。
 ///
-/// [fromPage] 是本次拖动开始时的整页下标（通常为播放器当前索引）。
+/// [fromPage] 是本次按下时的可见页位置（可能打断上一段动画）。
 /// 规则：
 /// 1. 相对起点位移 ≥ [fractionThreshold]（默认 18% 页高）→ 按方向翻一页；
 /// 2. 否则速度 > [velocityThreshold]（120px/s）且方向一致 → 翻一页；
@@ -43,12 +43,14 @@ double pageSwipeTarget({
   double maxPage = double.infinity,
 }) {
   final delta = page - fromPage;
-  var target = fromPage;
-  if (delta.abs() >= fractionThreshold) {
-    target = fromPage + delta.sign;
+  // 打断吸附时起点可以是小数页，位移从触点算，目标始终是整页。
+  final anchor = fromPage.roundToDouble();
+  var target = anchor;
+  if (delta.abs() >= fractionThreshold && (page - anchor).sign == delta.sign) {
+    target = anchor + delta.sign;
   } else if (velocity.abs() > velocityThreshold &&
       (delta == 0 || velocity.sign == delta.sign)) {
-    target = fromPage + velocity.sign;
+    target = anchor + velocity.sign;
   }
   if (target < 0) target = 0;
   final max = maxPage.isFinite ? maxPage : double.infinity;

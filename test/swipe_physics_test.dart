@@ -38,6 +38,12 @@ void main() {
   });
 
   group('pageSwipeTarget（Q 阈值）', () {
+    test('打断上一段吸附时从可见页续滑，微动不会回退', () {
+      expect(pageSwipeTarget(page: 2, fromPage: 1.75, velocity: 0), 2);
+      expect(pageSwipeTarget(page: 1.8, fromPage: 1.75, velocity: 0), 2);
+      expect(pageSwipeTarget(page: 2.1, fromPage: 1.75, velocity: 0), 3);
+      expect(pageSwipeTarget(page: 1.4, fromPage: 1.75, velocity: 0), 1);
+    });
     test('轻拖 1/5 页即翻页', () {
       expect(pageSwipeTarget(page: 1.2, fromPage: 1, velocity: 0), 2);
       expect(pageSwipeTarget(page: 0.8, fromPage: 1, velocity: 0), 0);

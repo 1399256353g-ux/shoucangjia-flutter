@@ -123,9 +123,11 @@ class AuthorDragController extends ChangeNotifier {
   /// 松手后吸附到 0（关闭）或 1（进入）。
   Future<void> settleTo(double target, {required bool opening}) {
     final ms = opening ? AuthorDrag.openMs : AuthorDrag.closeMs;
+    final end = unitFraction(target);
+    final remaining = (end - progress).abs();
     return _c.animateTo(
-      unitFraction(target),
-      duration: Duration(milliseconds: ms),
+      end,
+      duration: Duration(milliseconds: (ms * remaining).round()),
       curve: Curves.easeOutCubic,
     );
   }

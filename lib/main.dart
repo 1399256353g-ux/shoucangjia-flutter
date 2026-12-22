@@ -12278,6 +12278,7 @@ class _PlayerPageState extends State<PlayerPage>
   int _navAt = 0;
   int _lastKeyNav = 0;
   int? _pendingPage;
+  double _dragPage = 0;
   int? _completedWhilePaging;
   /// 用户暂停意图（唯一真源）。
   ///
@@ -12915,8 +12916,11 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   void _settlePage() {
-    _setPageSwiping(false);
     final settled = pc.page?.round();
+    if (Platform.isIOS && _pageSwiping) {
+      PauseTrace.mark('page:from=${_dragPage.round()} settled=$settled current=$cur');
+    }
+    _setPageSwiping(false);
     _pendingPage = null;
     final completed = _completedWhilePaging;
     _completedWhilePaging = null;
@@ -12943,14 +12947,16 @@ class _PlayerPageState extends State<PlayerPage>
 
   void _bindPlayer({bool seedVideoParams = false}) {
     final p = player;
+    final generation = _openToken;
+    bool ownsEvents() => mounted && generation == _openToken && identical(p, player);
     p.setPlaylistMode(PlaylistMode.none);
     // 命中预缓冲槽位时，该媒体在 open(play:false) 阶段就已经解码出首帧，
     // videoParams 事件早在订阅之前发过了。只订阅「后续事件」会让
     // _videoDw 永远停在 0 → 海报层不撤 → 看着就是「卡在封面、音频在播」。
     if (seedVideoParams) _seedVideoParams(p);
     _playerSubs.add(p.stream.completed.listen((done) {
-      if (!identical(p, player)) return;
-      if (!mounted || _mediaToken != _openToken) return;
+      if (!ownsEvents()) return;
+      if (_mediaToken != _openToken) return;
       if (!done) {
         _completedWhilePaging = null;
       } else if (_pageSwiping || _pendingPage != null) {
@@ -12960,8 +12966,7 @@ class _PlayerPageState extends State<PlayerPage>
       }
     }));
     _playerSubs.add(p.stream.playing.listen((v) {
-      if (!identical(p, player)) return;
-      if (!mounted) return;
+      if (!ownsEvents()) return;
       if (Platform.isIOS) {
         PauseTrace.mark('playing:$v opening=$_opening paused=$paused sid=${_active.sid}');
       }
@@ -12995,8 +13000,7 @@ class _PlayerPageState extends State<PlayerPage>
       _scheduleStallCheck();
     }));
     subPos = p.stream.position.listen((position) {
-      if (!identical(p, player)) return;
-      if (!mounted) return;
+      if (!ownsEvents()) return;
       // G10：记录观看位置（内部 3s 节流，不受 UI 刷新节流影响）；
       // _opening 期间播放器会先上报 0 位置，不能用来覆盖已有进度
       if (!_opening && _mediaToken == _openToken && _mediaToken > 0) {
@@ -13022,7 +13026,7 @@ class _PlayerPageState extends State<PlayerPage>
       _observeFrame();
     });
     subDur = p.stream.duration.listen((d) {
-      if (!identical(p, player)) return;
+      if (!ownsEvents()) return;
       if (d.inMilliseconds > 0) {
         _loadTimeout?.cancel();
         _loadTimeout = null;
@@ -13035,8 +13039,8 @@ class _PlayerPageState extends State<PlayerPage>
     // G12：播放器报错（解码失败/流打不开）直接给出可重试提示，
     // 不再无限转圈；错误可能来自上一条媒体，切条后自动清除。
     _playerSubs.add(p.stream.error.listen((msg) {
-      if (!identical(p, player)) return;
-      if (!mounted || _failure != null) return;
+      if (!ownsEvents()) return;
+      if (_failure != null) return;
       // 留原始错误文本给 [_errorDigest]：分类只存名字没法定位，
       // 而原始文本又要剥掉 URL 才能进日志（隐私红线）。
       // `stream.error` 这里发的是纯字符串（后端已把 cause 折进文本），
@@ -13055,7 +13059,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 落盘（401/404/timeout/protocol/decoder 一眼可分）。只收这三档，
     // info/v 级会把每帧时钟都吐出来，落盘等于淹掉日志。
     _playerSubs.add(p.stream.log.listen((log) {
-      if (!identical(p, player)) return;
+      if (!ownsEvents()) return;
       final line = mpvLogDigest(
           prefix: log.prefix, level: log.level, text: log.text);
       if (line == null) return;
@@ -13063,16 +13067,14 @@ class _PlayerPageState extends State<PlayerPage>
     }));
     // G12：弱网缓冲提示 —— 缓冲超过阈值才显示，避免正常起播闪一下
     _playerSubs.add(p.stream.buffering.listen((b) {
-      if (!identical(p, player)) return;
-      if (!mounted) return;
+      if (!ownsEvents()) return;
       // 缓冲起止只喂事件，缓冲态本身由相位表达（[_feed] 里统一处理
       // 弱网计时与复位），监听回调不再自己维护布尔量。
       _feed(b ? PlaybackEvent.bufferStart : PlaybackEvent.bufferEnd);
     }));
     // O4：跟踪视频显示宽高比，供手机端任务栏贴画面下沿。
     _playerSubs.add(p.stream.videoParams.listen((vp) {
-      if (!identical(p, player)) return;
-      if (!mounted) return;
+      if (!ownsEvents()) return;
       final info = parseVideoParams(
           dw: vp.dw, dh: vp.dh, aspect: vp.aspect, rotate: vp.rotate);
       _videoDw = info.displayWidth;
@@ -17913,6 +17915,8 @@ class _PlayerPageState extends State<PlayerPage>
             }
             // P1b：非全屏视频舞台长按（500ms / 位移 ≤12px）候选起点。
             if (pointers == 0) {
+              // 连续拖动可能打断上一段吸附，此时 cur 仍属于上次停靠页。
+              _dragPage = (pc.hasClients ? pc.page : null) ?? cur.toDouble();
               _suppressStageTap = false;
               _stageLongPressDown(e);
             }
@@ -18054,7 +18058,7 @@ class _PlayerPageState extends State<PlayerPage>
                                 ? const ClampingScrollPhysics()
                                 : const ClampingScrollPhysics(
                                     parent: AlwaysScrollableScrollPhysics()),
-                            dragOrigin: () => _pageSwiping ? cur.toDouble() : null),
+                            dragOrigin: () => _pageSwiping ? _dragPage : null),
                     // I2：移动端抖音式手感——越界阻尼 + 松手快速吸附（三端一致无回弹）
                     dragStartBehavior: DragStartBehavior.down,
                     scrollDirection: Axis.vertical,
