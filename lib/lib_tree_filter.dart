@@ -153,7 +153,7 @@ class LibTreeView extends StatelessWidget {
       return Padding(
         padding: pad,
         child: CheckboxListTile(
-          activeColor: tint,
+          activeColor: Theme.of(context).colorScheme.primary,
           dense: true,
           contentPadding: const EdgeInsets.only(left: 0, right: 0),
           controlAffinity: ListTileControlAffinity.leading,
@@ -174,7 +174,7 @@ class LibTreeView extends StatelessWidget {
         tilePadding: const EdgeInsets.only(left: 0, right: 8),
         childrenPadding: EdgeInsets.zero,
         leading: Checkbox(
-          activeColor: tint,
+          activeColor: Theme.of(context).colorScheme.primary,
           value: all ? true : (partial ? null : false),
           tristate: true,
           onChanged: (_) => _toggle(selection, ancestors),

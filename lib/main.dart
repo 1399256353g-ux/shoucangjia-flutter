@@ -964,16 +964,17 @@ class LibMeta {
   /// A 库的作者会贴上 B 服务器的媒体库名（与 0.9.324「两张媒体库卡片同名」
   /// 同一族）。结构表在这里只能作为「自己这棵树」的查询，不能跨连接共用。
   ///
-  /// 单连接/旧形态下树里没有媒体库这一层（根的直接子节点就是单元库，且
-  /// 它们本来就以 `LibEntryKind.top` 外观渲染），此时不存在可以额外贴的
-  /// 一级——返回空串，调用方不贴。不拿库根容器冒充一级。
+  /// 无连接标识时树根本身就是媒体库，与 tops 的分组一致。
   String mediaIdFor(String unitId) {
-    if (unitId.isEmpty) return '';
     final tree = unitTree;
-    if (tree == null) return '';
-    if (!tree.children.any((c) => c.isMediaRoot)) return '';
-    final media = mediaRootOfUnit(tree, unitId);
-    return media?.id ?? '';
+    if (tree == null || unitId.isEmpty) return '';
+    if (tree.children.any((c) => c.isMediaRoot)) {
+      return mediaRootOfUnit(tree, unitId)?.id ?? '';
+    }
+    final forms = idFormsOf(unitId).toSet();
+    return units.any((u) => idFormsOf(u.id).any(forms.contains))
+        ? tree.id
+        : '';
   }
 
   static final Map<String, LibMeta> cache = <String, LibMeta>{};
@@ -1199,7 +1200,7 @@ class LibMeta {
                 // 的退化树（全部落 SECRET）覆盖掉主页的好映射。
                 if (tree.children.isNotEmpty ||
                     UnitBadgeRegistry.keys.isEmpty) {
-                  UnitBadgeRegistry.setFrom(tree);
+                  UnitBadgeRegistry.setFrom(tree, partial: true);
                 }
               }
             }
@@ -2998,7 +2999,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         final grouped = <String>{};
         void walk(UnitLibrary u, String topId) {
           final list = unitsByTop.putIfAbsent(topId, () => <UnitLibrary>[]);
-          if (u.id != topId && u.basics.isNotEmpty) list.add(u);
+          if (u.id != topId) list.add(u);
           if (u.basics.isNotEmpty) {
             basicsByTop.putIfAbsent(topId, () => <BasicLib>[]).addAll(u.basics);
           }
@@ -3581,6 +3582,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                     GestureDetector(
                       onTap: () => setLocal(() {
                         current = LibraryBadge.palette[i];
+                        hsv = HSVColor.fromColor(colorFromArgb(current));
                         source = BadgeColorSource.fixedCustom;
                         reset = false;
                       }),
@@ -3592,7 +3594,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: current == LibraryBadge.palette[i]
-                                ? Colors.white
+                                ? Theme.of(ctx).colorScheme.primary
                                 : Colors.transparent,
                             width: 2,
                           ),
@@ -3925,6 +3927,12 @@ class UnitBadges extends StatelessWidget {
         if (b.trim().isNotEmpty) b.trim(),
     ];
     if (sources.isEmpty && basicId.isNotEmpty) sources.add(basicId);
+    if (sources.isEmpty) {
+      final pathId = libOfMediaPath(mediaPath);
+      if (pathId.isNotEmpty && meta?.basicById(pathId) != null) {
+        sources.add(pathId);
+      }
+    }
 
     final ids = <String>[];
     final names = <String, String>{...?meta?.unitNames};

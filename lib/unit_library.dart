@@ -902,7 +902,25 @@ class UnitBadgeRegistry {
   /// `LibraryBadge.topOfUnit` 的视图，不另存一份。
   static Map<String, String> get topOf => LibraryBadge.topOfUnit;
 
-  static void setFrom(UnitLibrary root) {
+  // 首页提交整棵树，单连接元数据只替换自己的分支。
+  static final _branches = <String, UnitLibrary>{};
+
+  static void setFrom(UnitLibrary root, {bool partial = false}) {
+    final scoped = root.children.any((child) => child.isMediaRoot);
+    if (!partial) _branches.clear();
+    if (scoped) {
+      for (final child in root.children) {
+        _branches[child.id] = child;
+      }
+      root = UnitLibrary(
+        node: root.node,
+        basics: root.basics,
+        children: _branches.values.toList(),
+      );
+    } else if (partial && _branches.isNotEmpty) {
+      // 没有连接标识的局部快照不能覆盖已知归属。
+      return;
+    }
     labels
       ..clear()
       ..addAll(unitLabelByBasic(root));
@@ -932,6 +950,7 @@ class UnitBadgeRegistry {
         }
       }
     }
+    LibraryBadge.revision.value++;
   }
 
   static String labelFor(String basicId) => labels[basicId] ?? '';
