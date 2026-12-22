@@ -11118,7 +11118,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
             final libs = <String>{
               ...?rowLibs[key],
               for (final f in c.files) f.lib,
-              if (c.files.isEmpty && base != null) ...stringsOf(base['libs']),
+              if (base != null && (c.files.isEmpty ||
+                  (!c.split && c.uid.isNotEmpty && c.uid == base['uid'])))
+                ...stringsOf(base['libs']),
             };
             final aliases = <String>{
               if (previous != null) ...stringsOf(previous['_aliases']),
@@ -11185,7 +11187,8 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       for (final e in rows.entries) {
         final v = e.value;
         final nm = rowNames[e.key] ?? '${v['_name'] ?? e.key}';
-        final uid = '${v['_uid'] ?? v['uid'] ?? ''}'.trim();
+        final cardUid = '${v['_uid'] ?? ''}'.trim();
+        final uid = cardUid.isEmpty ? '${v['uid'] ?? ''}'.trim() : cardUid;
         final nk = authorMatchKey(nm);
         if (boolOf(v['_split']) || (uid.isEmpty && nk.isEmpty)) {
           deduped[e.key] = v;
@@ -11195,10 +11198,14 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
           continue;
         }
         final identity = uid.isNotEmpty ? 'u:$uid' : 'n:$nk';
-        final prevKey = keyByIdentity[identity] ?? keyByIdentity['n:$nk'];
+        final nameKey = nk.isEmpty ? null : keyByIdentity['n:$nk'];
+        final namedUid = deduped[nameKey]?['_uid'];
+        final prevKey = keyByIdentity[identity] ??
+            (uid.isEmpty || namedUid == '' ? nameKey : null);
         if (prevKey == null) {
+          v['_uid'] = uid;
           keyByIdentity[identity] = e.key;
-          keyByIdentity['n:$nk'] = e.key;
+          if (nk.isNotEmpty) keyByIdentity['n:$nk'] = e.key;
           deduped[e.key] = v;
           dedupedLibs[e.key] = rowLibs[e.key] ?? const <String>[];
           dedupedNames[e.key] = nm;
@@ -11208,17 +11215,22 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
         final prev = deduped[prevKey]!;
         final w1 = intOf(prev['n']);
         final w2 = intOf(v['n']);
-        if (w2 > w1) {
-          prev['n'] = w2;
-          if ('${prev['av'] ?? ''}'.isEmpty &&
-              '${v['av'] ?? ''}'.isNotEmpty) prev['av'] = v['av'];
-          if ('${prev['bio'] ?? ''}'.isEmpty &&
-              '${v['bio'] ?? ''}'.isNotEmpty) prev['bio'] = v['bio'];
+        if (w2 > w1) prev['n'] = w2;
+        if (uid.isNotEmpty) prev['_uid'] = uid;
+        prev['_aliases'] = <String>{
+          ...stringsOf(prev['_aliases']),
+          ...stringsOf(v['_aliases']),
+          nm,
+        }.toList();
+        for (final field in ['av', 'bio']) {
+          if ('${prev[field] ?? ''}'.isEmpty && '${v[field] ?? ''}'.isNotEmpty) {
+            prev[field] = v[field];
+          }
         }
         dedupedLibs[prevKey] =
             (<String>{...?dedupedLibs[prevKey], ...?rowLibs[e.key]}).toList();
         keyByIdentity[identity] = prevKey;
-        keyByIdentity['n:$nk'] = prevKey;
+        if (nk.isNotEmpty) keyByIdentity['n:$nk'] = prevKey;
       }
       rowLibs
         ..clear()
@@ -11663,7 +11675,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     final fallbackKey =
         scopedKey(authorAvatarScopeKey, '$lib|$name');
     final shownAv = av.isNotEmpty ? av : (_avFallback[fallbackKey] ?? '');
-    if (av.isEmpty && shownAv.isEmpty) {
+    if (authorAvatarPathFor(name, rowAv: shownAv).isEmpty) {
       final idx = '${e.value['i'] ?? ''}';
       if (idx.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
