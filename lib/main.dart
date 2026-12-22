@@ -953,9 +953,7 @@ class LibMeta {
   /// 卡片在不同页面会被算成「无归属」或「归属库根」。判定只有一处之后，
   /// 回落策略由调用点显式写出来，不再藏在 `?? ''` 里。
   String badgeUnit(String id) {
-    final tree = unitTree;
-    if (tree != null && !tree.children.any((u) => u.isMediaRoot)) return id;
-    return LibraryBadge.scopedId(sourceServerId, id);
+    return UnitBadgeRegistry.badgeUnit(sourceServerId, id);
   }
 
   String badgeParent(String basic) => badgeUnit(unitOfBasic(basic));
@@ -1481,6 +1479,8 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   String scope = '',
 }) {
   final root = _RelDirNode();
+  final server = scope.endsWith('/') ? scope.substring(0, scope.length - 1) : scope;
+  final media = server.isEmpty ? 'secret' : mediaRootId(server);
   for (final b in basics) {
     final segs = normalizeRelPath(b.rel).split('/')
         .map((e) => e.trim())
@@ -1491,7 +1491,13 @@ List<LibTreeEntry> libTreeRootsFromBasics(
     for (var i = 0; i < segs.length - 1; i++) {
       cur = cur.dirs.putIfAbsent(segs[i], () => _RelDirNode());
     }
-    cur.leaves.add(LibTreeEntry(id: b.id, name: b.name, isBasic: true));
+    final dir = segs.take(segs.isEmpty ? 0 : segs.length - 1).join('/');
+    final basic = LibraryBadge.scopedId(server, b.id);
+    cur.leaves.add(LibTreeEntry(
+      id: b.id, name: b.name, isBasic: true, badgeId: basic,
+      parentBadgeId: UnitBadgeRegistry.keys[basic] ??
+          (dir.isEmpty ? media : LibraryBadge.scopedId(server, dir)),
+    ));
   }
   if (root.dirs.isEmpty && root.leaves.isEmpty) return const <LibTreeEntry>[];
 
@@ -1499,6 +1505,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
         for (final e in d.dirs.entries)
           LibTreeEntry(
             id: 'rel:$scope$prefix${e.key}',
+            badgeId: LibraryBadge.scopedId(server, '$prefix${e.key}'),
             name: e.key,
             children: sortedLibEntries(walk(e.value, '$prefix${e.key}/')),
           ),
@@ -1508,6 +1515,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   return <LibTreeEntry>[
     LibTreeEntry(
       id: 'media:rel$scope',
+      badgeId: media,
       name: rootName.trim().isEmpty ? '媒体库' : rootName,
       children: sortedLibEntries(walk(root, '')),
     ),
@@ -2894,7 +2902,8 @@ class _SectionHeader extends StatelessWidget {
 /// 不允许两个兜底」的规矩整个删掉，而不是留一个永远不亮的组件。
 
 class LibraryBadgeColorsPage extends StatefulWidget {
-  const LibraryBadgeColorsPage({super.key});
+  const LibraryBadgeColorsPage({super.key, this.loadSources});
+  final Future<List<LibMeta>> Function()? loadSources;
   @override
   State<LibraryBadgeColorsPage> createState() => _LibraryBadgeColorsPageState();
 }
@@ -2964,8 +2973,15 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     }
     try {
       final sources = <String, LibMeta>{};
-      await _loadRegisteredMetas(sources, force: _hasLoaded);
-      if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
+      final load = widget.loadSources;
+      if (load == null) {
+        await _loadRegisteredMetas(sources, force: _hasLoaded);
+        if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
+      } else {
+        for (final meta in await load()) {
+          sources[meta.sourceServerId] = meta;
+        }
+      }
       final trees = <String, LibMeta>{
         for (final source in sources.values)
           if (source.unitTree != null) source.sourceServerId: source,
@@ -3299,6 +3315,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             : '非末级 · 不分发（下级各用自己的词条）');
 
     return ListTile(
+      key: ValueKey('badge-edit-$id'),
       contentPadding:
           EdgeInsets.fromLTRB(isTop ? 16 : (16.0 + 24 * depth), 0, 16, 0),
       leading: Container(
@@ -3592,6 +3609,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                 Wrap(spacing: 10, runSpacing: 10, children: [
                   for (var i = 0; i < LibraryBadge.palette.length; i++)
                     GestureDetector(
+                      key: ValueKey('badge-palette-$i'),
                       onTap: () => setLocal(() {
                         current = LibraryBadge.palette[i];
                         hsv = HSVColor.fromColor(colorFromArgb(current));
@@ -3852,7 +3870,8 @@ class LibBadges extends StatelessWidget {
               unitId: i < shown.length ? shown[i] : '',
               order: colorOrder,
               kind: i < shown.length
-                  ? LibraryBadge.entryKindOfUnit(shown[i])
+                  ? LibraryBadge.settingsRowKind(shown[i],
+                      isTop: UnitBadgeRegistry.mediaNames.containsKey(shown[i]))
                   : LibEntryKind.unit,
               color: LibraryBadge.colorForUnit(shown[i], order: colorOrder),
             ),
@@ -9944,6 +9963,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       return;
     }
     final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
+    final badgeUnit = UnitBadgeRegistry.badgeUnit(cfg.serverIdFor(r.id), r.unitId);
     final b = basicLibFromJson(raw,
         id: r.id, rel: rel, fallbackName: '${raw['name'] ?? ''}');
     Navigator.of(context).push(DiziRoute(
@@ -9965,12 +9985,14 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                 (_) => PlayerPage(works: works, start: index, lib: b.id))),
         badgeOrder: List.of(UnitBadgeRegistry.order),
         sourceLabel: r.unitName,
-        sourceUnitId: r.unitId,
+        sourceUnitId: badgeUnit,
         sourceColor: r.unitId.isEmpty
             ? LibraryBadge.gray
-            : LibraryBadge.colorForUnit(r.unitId),
+            : LibraryBadge.colorForUnit(badgeUnit),
         sourceMediaLabel: r.topName,
-        sourceMediaId: r.topId,
+        sourceMediaId: UnitBadgeRegistry.mediaForUnit(badgeUnit).isEmpty
+            ? r.topId
+            : UnitBadgeRegistry.mediaForUnit(badgeUnit),
       ),
     ));
   }

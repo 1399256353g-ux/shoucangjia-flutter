@@ -1132,14 +1132,14 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
       valueListenable: LibraryBadge.revision,
       builder: (_, __, ___) {
         final argb =
-            LibraryBadge.colorForUnit(unit.id, order: UnitBadgeRegistry.order);
+            LibraryBadge.colorForUnit(unit.badgeId, order: UnitBadgeRegistry.order);
         return Align(
           alignment: Alignment.centerLeft,
           child: LibBadgeChip(
             key: ValueKey('unit-top-entry-${unit.id}'),
             label: libEntryTitle(unit.id, unit.name),
             color: argb,
-            unitId: unit.id,
+            unitId: unit.badgeId,
             kind: LibEntryKind.top,
           ),
         );
@@ -1184,7 +1184,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
                     headers: widget.headers,
                     fallbackIcon: Icons.folder_copy_outlined,
                     tint: widget.topCard
-                        ? LibraryBadge.colorForUnit(unit.id, order: UnitBadgeRegistry.order)
+                        ? LibraryBadge.colorForUnit(unit.badgeId, order: UnitBadgeRegistry.order)
                         : null,
                     libId: unit.coverLib?.id ?? '',
                   ),
@@ -1784,7 +1784,7 @@ class _BasicLibCardState extends State<BasicLibCard> {
   }
 
   Widget _badge() {
-    final unitId = LibraryBadge.scopedId(widget.basic.serverId,
+    final unitId = UnitBadgeRegistry.badgeUnit(widget.basic.serverId,
         widget.unitKey.isEmpty ? widget.unitLabel : widget.unitKey);
     // 后缀与颜色走同一个分发链：本库设过用本库，否则向上逐级到单元库/媒体库。
     // 此前只在有单元库时拼后缀，且拼的是**单元库**的后缀：基础库自己设的

@@ -26,10 +26,11 @@ LibTreeEntry libTreeFromUnit(UnitLibrary u) {
   final kids = <LibTreeEntry>[
     for (final c in u.children) libTreeFromUnit(c),
     for (final b in u.basics)
-      LibTreeEntry(id: b.id, name: b.name, isBasic: true),
+      LibTreeEntry(id: b.id, name: b.name, isBasic: true, parentBadgeId: u.badgeId),
   ];
   return LibTreeEntry(
     id: u.id,
+    badgeId: u.badgeId,
     name: u.name,
     children: sortedLibEntries(kids),
   );
@@ -48,6 +49,7 @@ List<LibTreeEntry> mergeLibTreeSiblings(Iterable<LibTreeEntry> entries) {
       else
         LibTreeEntry(
           id: group.first.id,
+          badgeId: group.first.badgeId,
           name: group.first.name,
           children: mergeLibTreeSiblings(group.expand((e) => e.children)),
         ),
@@ -70,12 +72,16 @@ class LibTreeEntry {
   final String id;
   final String name;
   final bool isBasic;
+  final String? badgeId;
+  final String? parentBadgeId;
   final List<LibTreeEntry> children;
 
   const LibTreeEntry({
     required this.id,
     required this.name,
     this.isBasic = false,
+    this.badgeId,
+    this.parentBadgeId,
     this.children = const <LibTreeEntry>[],
   });
 }
@@ -160,9 +166,9 @@ class LibTreeView extends StatelessWidget {
   Widget _tile(BuildContext context, LibTreeEntry e, List<String> ancestors) {
     final order = UnitBadgeRegistry.order;
     final tint = colorFromArgb(e.isBasic
-        ? LibraryBadge.basicColorFor(e.id,
-            ancestors.isEmpty ? '' : ancestors.last, order: order)
-        : LibraryBadge.colorForUnit(e.id, order: order));
+        ? LibraryBadge.basicColorFor(e.badgeId ?? e.id,
+            e.parentBadgeId ?? (ancestors.isEmpty ? '' : ancestors.last), order: order)
+        : LibraryBadge.colorForUnit(e.badgeId ?? e.id, order: order));
     final pad = EdgeInsets.only(left: ancestors.length * 16.0);
     final selection = _subtree(e);
     final all = _all(selection);
