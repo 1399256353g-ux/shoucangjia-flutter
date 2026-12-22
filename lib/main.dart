@@ -1514,12 +1514,9 @@ List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
   }
   final result = <LibTreeEntry>[];
   for (final group in groups.entries) {
-    final roots = <String, LibTreeEntry>{};
-    for (final root in libTreeRootsOf(group.value)) {
-      roots.putIfAbsent(root.id, () => root);
-    }
-    if (roots.values.any((r) => r.children.any((c) => !c.isBasic))) {
-      result.addAll(roots.values);
+    final roots = mergeLibTreeSiblings(libTreeRootsOf(group.value));
+    if (roots.any((r) => r.children.any((c) => !c.isBasic))) {
+      result.addAll(roots);
       continue;
     }
     final basics = <String, BasicLib>{
@@ -1529,7 +1526,7 @@ List<LibTreeEntry> libTreeRootsWithFallback(Iterable<LibMeta> ms) {
     final rel = libTreeRootsFromBasics(basics.values,
         rootName: libMediaNameOf(group.value),
         scope: group.key.isEmpty ? '' : '${group.key}/');
-    result.addAll(rel.isEmpty ? roots.values : rel);
+    result.addAll(rel.isEmpty ? roots : rel);
   }
   return result;
 }
@@ -19108,7 +19105,9 @@ class _RecommendPageState extends State<RecommendPage> {
                     onOpen: _openFilter,
                     onClear: () => _applyFilter(AuthorFilterState()),
                     summary: _filter.isActive
-                        ? '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}'
+                        ? (visible.isEmpty && (_fill != null || loading)
+                            ? '正在按筛选条件补充推荐…'
+                            : '${authorFilterSummary(_filter, opts)} · 命中 ${visible.length}/${works.length}')
                         : null,
                   ),
                   // owner 2026-12-13：到上限就停，提示下拉刷新换一批。

@@ -35,6 +35,25 @@ LibTreeEntry libTreeFromUnit(UnitLibrary u) {
   );
 }
 
+/// 同一连接可能有多个注册库共享根。只合并同一父级下的同类同 id 节点。
+List<LibTreeEntry> mergeLibTreeSiblings(Iterable<LibTreeEntry> entries) {
+  final groups = <(bool, String), List<LibTreeEntry>>{};
+  for (final entry in entries) {
+    groups.putIfAbsent((entry.isBasic, entry.id), () => []).add(entry);
+  }
+  return sortedLibEntries([
+    for (final group in groups.values)
+      if (group.first.isBasic || group.length == 1)
+        group.first
+      else
+        LibTreeEntry(
+          id: group.first.id,
+          name: group.first.name,
+          children: mergeLibTreeSiblings(group.expand((e) => e.children)),
+        ),
+  ]);
+}
+
 /// 按显示名排序树节点（同名按 id，保证稳定）。
 List<LibTreeEntry> sortedLibEntries(List<LibTreeEntry> list,
     {String Function(LibTreeEntry e)? nameOf}) {
