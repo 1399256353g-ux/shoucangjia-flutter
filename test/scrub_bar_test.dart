@@ -3,6 +3,66 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/player_controls.dart';
 
 void main() {
+  testWidgets('从按钮横拖跨重建连续预览，取消不提交，点按与竖滑独立', (t) async {
+    final ends = <bool>[];
+    final positions = <double>[];
+    var taps = 0;
+    var pages = 0;
+    var active = false;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
+      builder: (_, refresh) => Stack(children: [
+        if (!active) const SizedBox(),
+        Positioned(
+          key: const ValueKey('player-taskbar'),
+          bottom: 0, left: 0, right: 0, height: 56,
+          child: ProgressDrag(
+            hold: () {}, release: () {},
+            start: (p) {
+              positions.add(p.dx);
+              refresh(() => active = true);
+            },
+            move: (p) => positions.add(p.dx),
+            finish: (commit) {
+              ends.add(commit);
+              refresh(() => active = false);
+            },
+            onPageDrag: (_, __) => pages++,
+            child: IgnorePointer(
+              ignoring: active,
+              child: TextButton(onPressed: () => taps++, child: const Text('1')),
+            ),
+          ),
+        ),
+      ]),
+    ))));
+    final center = t.getCenter(find.byType(TextButton));
+    for (final commit in [true, false]) {
+      final gesture = await t.startGesture(center);
+      await gesture.moveBy(const Offset(60, 0));
+      await t.pump();
+      expect(active, isTrue);
+      await gesture.moveBy(const Offset(80, -5));
+      await t.pump();
+      expect(positions.last, center.dx + 140);
+      if (commit) {
+        await gesture.up();
+      } else {
+        await gesture.cancel();
+      }
+      await t.pumpAndSettle();
+    }
+    expect(ends, [true, false]);
+    expect(taps, 0);
+    expect(pages, 0);
+    await t.tapAt(center);
+    await t.dragFrom(center, const Offset(0, -120));
+    await t.pumpAndSettle();
+    expect(taps, 1);
+    expect(pages, 1);
+    expect(ends, [true, false]);
+  });
+
+
   testWidgets('拖动气泡随进度更新并在轨道两端夹紧', (tester) async {
     final fraction = ValueNotifier(0.25);
     await tester.pumpWidget(MaterialApp(home: Center(

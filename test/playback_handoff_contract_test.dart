@@ -102,9 +102,11 @@ void main() {
   test('只有任务栏与进度条可以横拖，取消不提交', () {
     expect(source, isNot(contains('video-seek-band')));
     expect(source, isNot(contains('_stageSeeking')));
-    expect(source, contains('onHorizontalDragCancel: () => _finishProgress(commit: false)'));
+    final controls = File('lib/player_controls.dart').readAsStringSync();
+    expect(source, contains('finish: (commit) => _finishProgress(commit: commit)'));
+    expect(controls, contains('onHorizontalDragCancel: () => finish(false)'));
     expect(source, contains('pictures: isV ? 0 : pics.length'));
-    expect(source, contains('onHorizontalDragStart: (d)'));
+    expect(controls, contains('onHorizontalDragStart: (d)'));
     expect(source, contains('picView(pics[drag ?? idx]'));
     expect(source, contains('child: LockedStageControls('));
     expect(source, contains('onTap: ui ? hideUiNow : showUi'));
@@ -120,8 +122,8 @@ void main() {
     expect(source, contains('height: kScrubHitHeight'));
     expect(source, isNot(contains('_scrubThin')));
     expect(source, contains('ignoring: fs && !ui'));
-    expect(source, contains('onPointerCancel: (_) {\n        _finishProgress(commit: false)'));
-    expect(source, contains('onVerticalDragEnd: taskbar'));
+    expect(controls, contains('onPointerCancel: (_) {\n        finish(false)'));
+    expect(controls, contains('onVerticalDragEnd: taskbar'));
     expect(source, contains('await target.seek(position)'));
     expect(source, contains('fs && !ui && !_scrubActive'));
     expect(source, contains('dragging: _draggingProgress'));

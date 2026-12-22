@@ -17508,7 +17508,6 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
-  double _taskbarDy = 0;
 
   void _finishProgress({required bool commit}) {
     if (_scrubActive) return _scrubEnd(commit: commit);
@@ -17530,43 +17529,30 @@ class _PlayerPageState extends State<PlayerPage>
     bool taskbar = false,
   }) {
     int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
-    return Listener(
+    return ProgressDrag(
       key: key,
-      onPointerDown: (_) => _holdControls(),
-      onPointerUp: (_) => _releaseControls(),
-      onPointerCancel: (_) {
-        _finishProgress(commit: false);
-        _releaseControls();
-      },
-      child: GestureDetector(
-      behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
-      dragStartBehavior: DragStartBehavior.down,
+      hold: _holdControls,
+      release: _releaseControls,
       onTapUp: onTapUp,
-      onVerticalDragStart: taskbar ? (_) => _taskbarDy = 0 : null,
-      onVerticalDragUpdate: taskbar ? (d) => _taskbarDy += d.delta.dy : null,
-      onVerticalDragEnd: taskbar ? (d) {
-        final height = pc.position.viewportDimension;
+      onPageDrag: taskbar ? (dy, velocity) {
         final target = pageSwipeTarget(
-          page: 1 - _taskbarDy / height,
+          page: 1 - dy / pc.position.viewportDimension,
           fromPage: 1,
-          velocity: -(d.primaryVelocity ?? 0),
+          velocity: -velocity,
         );
         if (target != 1) _step(target.toInt() - 1);
       } : null,
-      onHorizontalDragStart: (d) {
-        if (pictures == 0) return _scrubStart(d.localPosition, width);
+      start: (p) {
+        if (pictures == 0) return _scrubStart(p, width);
         stopAuto();
-        _holdControls();
-        setState(() => _picDragVN.value = index(d.localPosition));
+        setState(() => _picDragVN.value = index(p));
       },
-      onHorizontalDragUpdate: (d) {
-        if (pictures == 0) return _scrubMove(d.localPosition, width);
-        if (_picDragVN.value != null) _picDragVN.value = index(d.localPosition);
+      move: (p) {
+        if (pictures == 0) return _scrubMove(p, width);
+        if (_picDragVN.value != null) _picDragVN.value = index(p);
       },
-      onHorizontalDragEnd: (_) => _finishProgress(commit: true),
-      onHorizontalDragCancel: () => _finishProgress(commit: false),
+      finish: (commit) => _finishProgress(commit: commit),
       child: child,
-      ),
     );
   }
 
@@ -18148,7 +18134,8 @@ class _PlayerPageState extends State<PlayerPage>
                         // 0.9.293：海报的三项参数与邻页/预载/图文底图同源。
                         final posterImg = _playerImageFor(cur);
                         final posterCover = posterImg.cover;
-                        return GestureDetector(
+                        return Stack(fit: StackFit.expand, children: [
+                          GestureDetector(
                           // 默认 deferToChild：只有子组件画到的像素才响应。
                           // 视频 contain 铺在中间时，四周黑边点下去没有任何
                           // handler，点击被直接吞掉。opaque 让整块舞台都算命中。
@@ -18221,13 +18208,10 @@ class _PlayerPageState extends State<PlayerPage>
                                   }),
                                 ),
                               ),
+                          ]),
+                          ),
                             // owner 2026-11-20：舞台上不再有任何加载圈，
                             // 起播阶段由封面兜住。
-                            _stageProgressOverlay(
-                              isV: true,
-                              pics: const <String>[],
-                              idx: 0,
-                            ),
                             if (!_draggingProgress && !_locked)
                               ..._stageOverlayChildren(
                                 w: it,
@@ -18243,8 +18227,12 @@ class _PlayerPageState extends State<PlayerPage>
                                 railOpacity: railOpacity,
                                 railMs: railMs,
                               ),
-                            ]),
-                        );
+                            _stageProgressOverlay(
+                              isV: true,
+                              pics: const <String>[],
+                              idx: 0,
+                            ),
+                        ]);
                       }
                       return GestureDetector(
                         // 与视频分支同理：deferToChild 时 contain 留出的

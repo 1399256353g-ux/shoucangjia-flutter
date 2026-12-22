@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -891,6 +892,77 @@ class ScrubBubble extends StatelessWidget {
             ),
           Text(label, style: kSeekBubbleTextStyle),
         ]),
+      ),
+    );
+  }
+}
+
+/// 轨道与任务栏共用。只有赢得横拖的手势能结束本次预览。
+class ProgressDrag extends StatefulWidget {
+  const ProgressDrag({
+    super.key,
+    required this.child,
+    required this.hold,
+    required this.release,
+    required this.start,
+    required this.move,
+    required this.finish,
+    this.onTapUp,
+    this.onPageDrag,
+  });
+
+  final Widget child;
+  final VoidCallback hold;
+  final VoidCallback release;
+  final ValueChanged<Offset> start;
+  final ValueChanged<Offset> move;
+  final ValueChanged<bool> finish;
+  final GestureTapUpCallback? onTapUp;
+  final void Function(double distance, double velocity)? onPageDrag;
+
+  @override
+  State<ProgressDrag> createState() => _ProgressDragState();
+}
+
+class _ProgressDragState extends State<ProgressDrag> {
+  bool dragging = false;
+  double dy = 0;
+
+  void finish(bool commit) {
+    if (!dragging) return;
+    dragging = false;
+    widget.finish(commit);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final taskbar = widget.onPageDrag != null;
+    return Listener(
+      onPointerDown: (_) => widget.hold(),
+      onPointerUp: (_) => widget.release(),
+      // Flutter 在已胜出的横拖收到系统取消后也可能派发 end。
+      onPointerCancel: (_) {
+        finish(false);
+        widget.release();
+      },
+      child: GestureDetector(
+        behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+        dragStartBehavior: DragStartBehavior.down,
+        // 锁屏轨道也保留点按识别，避免横拖在按下时独占并提交。
+        onTapUp: taskbar ? null : (d) => widget.onTapUp?.call(d),
+        onVerticalDragStart: taskbar ? (_) => dy = 0 : null,
+        onVerticalDragUpdate: taskbar ? (d) => dy += d.delta.dy : null,
+        onVerticalDragEnd: taskbar
+            ? (d) => widget.onPageDrag!(dy, d.primaryVelocity ?? 0)
+            : null,
+        onHorizontalDragStart: (d) {
+          dragging = true;
+          widget.start(d.localPosition);
+        },
+        onHorizontalDragUpdate: (d) => widget.move(d.localPosition),
+        onHorizontalDragEnd: (_) => finish(true),
+        onHorizontalDragCancel: () => finish(false),
+        child: widget.child,
       ),
     );
   }
