@@ -952,6 +952,14 @@ class LibMeta {
   /// 「查不到时给空串」与「查不到时回落 `secret`」两种口径并存，同一张基础库
   /// 卡片在不同页面会被算成「无归属」或「归属库根」。判定只有一处之后，
   /// 回落策略由调用点显式写出来，不再藏在 `?? ''` 里。
+  String badgeUnit(String id) {
+    final tree = unitTree;
+    if (tree != null && !tree.children.any((u) => u.isMediaRoot)) return id;
+    return LibraryBadge.scopedId(sourceServerId, id);
+  }
+
+  String badgeParent(String basic) => badgeUnit(unitOfBasic(basic));
+
   String unitOfBasic(String basicId) => unitIdOfBasic(basicToUnit, basicId);
 
   /// P3：基础库 → 所属顶级节点 id（经基础库→单元库→顶级节点）。
@@ -2914,8 +2922,11 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   List<BasicLib> otherBasics = const [];
   List<LibMeta> _colorSources = const [];
   LibMeta? _sourceFor(String id) {
+    final server = nodeKeyServerId(id);
     for (final source in _colorSources) {
-      if (source.basicById(id) != null || source.units.any((u) => u.id == id)) return source;
+      if (server.isNotEmpty && server == source.sourceServerId) return source;
+      if (source.basicById(id) != null || source.units.any((u) => u.id == id) ||
+          source.tops.any((u) => u.id == id)) return source;
     }
     return null;
   }
@@ -3113,9 +3124,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     final customized = <String>[
       if (LibraryBadge.hasOwnColor(top.id)) '本库',
       for (final u in subUnits)
-        if (LibraryBadge.hasOwnColor(u.id)) u.name,
+        if (LibraryBadge.hasOwnColor(u.badgeId)) u.name,
       for (final b in subBasics)
-        if (LibraryBadge.hasOwnBasicColor(b.id)) b.name,
+        if (LibraryBadge.hasOwnBasicColor(LibraryBadge.scopedId(top.node.serverId, b.id))) b.name,
     ];
     final emojiCount = <String>[
       if (LibraryBadge.isEmojiExplicit(top.id)) top.id,
@@ -3192,7 +3203,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
           // 媒体库下第一层单元库、它的下级、再下级的基础库全排在同一层，
           // 层级表述就是从那里开始错的。改成按树递归：每个单元库展开后
           // 才是它自己的基础库与下级。
-          for (final b in top.basics) _basicTile(b, depth: 1),
+          for (final b in top.basics) _basicTile(b, parent: top, depth: 1),
           for (final c in top.children) ..._unitNode(c, depth: 1),
           const SizedBox(height: 8),
         ],
@@ -3210,7 +3221,8 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       inheritedFrom.isEmpty
           ? ''
           : libEntryTitle(
-              inheritedFrom, _sourceFor(inheritedFrom)?.unitNameOf(inheritedFrom) ?? '');
+              LibraryBadge.localId(inheritedFrom),
+              _sourceFor(inheritedFrom)?.topLabelFor(LibraryBadge.localId(inheritedFrom)) ?? '');
 
 
   /// 按树递归画一个单元库节点：本行 → 它自己的基础库 → 它的下级。
@@ -3220,7 +3232,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   List<Widget> _unitNode(UnitLibrary u, {int depth = 1}) {
     final out = <Widget>[_libTile(u, depth: depth)];
     for (final b in u.basics) {
-      out.add(_basicTile(b, depth: depth + 1));
+      out.add(_basicTile(b, parent: u, depth: depth + 1));
     }
     for (final c in u.children) {
       out.addAll(_unitNode(c, depth: depth + 1));
@@ -3230,12 +3242,12 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
 
   Widget _libTile(UnitLibrary u,
       {bool isTop = false, int depth = 1}) {
-    final id = u.id;
+    final id = u.badgeId;
     // 0.9.353：这一行原来写 `labelOrId(id, u.name)`——只做回落、**不剥序号**，
     // 于是设置页里单元库行显示 `(1) 名称`，而同一个单元库在卡片/词条/爬虫页
     // 都是 `名称`（owner 2026-11-25：「省略序号设置要同步应用」）。
     // 与其余入口同一个出口。
-    final name = libEntryTitle(id, u.name);
+    final name = libEntryTitle(u.id, u.name);
     // D1：自定义色可能以 rel / node:rel 任一形式落盘，统一走归一化查询。
     // 顶级与下级各写一遍 `topColorFor(...) ?? …` 是两处口径：顶级换了来源
     // 之后其中一处必然漏（实测顶级选「自动分配」仍显示旧自定义色）。
@@ -3298,7 +3310,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       title: Row(children: [
         Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
         const SizedBox(width: 8),
-        LibBadgeChip(label: name, color: color, unitId: id, kind: rowKind),
+        LibBadgeChip(label: name, color: color, unitId: id, order: _orderFor(id), kind: rowKind),
       ]),
       // L14 第三十三出口：设置页单元库词条副标题是 `N 个基础库 · 分发说明`。
       // 结构一变（某个单元库下接入/移除基础库）这里就重写；比例字形下
@@ -3357,21 +3369,22 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     );
   }
 
-  Widget _basicTile(BasicLib b, {int depth = 1}) {
-    final unitId = _sourceFor(b.id)?.unitOfBasic(b.id) ?? '';
+  Widget _basicTile(BasicLib b, {int depth = 1, UnitLibrary? parent}) {
+    final unitId = parent?.badgeId ?? _sourceFor(b.id)?.badgeParent(b.id) ?? '';
+    final id = LibraryBadge.scopedId(nodeKeyServerId(unitId), b.id);
 
-    final color = LibraryBadge.basicColorFor(b.id, unitId, order: _orderFor(b.id));
+    final color = LibraryBadge.basicColorFor(id, unitId, order: _orderFor(id));
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
     // 于是「来源=自动分配」被显示成「继承」，改了来源看不出变化。
-    final own = LibraryBadge.hasOwnBasicColor(b.id);
+    final own = LibraryBadge.hasOwnBasicColor(id);
     // 基础库的继承源从「所属单元库本层」开始逐级上行——中间层单元库设的色
     // 会先于媒体库根被拿到的。旧写法只看 `inheritsTopColor(unitId)`（只到
     // 媒体库根那一跳），于是「这张卡的色是从中间层单元库来的」在设置页
     // 显示成「继承上级」但说不出来源，与卡片实际颜色对不上。
     final inheritedFrom =
-        LibraryBadge.inheritedColorFromBasic(b.id, unitId);
+        LibraryBadge.inheritedColorFromBasic(id, unitId);
     final sourceLabel = LibraryBadge.sourceLabelOf(
-      LibraryBadge.sourceForBasic(b.id),
+      LibraryBadge.sourceForBasic(id),
       hasOwn: own,
       inherits: inheritedFrom.isNotEmpty,
       sourceName: _inheritedSourceName(inheritedFrom),
@@ -3395,8 +3408,10 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         LibBadgeChip(
             label: name,
             color: color,
-            unitId: b.id,
-            emoji: LibraryBadge.basicEmojiFor(b.id, unitId),
+            unitId: id,
+            parentId: unitId,
+            order: _orderFor(id),
+            emoji: LibraryBadge.basicEmojiFor(id, unitId),
             kind: LibEntryKind.basic),
       ]),
       // L14 第三十四出口：设置页基础库词条副标题是 `N 作者 · M 作品`，
@@ -3420,21 +3435,21 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // emoji 与颜色走同一张词条：基础库自己设过后缀由
         // `basicEmojiFor` 优先取本层值（见 library_badge.dart）。
         final chosen = await _showBadgeDialog(
-            name, b.id, color,
+            name, id, color,
             kind: LibraryBadge.settingsRowKind(b.id, basic: true));
         if (chosen == null) return;
         // 先写来源：setSource 在非「自定义」时会清掉本层自定义色，
         // 顺序反了会把刚设的色删掉（与上面单元库行同一顺序）。
-        await LibraryBadge.setSource(b.id, chosen.source, basic: true);
+        await LibraryBadge.setSource(id, chosen.source, basic: true);
         await LibraryBadge.setBasicColor(
-            b.id,
+            id,
             chosen.source == BadgeColorSource.fixedCustom && !chosen.reset
                 ? chosen.color
                 : null);
         // 本层 emoji：restore 时写空串（清掉本层后缀，回落到所属单元库的
         // 分发链），与单元库行的写法一致。`setEmoji` 按 id 写 `emoji` 表，
         // 基础库 id 与单元库 id 不会撞（前者是目标目录 rel）。
-        await LibraryBadge.setEmoji(b.id, chosen.reset ? null : chosen.emoji);
+        await LibraryBadge.setEmoji(id, chosen.reset ? null : chosen.emoji);
         if (mounted) setState(() {});
       },
     );
@@ -3905,12 +3920,16 @@ class UnitBadges extends StatelessWidget {
   String _unitKeyOf(String basic) {
     if (basic.isEmpty) return '';
     final local = unitKeys[basic] ?? meta?.unitOfBasic(basic) ?? '';
-    return local.isNotEmpty ? local : UnitBadgeRegistry.keys[basic] ?? '';
+    if (local.isNotEmpty) return local;
+    final server = meta?.sourceServerId ?? '';
+    return UnitBadgeRegistry.keys[LibraryBadge.scopedId(server, basic)] ??
+        UnitBadgeRegistry.keys[basic] ?? '';
   }
 
   /// 单元库 id → 名称。
   String _unitNameOf(String basic, String unitId) {
-    final direct = unitLabels[basic] ?? UnitBadgeRegistry.labels[basic];
+    final key = LibraryBadge.scopedId(meta?.sourceServerId ?? '', basic);
+    final direct = unitLabels[basic] ?? UnitBadgeRegistry.labels[key];
     if (direct != null && direct.isNotEmpty) return direct;
     return meta?.unitNameOf(unitId) ?? '';
   }
@@ -3946,7 +3965,7 @@ class UnitBadges extends StatelessWidget {
         names[unitId] = own.isNotEmpty ? own : TopNodeName.current;
         return;
       }
-      final label = _unitNameOf(basic, unitId);
+      final label = _unitNameOf(basic, LibraryBadge.localId(unitId));
       if (label.isNotEmpty) names[unitId] = label;
     }
 
@@ -3974,6 +3993,10 @@ class UnitBadges extends StatelessWidget {
     // 词条」这个种类在界面上根本不存在，owner 说「词条还是没下发」指的就是它。
     // 现在按来源基础库各生成一条（`LibEntryKind.basic`），交给折叠组件收纳：
     // 常态只显示媒体库/单元库，末尾一个 `▾N`，点它或点媒体库词条才展开。
+    String parentOf(String basic) {
+      final key = _unitKeyOf(basic);
+      return meta?.badgeUnit(key) ?? key;
+    }
     final basicChips = <BadgeChipSpec>[];
     for (final basic in sources) {
       if (basic.isEmpty) continue;
@@ -3988,18 +4011,18 @@ class UnitBadges extends StatelessWidget {
       basicChips.add(BadgeChipSpec(
         label: label,
         unitId: basic,
-        parentId: _unitKeyOf(basic),
+        parentId: parentOf(basic),
         order: List.of(UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
         kind: LibEntryKind.basic,
         // 后缀与颜色同一条链：基础库自己的后缀 → 所属单元库 → 逐级上行。
         // 不传的话绘制层会把基础库 id 当单元库 id 去查，继承段永远落空。
-        emoji: LibraryBadge.basicEmojiFor(basic, _unitKeyOf(basic)),
+        emoji: LibraryBadge.basicEmojiFor(basic, parentOf(basic)),
         // 配色顺序与同一排里的单元库词条同源：`UnitBadges` 上方给单元库词条
         // 走的是注册表（`LibBadges` 里 `orderOr`），这里若直读 `meta.unitOrder`，
         // 退化 meta（没有单元库树）时同一个作者的两条词条会用两套顺序取色。
         color: LibraryBadge.basicColorFor(
           basic,
-          _unitKeyOf(basic),
+          parentOf(basic),
           order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const []),
         ),
       ));
@@ -4023,17 +4046,25 @@ class UnitBadges extends StatelessWidget {
     final mediaIds = <String>[];
     final namesWithTop = <String, String>{...names};
     for (final unitId in ids) {
-      final topId = meta?.mediaIdFor(unitId) ?? '';
+      final local = meta?.unitTree != null;
+      final topId = local
+          ? meta!.mediaIdFor(LibraryBadge.localId(unitId))
+          : UnitBadgeRegistry.mediaForUnit(meta?.badgeUnit(unitId) ?? unitId);
       if (topId.isEmpty || ids.contains(topId) || mediaIds.contains(topId)) {
         continue;
       }
-      final label = meta?.topNameOf(topId) ?? '';
+      final label = local ? meta!.topNameOf(topId) : UnitBadgeRegistry.mediaNames[topId] ?? '';
       if (label.isEmpty) continue;
       mediaIds.add(topId);
       namesWithTop[topId] = label;
     }
     // 媒体库词条排在最前（层级从高到低），后面才是单元库与折叠的基础库。
-    final shownIds = <String>[...mediaIds, ...ids];
+    final shownIds = <String>[...mediaIds];
+    for (final id in ids) {
+      final key = meta?.badgeUnit(id) ?? id;
+      shownIds.add(key);
+      namesWithTop[key] = names[id] ?? id;
+    }
     return LibBadges(
       libIds: shownIds,
       order: meta?.unitOrder ?? const [],
@@ -4223,8 +4254,7 @@ class _AuthorGradeSettingsPageState extends State<AuthorGradeSettingsPage> {
 
   Future<void> _refresh() async {
     setState(() => _note = null);
-    // 先用本机只读缓存立即出图，再向服务端确认一次。
-    await AuthorGrade.load();
+    // 启动已加载只读缓存，刷新只接收新的服务端配置。
     final ok = await syncAuthorGradeFromServer();
     // 重建：本页数值/配色直接读 AuthorGrade 静态字段；不重建时页面停在进页
     // 那一刻的值，点「刷新」后只有提示条变化，配置看起来没生效。
@@ -5175,7 +5205,7 @@ class _DeletedMonitorPageState extends State<DeletedMonitorPage> {
                             padding: const EdgeInsets.only(left: 6),
                             child: Center(
                               child: LibraryFilterChip(
-                                  colorFor: () => LibraryBadge.colorForUnit(o.key, order: UnitBadgeRegistry.orderOr(_meta?.unitOrder ?? const [])),
+                                  colorFor: () => LibraryBadge.colorForUnit(_meta?.badgeUnit(o.key) ?? o.key, order: UnitBadgeRegistry.orderOr(_meta?.unitOrder ?? const [])),
                                   key: ValueKey('deleted-top-${o.key}'),
                                   label: Text(
                                       '${_topLabel(o.key)} ${formatCount(o.value)}',
@@ -7146,13 +7176,13 @@ class _LibraryPageState extends State<LibraryPage> {
       }
     }
     String unitLabelOf(BasicLib b) {
-      final u = root == null ? null : unitForBasic(root, b.id);
+      final u = root == null ? null : unitForBasic(root, b.id, serverId: b.serverId);
       return u == null ? '' : libEntryTitle(u.id, u.name);
     }
 
     String unitKeyOf(BasicLib b) {
-      final u = root == null ? null : unitForBasic(root, b.id);
-      return u?.id ?? '';
+      final u = root == null ? null : unitForBasic(root, b.id, serverId: b.serverId);
+      return u?.badgeId ?? '';
     }
 
     Navigator.of(context).push(DiziRoute<void>(
@@ -7343,10 +7373,14 @@ class _LibraryPageState extends State<LibraryPage> {
   void _showBasic(BasicLib b, {BuildContext? from}) {
     // 作者来源词条：本基础库所属单元库（与作者卡/作者页同一口径）。
     final root = unitTree;
-    final unit = root == null ? null : unitForBasic(root, b.id);
+    final unit = root == null ? null : unitForBasic(root, b.id, serverId: b.serverId);
     // owner 2026-11-27：作者卡要能看到「属于哪个媒体库」。本页只收一个基础库，
     // 父级（媒体库根）只有这里有单元库树才能算；拿不到就不传（不编造）。
-    final media = root == null ? null : mediaRootForBasic(root, b.id);
+    final media = root == null
+        ? null
+        : root.children.any((u) => u.isMediaRoot)
+            ? mediaRootForBasic(root, b.id, serverId: b.serverId)
+            : root;
     final unitOrder = root == null
         ? const <String>[]
         : [
@@ -7361,10 +7395,10 @@ class _LibraryPageState extends State<LibraryPage> {
         mediaUrlOf: (path, {lib}) => cfg.mediaUrl(path, lib: lib ?? b.id),
         badgeOrder: List.of(UnitBadgeRegistry.orderOr(unitOrder)),
         sourceLabel: unit?.name ?? '',
-        sourceUnitId: unit?.id ?? '',
+        sourceUnitId: unit?.badgeId ?? '',
         sourceColor: unit == null
             ? LibraryBadge.gray
-            : LibraryBadge.colorForUnit(unit.id,
+            : LibraryBadge.colorForUnit(unit.badgeId,
                 order: UnitBadgeRegistry.orderOr(unitOrder)),
         sourceMediaLabel: media?.name ?? '',
         sourceMediaId: media?.id ?? '',
@@ -7379,7 +7413,7 @@ class _LibraryPageState extends State<LibraryPage> {
         // order）会退到 id 散列，同一个作者在两页两个颜色。
         basicColor: LibraryBadge.basicColorFor(
             b.id,
-            unit?.id ?? '',
+            unit?.badgeId ?? '',
             order: UnitBadgeRegistry.orderOr(unitOrder)),
         // owner 2026-12-03：「各处只调用这一个数据」。
         // 合并卡已经写明这个人属于哪几个基础库，直接把它带进作者页——
@@ -10662,9 +10696,6 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       PerfDiagnostics.instance.endSpan('page:authors');
     });
     loadLibs();
-    AuthorGrade.load().then((_) {
-      if (mounted) setState(() {});
-    });
     _loadSort();
     load();
     _scroll.addListener(_maybeLoadMore);
@@ -12545,8 +12576,6 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// 拖动索引只通知主图与分段条。
   final ValueNotifier<int?> _picDragVN = ValueNotifier<int?>(null);
-  bool _scrubThin = false;
-  Timer? _scrubThinTimer;
   // H13：简介在任务栏内展开（不再弹独立窗口）
   bool captionOpen = false;
   int pointers = 0;
@@ -15013,7 +15042,6 @@ class _PlayerPageState extends State<PlayerPage>
     // owner 2026-11-21：呼出的进度条要能被单击收回。
     // 进度条本身只认拖动（点按已不 seek），所以单击落到舞台时统一收起。
     if (_scrubActive || _scrubHover) {
-      _scrubThinTimer?.cancel();
       setState(() {
         _scrubActive = false;
         _scrubHover = false;
@@ -15105,7 +15133,6 @@ class _PlayerPageState extends State<PlayerPage>
     // 与进度条同步收起：清掉拖动/悬停状态，避免残留让进度条“粘”在屏幕上
     _scrubActive = false;
     _scrubHover = false;
-    _scrubThinTimer?.cancel();
     hideTimer?.cancel();
     hideTimer = null;
     _hideDeadline.clear();
@@ -16091,7 +16118,6 @@ class _PlayerPageState extends State<PlayerPage>
     _releasePlayerPool();
     pc.dispose();
     focus.dispose();
-    _scrubThinTimer?.cancel();
     _winResizeTimer?.cancel();
     _scrubFracVN.dispose();
     _picDragVN.dispose();
@@ -17487,6 +17513,17 @@ class _PlayerPageState extends State<PlayerPage>
   // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
   double _taskbarDy = 0;
 
+  void _finishProgress({required bool commit}) {
+    if (_scrubActive) return _scrubEnd(commit: commit);
+    final k = _picDragVN.value;
+    if (k == null) return;
+    setState(() {
+      if (commit) _setPicIndex(k);
+      _picDragVN.value = null;
+    });
+    _releaseControls();
+  }
+
   Widget _progressDrag({
     Key? key,
     required double width,
@@ -17496,17 +17533,6 @@ class _PlayerPageState extends State<PlayerPage>
     bool taskbar = false,
   }) {
     int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
-    void finish(bool commit) {
-      if (pictures == 0) return _scrubEnd(commit: commit);
-      final k = _picDragVN.value;
-      if (k == null) return;
-      setState(() {
-        if (commit) _setPicIndex(k);
-        _picDragVN.value = null;
-      });
-      _releaseControls();
-    }
-
     return GestureDetector(
       key: key,
       behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
@@ -17533,8 +17559,8 @@ class _PlayerPageState extends State<PlayerPage>
         if (pictures == 0) return _scrubMove(d.localPosition, width);
         if (_picDragVN.value != null) _picDragVN.value = index(d.localPosition);
       },
-      onHorizontalDragEnd: (_) => finish(true),
-      onHorizontalDragCancel: () => finish(false),
+      onHorizontalDragEnd: (_) => _finishProgress(commit: true),
+      onHorizontalDragCancel: () => _finishProgress(commit: false),
       child: child,
     );
   }
@@ -17542,7 +17568,6 @@ class _PlayerPageState extends State<PlayerPage>
   Widget _scrubOverlay() {
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-    final persistent = ui && (desktop || fs);
     final active = _scrubActive || (!_locked && _scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
         ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
@@ -17550,7 +17575,7 @@ class _PlayerPageState extends State<PlayerPage>
     // owner 2026-11-22：进度条属于「信息层」，非全屏滑动时与信息区一起淡化；
     // 全屏走原有的显示/隐藏，不叠加第二套透明度。
     final fade = ChromeFade.infoOpacity(
-        uiVisible: ui, fullscreen: fs, swiping: _pageSwiping);
+        uiVisible: !fs || ui, fullscreen: fs, swiping: _pageSwiping);
     final fadeMs = ChromeFade.durationMs(swiping: _pageSwiping);
     final layer = LayoutBuilder(builder: (_, c) {
         final width = c.maxWidth;
@@ -17574,7 +17599,7 @@ class _PlayerPageState extends State<PlayerPage>
                             target: previewPosition(dur, f),
                           ),
                   active: active,
-                  visible: active || _scrubThin || persistent,
+                  visible: true,
                   labelFor: (f) => dur.inMilliseconds > 0
                       ? '${fmt(dur * f)} / ${fmt(dur)}'
                       : '',
@@ -17583,33 +17608,32 @@ class _PlayerPageState extends State<PlayerPage>
             ),
           ),
           // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
-          if (persistent || _scrubThin || active)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: active ? kScrubActiveHeight : kScrubThinHeight,
-              child: MouseRegion(
-                // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
-                onEnter: (_) {
-                  if (_scrubHover) return;
-                  if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
-                  setState(() => _scrubHover = true);
-                },
-                onExit: (_) {
-                  if (!_scrubHover) return;
-                  setState(() => _scrubHover = false);
-                },
-                child: _progressDrag(
-                  width: width,
-                  child: const ColoredBox(color: Colors.transparent),
-                  onTapUp: desktop
-                      ? (d) => _scrubTapSeek(d.localPosition, width)
-                      : null,
-                ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: active ? kScrubActiveHeight : kScrubThinHeight,
+            child: MouseRegion(
+              // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
+              onEnter: (_) {
+                if (_scrubHover) return;
+                if (fs && !ui) return; // 全屏清屏状态下不因悬停把进度条叫出来
+                setState(() => _scrubHover = true);
+              },
+              onExit: (_) {
+                if (!_scrubHover) return;
+                setState(() => _scrubHover = false);
+              },
+              child: _progressDrag(
+                width: width,
+                child: const ColoredBox(color: Colors.transparent),
+                onTapUp: desktop
+                    ? (d) => _scrubTapSeek(d.localPosition, width)
+                    : null,
               ),
             ),
-        ]);
+          ),
+      ]);
       });
     return Positioned(
       left: 0,
@@ -17642,7 +17666,6 @@ class _PlayerPageState extends State<PlayerPage>
     final f = _scrubFractionOf(p, width);
     if (f == null) return;
     _holdControls();
-    _scrubThinTimer?.cancel();
     _scrubFrac = f;
     _scrubFracVN.value = f;
     setState(() => _scrubActive = true);
@@ -17694,17 +17717,11 @@ class _PlayerPageState extends State<PlayerPage>
     setState(() {
       _scrubActive = false;
       _scrubFrac = null;
-      _scrubThin = true;
     });
     _releaseControls();
     // 全屏松手后重新给功能区完整的一段停留时间，避免拖动前残留的
     // 隐藏截止时刻在松手瞬间就把 UI 收走。
     if (fs) showUi();
-    _scrubThinTimer?.cancel();
-    _scrubThinTimer = Timer(const Duration(milliseconds: kScrubThinHoldMs), () {
-      if (!mounted) return;
-      setState(() => _scrubThin = false);
-    });
   }
 
 
@@ -17994,6 +18011,7 @@ class _PlayerPageState extends State<PlayerPage>
                 _releaseControls();
           },
           onPointerCancel: (e) {
+            _finishProgress(commit: false);
             _lpTracker.cancel();
             _lpTimer?.cancel();
             _stagePointers.remove(e.pointer);
@@ -18418,7 +18436,7 @@ class _PlayerPageState extends State<PlayerPage>
                   // P2：任务栏自成一画层，视频层/进度条的局部重绘不波及它。
                   child: RepaintBoundary(
                     child: IgnorePointer(
-                      ignoring: !ui,
+                      ignoring: fs && !ui,
                       child: AnimatedOpacity(
                         opacity: chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
@@ -18428,7 +18446,9 @@ class _PlayerPageState extends State<PlayerPage>
                           width: viewSize.width,
                           taskbar: true,
                           pictures: isV ? 0 : pics.length,
-                          child: Container(
+                          child: IgnorePointer(
+                            ignoring: !ui,
+                            child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
                           // 全屏保留旧的 10/6 内边距与无分割线外观。
@@ -18518,6 +18538,7 @@ class _PlayerPageState extends State<PlayerPage>
                                 ]),
                           ),
                         ),
+                          ),
                         ),
                       ),
                     ),
@@ -19695,7 +19716,10 @@ Future<bool> syncAuthorGradeFromServer({String? lib}) async {
   final j = jsonObjectOrEmpty(r);
   if (j.isEmpty) return false;
   final ok = AuthorGrade.applyRemote(j);
-  if (ok) await AuthorGrade.cacheLocal();
+  if (ok) {
+    LibraryBadge.revision.value++;
+    await AuthorGrade.cacheLocal();
+  }
   return ok;
 }
 
@@ -21437,7 +21461,7 @@ class _AuthorPageState extends State<AuthorPage> {
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
                           child: LibraryFilterChip(
-                                  colorFor: () => LibraryBadge.colorForUnit(o.key, order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
+                                  colorFor: () => LibraryBadge.colorForUnit(meta?.badgeUnit(o.key) ?? o.key, order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-top-${o.key}'),
                               label: Text(
                                   '${_topLabel(o.key)} ${formatCount(o.value)}',
@@ -21476,7 +21500,7 @@ class _AuthorPageState extends State<AuthorPage> {
                         child: Center(
                           child: LibraryFilterChip(
                               colorFor: () => LibraryBadge.basicColorFor(
-                                  o.option.lib, meta?.unitOfBasic(o.option.lib) ?? '',
+                                  o.option.lib, meta?.badgeParent(o.option.lib) ?? '',
                                   order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-dir-${o.option.key}'),
                               // 多库时才带库名前缀：两个库各有一个同名
@@ -21516,7 +21540,7 @@ class _AuthorPageState extends State<AuthorPage> {
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
                           child: LibraryFilterChip(
-                                  colorFor: () => LibraryBadge.basicColorFor(o.key, meta?.unitOfBasic(o.key) ?? '', order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
+                                  colorFor: () => LibraryBadge.basicColorFor(o.key, meta?.badgeParent(o.key) ?? '', order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
                               key: ValueKey('author-lib-${o.key}'),
                               label: Text(
                                   '${libLabel(o.key)} ${formatCount(o.value)}',

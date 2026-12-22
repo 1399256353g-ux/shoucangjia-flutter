@@ -32,6 +32,8 @@ import 'label_fallback.dart';
 
 
 import 'lib_id.dart';
+import 'node_key.dart';
+import 'author_grade.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
 import 'unit_library.dart' show isMediaRootId;
@@ -122,7 +124,7 @@ class LibraryBadge {
   ///  - [fixedCustom]：自定义色（存在 [custom] 里，等价于以前「设过色」）
   /// 颜色来源偏好：unitId -> 来源。没记录的按 [BadgeColorSource.inheritTop]。
   /// 颜色来源的落盘写法。缺省值 [BadgeColorSource.inheritTop] 返回 null
-  /// （不写表），这样「从没设过」和「设成继承」在表里同形。
+  /// 旧键不写缺省来源。带连接的键须保留显式继承，避免再次套用旧表。
   ///
   /// 0.9.396：表里改存**枚举名**，与图案表（[applyPatternJson] /
   /// [encodePatterns] 用 `kind.name`）同一套编码。此前这张表存 'auto'/'custom'
@@ -165,17 +167,37 @@ class LibraryBadge {
   }
 
   /// 基础库的颜色来源（缺省继承顶级）。
+  // 节点和基础库只在所属连接内唯一。媒体库根本身已有连接标识。
+  static String scopedId(String server, String id) {
+    if (server.isEmpty || id.isEmpty || id.contains(kNodeKeySep) ||
+        id == 'secret' || isMediaRootId(id)) return id;
+    return nodeKey(server, relOf(id));
+  }
+
+  static String localId(String id) =>
+      id.contains(kNodeKeySep) ? nodeKeyRel(id) : id;
+
+  // 旧表没有连接维度。某连接明确选过来源后，不能再读回旧覆盖色。
+  static T? _preference<T>(Map<String, T> table, String id,
+      {bool basic = false}) {
+    final value = lookupByLibId(table, id);
+    if (value != null || !id.contains(kNodeKeySep)) return value;
+    final sources = basic ? _basicSource : _colorSource;
+    if (sources.containsKey(id)) return null;
+    return lookupByLibId(table, localId(id));
+  }
+
   static BadgeColorSource sourceForBasic(String basicId) {
     if (basicId.isEmpty) return BadgeColorSource.inheritTop;
     // 读端与写端同一条规则：写端用 `removeByLibId` 删掉 `b` / `node:b`
     // 两种等价键，读端原样按下标查就会「设置页写着自动、卡片还是旧色」。
-    return _sourceFromWire(lookupByLibId(_basicSource, basicId));
+    return _sourceFromWire(_preference(_basicSource, basicId, basic: true));
   }
 
   /// 某单元库的颜色来源（缺省继承顶级）。
   static BadgeColorSource sourceFor(String unitId) {
     if (unitId.isEmpty) return BadgeColorSource.inheritTop;
-    return _sourceFromWire(lookupByLibId(_colorSource, unitId));
+    return _sourceFromWire(_preference(_colorSource, unitId));
   }
 
   /// 两张来源表的编码（唯一一处：读盘 [applySourceJson] 与落盘 [encodeSources]）。
@@ -203,8 +225,9 @@ class LibraryBadge {
       if (name.isEmpty) continue;
       final src = _sourceFromWire(e.value.toString());
       final wire = wireOfSource(src);
-      if (wire == null) continue;
-      table[name] = wire;
+      if (wire != null || (name.contains(kNodeKeySep) && e.value == src.name)) {
+        table[name] = src.name;
+      }
     }
   }
 
@@ -212,7 +235,7 @@ class LibraryBadge {
   static Map<String, String> sourceSnapshot({bool basic = false}) =>
       Map<String, String>.unmodifiable(basic ? _basicSource : _colorSource);
 
-  /// 设置颜色来源。选 [BadgeColorSource.fixedCustom] 之前应已写入 [custom]；
+  /// 设置颜色来源。自定义来源和色值由设置页依次保存。
   /// 切到其它来源时清掉本层自定义色，避免「来源说自动、实际还有残留自定义」。
   static Future<void> setSource(String unitId, BadgeColorSource src,
       {bool basic = false}) async {
@@ -220,8 +243,8 @@ class LibraryBadge {
     final table = basic ? _basicSource : _colorSource;
     removeByLibId(table, unitId);
     final wire = wireOfSource(src);
-    // 缺省值不写表：表里只存在「设过」的条目，编码才不用同时处理「继承」这一档。
-    if (wire != null) table[unitId] = wire;
+    // 连接内显式恢复继承时保留来源，隔离旧表里未分连接的颜色。
+    if (wire != null || unitId.contains(kNodeKeySep)) table[unitId] = src.name;
     if (src != BadgeColorSource.fixedCustom) {
       // 来源不是「自定义」时清掉本层自定义色：否则会出现「来源写着自动、
       // 实际还在用残留自定义色」——这正是 owner 说的「恢复自动没反应」。
@@ -344,6 +367,7 @@ class LibraryBadge {
   /// 自动色能等于自定义色时，「来源」这个选项就名存实亡：用户选了自动、看到
   /// 的还是自己以前挑的颜色，只会认为开关又没生效。
   static int autoColorOf(String unitId, {List<String> order = const []}) {
+    unitId = localId(unitId);
     for (final f in idFormsOf(unitId)) {
       final i = order.indexOf(f);
       if (i >= 0) return autoColorAt(i);
@@ -389,12 +413,7 @@ class LibraryBadge {
     if (src == BadgeColorSource.autoAssign) {
       return autoColorOf(unitId, order: order);
     }
-    // 本层色已在上面取过。[colorValueAt] 按归属只查一张表（[ownsTopTable]：
-    // 媒体库根 → topCustom、其余 → custom），两张表不会串色。
-    if (src == BadgeColorSource.fixedCustom) {
-      // 声明了自定义但没有值（被清过）：回落到自动配色，不留一个空壳状态。
-      return autoColorOf(unitId, order: order);
-    }
+    // 旧记录可能只有自定义来源，没有色值。继续向直接上级查找。
     // owner 2026-11-27：「上级结构生成的词条要分发给下级啊」。
     //
     // 从**直接上级**开始逐级上行，第一个设过色的那层就是分发源。
@@ -572,12 +591,12 @@ class LibraryBadge {
       final top = topColorFor(id);
       if (top != null) return top;
     }
-    final own = lookupByLibId(custom, id);
+    final own = _preference(custom, id);
     if (own != null) return own;
     // 旧版单连接树曾把顶级单元库当作媒体库根，把本层色写进 topCustom。
     // 读端兜底再查一次 topCustom，避免升级后同一份设置在设置页可见、
     // 在播放页/作者页却回落到自动色（owner 反馈的「词条一股脑绿色」）。
-    return lookupByLibId(topCustom, id);
+    return _preference(topCustom, id);
   }
 
   /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
@@ -619,7 +638,7 @@ class LibraryBadge {
 
   /// 这一层「有没有设过 emoji 后缀」（只看本层，不含继承）。
   static bool hasEmojiAt(String id) =>
-      id.isNotEmpty && (lookupByLibId(emoji, id) ?? '').isNotEmpty;
+      id.isNotEmpty && (lookupByLibId(emoji, localId(id)) ?? '').isNotEmpty;
 
   /// 设置页「媒体库」那一行该用哪一级的词条层级 —— **唯一判定**。
   ///
@@ -658,6 +677,7 @@ class LibraryBadge {
   /// 顶级单元库色，最后才是自动配色（顺序不可倒置：越具体越优先）。
   static int basicColorFor(String basicId, String unitId,
       {List<String> order = const []}) {
+    basicId = scopedId(nodeKeyServerId(unitId), basicId);
     final src = sourceForBasic(basicId);
     if (src == BadgeColorSource.autoAssign && basicId.isNotEmpty) {
       return autoColorOf(basicId, order: order);
@@ -665,9 +685,6 @@ class LibraryBadge {
     if (basicId.isNotEmpty) {
       final c = basicColorAt(basicId);
       if (c != null) return c;
-    }
-    if (src == BadgeColorSource.fixedCustom) {
-      return autoColorOf(basicId.isEmpty ? unitId : basicId, order: order);
     }
     // owner 2026-11-27：分发链要**逐级上行**，不能一下跳到媒体库根。
     //
@@ -726,7 +743,7 @@ class LibraryBadge {
   ///
   /// 现在读只有这一处，且与写端共用 [lookupByLibId]。
   static int? basicColorAt(String basicId) =>
-      basicId.isEmpty ? null : lookupByLibId(basicCustom, basicId);
+      basicId.isEmpty ? null : _preference(basicCustom, basicId, basic: true);
 
   /// 本层此刻是否从**上级**继承到颜色（没有本层色，且逐级上行有可继承色）。
   ///
@@ -757,6 +774,7 @@ class LibraryBadge {
 
   /// 基础库实际从哪一层继承了颜色（从所属单元库本层开始逐级上行）。
   static String inheritedColorFromBasic(String basicId, String unitId) {
+    basicId = scopedId(nodeKeyServerId(unitId), basicId);
     if (hasOwnBasicColor(basicId)) return '';
     if (sourceForBasic(basicId) == BadgeColorSource.autoAssign) return '';
     if (unitId.isEmpty || unitId == 'secret') return '';
@@ -792,19 +810,12 @@ class LibraryBadge {
   static String sourceLabelOf(BadgeColorSource src,
       {required bool hasOwn, required bool inherits, String sourceName = ''}) {
     if (hasOwn) return sourceShortLabel(BadgeColorSource.fixedCustom);
-    switch (src) {
-      case BadgeColorSource.autoAssign:
-        return sourceShortLabel(BadgeColorSource.autoAssign);
-      case BadgeColorSource.fixedCustom:
-        // 声明了自定义、但色被清掉：此时真实生效的是自动配色。
-        return sourceShortLabel(BadgeColorSource.autoAssign);
-      case BadgeColorSource.inheritTop:
-        // 继承源可能是媒体库根，也可能是更近的一层单元库（逐级分发），
-        // 所以文案用「上级」而不是「顶级」——「顶级单元库」按 PROJECT_RULES
-        // 只能在设计结构设置页内部使用，界面上叫「媒体库」。
-        final n = sourceName.trim();
-        return n.isEmpty ? '继承上级' : '继承 $n';
+    if (src == BadgeColorSource.autoAssign ||
+        (src == BadgeColorSource.fixedCustom && !inherits)) {
+      return sourceShortLabel(BadgeColorSource.autoAssign);
     }
+    final n = sourceName.trim();
+    return n.isEmpty ? '继承上级' : '继承 $n';
   }
 
   /// 设置/清除基础库词条色。
@@ -918,13 +929,13 @@ class LibraryBadge {
   /// `secret`（无归属兜底）不参与继承：它不在任何媒体库下面。
   static String emojiFor(String unitId) {
     if (unitId.isEmpty || unitId == 'secret') return '';
-    final own = lookupByLibId(emoji, unitId);
+    final own = lookupByLibId(emoji, localId(unitId));
     if (own != null && own.isNotEmpty) return own;
     // 显式选了「自动分配」：不继承上级，避免与颜色语义分叉。
     if (sourceFor(unitId) == BadgeColorSource.autoAssign) return '';
     final src = _upstreamOf(unitId, hasEmojiAt);
     if (src.isEmpty) return '';
-    return lookupByLibId(emoji, src) ?? '';
+    return lookupByLibId(emoji, localId(src)) ?? '';
   }
 
   /// 基础库词条的后缀：本库设过用自己的，否则与所属单元库走同一条上行链。
@@ -942,7 +953,7 @@ class LibraryBadge {
   /// 此前漏了。
   static String basicEmojiFor(String basicId, String unitId) {
     if (basicId.isNotEmpty) {
-      final own = lookupByLibId(emoji, basicId);
+      final own = lookupByLibId(emoji, localId(basicId));
       if (own != null && own.isNotEmpty) return own;
       if (sourceForBasic(basicId) == BadgeColorSource.autoAssign) return '';
     }
@@ -952,7 +963,7 @@ class LibraryBadge {
   /// 本层**自己设过**的后缀（不含继承）。设置页的「已自定义 N 项」用它：
   /// [emojiFor] 会回传继承来的后缀，拿它数「设过什么」会把整棵子树算成
   /// 自定义项，group 摘要变成永远一堆数字。
-  static String ownEmoji(String id) => lookupByLibId(emoji, id) ?? '';
+  static String ownEmoji(String id) => lookupByLibId(emoji, localId(id)) ?? '';
 
   /// 词条样式弹窗里 emoji 输入框的初值：**只取本层设置**。
   ///
@@ -1038,27 +1049,30 @@ class LibraryBadge {
 
   static Future<void> load() async {
     try {
-      // 读盘本身也只走 `prefs_json`：这里不再自己拿 sp 逐个 `getString`。
-      // 七个键里四个是 JSON 表（走 [decodePrefJson]），三个是同一条「读出来
-      // → 解析」的链路，用 [readPrefString] 取原文即可。
+      // 整份偏好读完再同步发布，避免卡片在异步读取间看到空表。
+      final values = await Future.wait([
+        for (final key in [prefsKey, topPrefsKey, basicPrefsKey,
+          colorSourcePrefsKey, basicSourcePrefsKey, emojiPrefsKey])
+          readPrefString(key),
+      ]);
       custom
         ..clear()
-        ..addAll(parse(await readPrefString(prefsKey)));
+        ..addAll(parse(values[0]));
       topCustom
         ..clear()
-        ..addAll(parse(await readPrefString(topPrefsKey)));
+        ..addAll(parse(values[1]));
       basicCustom
         ..clear()
-        ..addAll(parse(await readPrefString(basicPrefsKey)));
+        ..addAll(parse(values[2]));
       // 四张「字符串 → 表」的读盘判定都走 `decodePrefJson` 一处；
       // 这里只判「是不是对象」这个结构差异。
 
-      applySourceJson(decodePrefJson(await readPrefString(colorSourcePrefsKey)));
-      applySourceJson(decodePrefJson(await readPrefString(basicSourcePrefsKey)),
+      applySourceJson(decodePrefJson(values[3]));
+      applySourceJson(decodePrefJson(values[4]),
           basic: true);
       emoji
         ..clear()
-        ..addAll(parseEmoji(await readPrefString(emojiPrefsKey)));
+        ..addAll(parseEmoji(values[5]));
 
     } catch (_) {}
     // 0.9.390：六个 `_apply*` / 直接覆写里，只有外观 `applyStyleJson` 不通知。
@@ -1121,6 +1135,7 @@ class LibraryBadge {
   /// 后缀自己没了」。
   static Future<void> setEmoji(String unitId, String? value) async {
     if (unitId.isEmpty) return;
+    unitId = localId(unitId);
     final v = sanitizeEmoji(value ?? '');
     // 0.9.398：值没变也分两种情形——此前从没显式选过，这一按就是「选了它」
     // （哪怕选的是「无后缀」）；已经显式且值没变，才是真的空操作。
@@ -1205,17 +1220,19 @@ class LibBadgeChip extends StatelessWidget {
   }
 
   Widget _paint() {
-    // Re-resolve only with the originating tree's order and identity.
-    final local = order;
-    final color = preview || unitId.isEmpty || local == null
-        ? this.color
-        : switch (kind) {
-            LibEntryKind.basic => LibraryBadge.basicColorFor(
-                unitId, parentId, order: local),
-            LibEntryKind.top || LibEntryKind.unit =>
-              LibraryBadge.colorForUnit(unitId, order: local),
-            LibEntryKind.author => this.color,
-          };
+    // 始终按当前身份解析颜色，排序仅用于自动配色。
+    final local = order ?? const <String>[];
+    final color = switch (kind) {
+      _ when preview => this.color,
+      LibEntryKind.author => AuthorGrade.grades.contains(label)
+          ? AuthorGrade.colorForGrade(label)
+          : this.color,
+      _ when unitId.isEmpty => this.color,
+      LibEntryKind.basic => LibraryBadge.basicColorFor(
+          unitId, parentId, order: local),
+      LibEntryKind.top || LibEntryKind.unit =>
+        LibraryBadge.colorForUnit(unitId, order: local),
+    };
     final text = label.startsWith('+')
         ? label
         : () {

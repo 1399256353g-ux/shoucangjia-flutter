@@ -89,14 +89,14 @@ void main() {
     test('基础库行保存时把 emoji 一并写入', () {
       final at = src.indexOf('Widget _basicTile');
       final body = src.substring(at, at + 4000);
-      expect(RegExp(r'setEmoji\(\s*b\.id').hasMatch(body), isTrue,
-          reason: '基础库行保存必须调用 setEmoji(b.id, …)');
+      expect(RegExp(r'setEmoji\(\s*id\b').hasMatch(body), isTrue,
+          reason: '基础库行保存必须调用 setEmoji(id, …)');
     });
 
     test('基础库行显示自己的后缀（chip 收到 basicEmojiFor 值）', () {
       final at = src.indexOf('Widget _basicTile');
       final body = src.substring(at, at + 4000);
-      expect(body.contains('emoji: LibraryBadge.basicEmojiFor(b.id, unitId)'),
+      expect(body.contains('emoji: LibraryBadge.basicEmojiFor(id, unitId)'),
           isTrue,
           reason: '设置页基础库行不显示本库后缀时，用户设完会以为没保存');
     });

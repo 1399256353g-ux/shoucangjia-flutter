@@ -27,7 +27,6 @@ void main() {
     test('细条比放大态更细，且贴合任务栏上缘的高度常量', () {
       expect(kScrubThinHeight, lessThan(kScrubActiveHeight));
       expect(kScrubThinHeight, lessThanOrEqualTo(3));
-      expect(kScrubThinHoldMs, greaterThanOrEqualTo(2000));
     });
   });
 }

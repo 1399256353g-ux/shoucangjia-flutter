@@ -29,7 +29,9 @@ void main() {
       // 页面类体窗（从 _loadLibs 起到其它方法前）内不得出现 `root.children`。
       final from = src.indexOf('class _LibraryBadgeColorsPageState');
       expect(from, greaterThan(0), reason: '配色页类名变了，测试需同步更新');
-      final pageBody = src.substring(from);
+      final rest = src.substring(from);
+      final nextClass = rest.indexOf('\nclass ', 1);
+      final pageBody = nextClass > 0 ? rest.substring(0, nextClass) : rest;
       expect(pageBody.contains('root.children'), isFalse,
           reason: '配色页又开始自己按 children 判媒体库了（单连接时那是单元库）');
     });

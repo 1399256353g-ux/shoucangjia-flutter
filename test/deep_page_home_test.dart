@@ -120,9 +120,18 @@ void main() {
 
     final basicInfo = t.widget<LibCardInfo>(find.byType(LibCardInfo));
     expect(basicInfo.dense, isTrue);
-    final basicTitle = t.widget<Text>(find.text('x')).style!.fontSize!;
+    final basicTitle = t
+        .widgetList<Text>(find.descendant(
+            of: find.byType(LibCardInfo), matching: find.text('x')))
+        .map((w) => w.style!.fontSize!)
+        .reduce((a, b) => a > b ? a : b);
     final basicStats =
-        t.widget<Text>(find.textContaining('3 作者 · 30 作品')).style!.fontSize!;
+        t
+            .widget<Text>(find.descendant(
+                of: find.byType(LibCardInfo),
+                matching: find.textContaining('3 作者 · 30 作品')))
+            .style!
+            .fontSize!;
 
     // 统计行（次级信息）两类卡片完全一致；标题按卡片面积缩一档但不换层级。
     expect(basicStats, unitStats);

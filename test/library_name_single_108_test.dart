@@ -50,11 +50,11 @@ void main() {
       expect(body.contains('libEntryTitle('), isTrue);
     });
 
-    test('基础库卡片词条按「有单元库就回落单元库 id」传参', () {
+    test('基础库卡片词条使用基础库自身 id 回落', () {
       final view = codeOnly(codeOf('lib/unit_library_view.dart'));
       expect(
           view.contains(
-              'BasicLibCard.badgeText(hasUnit ? unitId : widget.basic.id,'),
+              'BasicLibCard.badgeText(widget.basic.id, widget.basic.name)'),
           isTrue);
     });
   });
