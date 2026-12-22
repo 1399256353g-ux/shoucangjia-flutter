@@ -15553,7 +15553,7 @@ class _PlayerPageState extends State<PlayerPage>
     _setVolume(volumeFromDrag(_volStart, d.globalPosition.dx - _volStartDx));
   }
 
-  void _volDragEnd([DragEndDetails? _]) {
+  void _volDragEnd() {
     if (!_volAdjusting) return;
     _volHintTimer?.cancel();
     setState(() {
