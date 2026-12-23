@@ -910,6 +910,15 @@ class UnitBadgeRegistry {
   // 首页提交整棵树，单连接元数据只替换自己的分支。
   static final mediaNames = <String, String>{};
 
+  // 旧树只有裸节点，基础库记录可能已携带连接。沿用树登记的键。
+  static String badgeUnit(String server, String id) {
+    final key = LibraryBadge.scopedId(server, id);
+    if (mediaNames.containsKey('secret') && !topOf.containsKey(key)) {
+      return LibraryBadge.localId(id);
+    }
+    return key;
+  }
+
   static String mediaForUnit(String id) {
     final top = lookupByLibId(topOf, id);
     if (top == null) return '';
@@ -956,9 +965,8 @@ class UnitBadgeRegistry {
       ..clear()
       ..addAll(parentOfUnitIds(root));
     mediaNames.clear();
-    void register(UnitLibrary u, String parent, String media) {
-      final key = LibraryBadge.scopedId(
-          media.substring(kMediaRootIdPrefix.length), u.id);
+    void register(UnitLibrary u, String parent, String media, String server) {
+      final key = LibraryBadge.scopedId(server, u.id);
       for (final b in u.basics) {
         final basic = LibraryBadge.scopedId(nodeKeyServerId(key), b.id);
         keys[basic] = key;
@@ -969,19 +977,21 @@ class UnitBadgeRegistry {
         LibraryBadge.topOfUnit[key] = media;
       }
       for (final child in u.children) {
-        register(child, key, media);
+        register(child, key, media, server);
       }
     }
     for (final media in root.children.where((u) => u.isMediaRoot)) {
       mediaNames[media.id] = media.name;
       for (final child in media.children) {
-        register(child, media.id, media.id);
+        register(child, media.id, media.id,
+            media.id.substring(kMediaRootIdPrefix.length));
       }
     }
     // In a single connection the tree itself owns the media color.
     if (root.id == 'secret' && !root.children.any((u) => u.isMediaRoot)) {
       mediaNames[root.id] = root.name;
       for (final child in root.children) {
+        register(child, root.id, root.id, child.node.serverId);
         for (final id in idFormsOf(child.id)) {
           LibraryBadge.parentOfUnit[id] = root.id;
         }

@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -818,6 +819,7 @@ String mediaSaveFileName({
 /// 所选位置跳转，随后缩回细条，3 秒后消失。Windows 端常驻细条。
 const double kScrubHotZoneHeight = 56;
 const double kPictureProgressHotZoneHeight = 28;
+const double kScrubHitHeight = 16;
 const double kScrubThinHeight = 2.5;
 const double kScrubActiveHeight = 10;
 const double kScrubKnobRadius = 6;
@@ -895,6 +897,100 @@ class ScrubBubble extends StatelessWidget {
   }
 }
 
+/// 轨道与任务栏共用。只有赢得横拖的手势能结束本次预览。
+class ProgressDrag extends StatefulWidget {
+  const ProgressDrag({
+    super.key,
+    required this.child,
+    required this.hold,
+    required this.release,
+    required this.start,
+    required this.move,
+    required this.finish,
+    this.onTapUp,
+    this.onPageDrag,
+  });
+
+  final Widget child;
+  final VoidCallback hold;
+  final VoidCallback release;
+  final ValueChanged<Offset> start;
+  final ValueChanged<Offset> move;
+  final ValueChanged<bool> finish;
+  final GestureTapUpCallback? onTapUp;
+  final void Function(double distance, double velocity)? onPageDrag;
+
+  @override
+  State<ProgressDrag> createState() => _ProgressDragState();
+}
+
+class _ProgressDragState extends State<ProgressDrag> {
+  bool dragging = false;
+  double dy = 0;
+
+  void finish(bool commit) {
+    if (!dragging) return;
+    dragging = false;
+    widget.finish(commit);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final taskbar = widget.onPageDrag != null;
+    return Listener(
+      onPointerDown: (_) => widget.hold(),
+      onPointerUp: (_) => widget.release(),
+      // Flutter 在已胜出的横拖收到系统取消后也可能派发 end。
+      onPointerCancel: (_) {
+        finish(false);
+        widget.release();
+      },
+      child: GestureDetector(
+        behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+        dragStartBehavior: DragStartBehavior.down,
+        // 锁屏轨道也保留点按识别，避免横拖在按下时独占并提交。
+        onTapUp: taskbar ? null : (d) => widget.onTapUp?.call(d),
+        onVerticalDragStart: taskbar ? (_) => dy = 0 : null,
+        onVerticalDragUpdate: taskbar ? (d) => dy += d.delta.dy : null,
+        onVerticalDragEnd: taskbar
+            ? (d) => widget.onPageDrag!(dy, d.primaryVelocity ?? 0)
+            : null,
+        onHorizontalDragStart: (d) {
+          dragging = true;
+          widget.start(d.localPosition);
+        },
+        onHorizontalDragUpdate: (d) => widget.move(d.localPosition),
+        onHorizontalDragEnd: (_) => finish(true),
+        onHorizontalDragCancel: () => finish(false),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _BubblePosition extends SingleChildLayoutDelegate {
+  const _BubblePosition(this.x);
+  final double x;
+
+  // 气泡按自身内容宽度收缩，再按 x 居中；不能继承外层 Positioned 的紧宽度，
+  // 否则整条轨道都会变成气泡底色。
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Size getSize(BoxConstraints constraints) => Size(constraints.maxWidth, 0);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+        (x - childSize.width / 2).clamp(0.0, size.width - childSize.width).toDouble(),
+        -childSize.height,
+      );
+
+  @override
+  bool shouldRelayout(_BubblePosition oldDelegate) => x != oldDelegate.x;
+}
+
 class ScrubBar extends StatelessWidget {
   const ScrubBar({
     super.key,
@@ -953,12 +1049,11 @@ class ScrubBar extends StatelessWidget {
               // owner 2026-11-18：去掉末端圆点，纯条状更干净。
               if (timeLabel.isNotEmpty)
                 Positioned(
-                  // owner 2026-11-18：时间固定显示在进度条正上方居中，
-                  // 不再跟着滑块移动，避免和头像/简介区重叠。
                   left: 0,
                   right: 0,
                   bottom: h + kScrubBubbleGap,
-                  child: Center(
+                  child: CustomSingleChildLayout(
+                    delegate: _BubblePosition(x),
                     child: ScrubBubble(
                       label: timeLabel,
                       preview: previewFor?.call(f),

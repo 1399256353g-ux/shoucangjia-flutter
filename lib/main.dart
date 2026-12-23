@@ -953,9 +953,7 @@ class LibMeta {
   /// 卡片在不同页面会被算成「无归属」或「归属库根」。判定只有一处之后，
   /// 回落策略由调用点显式写出来，不再藏在 `?? ''` 里。
   String badgeUnit(String id) {
-    final tree = unitTree;
-    if (tree != null && !tree.children.any((u) => u.isMediaRoot)) return id;
-    return LibraryBadge.scopedId(sourceServerId, id);
+    return UnitBadgeRegistry.badgeUnit(sourceServerId, id);
   }
 
   String badgeParent(String basic) => badgeUnit(unitOfBasic(basic));
@@ -1481,6 +1479,8 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   String scope = '',
 }) {
   final root = _RelDirNode();
+  final server = scope.endsWith('/') ? scope.substring(0, scope.length - 1) : scope;
+  final media = server.isEmpty ? 'secret' : mediaRootId(server);
   for (final b in basics) {
     final segs = normalizeRelPath(b.rel).split('/')
         .map((e) => e.trim())
@@ -1491,7 +1491,13 @@ List<LibTreeEntry> libTreeRootsFromBasics(
     for (var i = 0; i < segs.length - 1; i++) {
       cur = cur.dirs.putIfAbsent(segs[i], () => _RelDirNode());
     }
-    cur.leaves.add(LibTreeEntry(id: b.id, name: b.name, isBasic: true));
+    final dir = segs.take(segs.isEmpty ? 0 : segs.length - 1).join('/');
+    final basic = LibraryBadge.scopedId(server, b.id);
+    cur.leaves.add(LibTreeEntry(
+      id: b.id, name: b.name, isBasic: true, badgeId: basic,
+      parentBadgeId: UnitBadgeRegistry.keys[basic] ??
+          (dir.isEmpty ? media : LibraryBadge.scopedId(server, dir)),
+    ));
   }
   if (root.dirs.isEmpty && root.leaves.isEmpty) return const <LibTreeEntry>[];
 
@@ -1499,6 +1505,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
         for (final e in d.dirs.entries)
           LibTreeEntry(
             id: 'rel:$scope$prefix${e.key}',
+            badgeId: LibraryBadge.scopedId(server, '$prefix${e.key}'),
             name: e.key,
             children: sortedLibEntries(walk(e.value, '$prefix${e.key}/')),
           ),
@@ -1508,6 +1515,7 @@ List<LibTreeEntry> libTreeRootsFromBasics(
   return <LibTreeEntry>[
     LibTreeEntry(
       id: 'media:rel$scope',
+      badgeId: media,
       name: rootName.trim().isEmpty ? '媒体库' : rootName,
       children: sortedLibEntries(walk(root, '')),
     ),
@@ -2894,7 +2902,8 @@ class _SectionHeader extends StatelessWidget {
 /// 不允许两个兜底」的规矩整个删掉，而不是留一个永远不亮的组件。
 
 class LibraryBadgeColorsPage extends StatefulWidget {
-  const LibraryBadgeColorsPage({super.key});
+  const LibraryBadgeColorsPage({super.key, this.loadSources});
+  final Future<List<LibMeta>> Function()? loadSources;
   @override
   State<LibraryBadgeColorsPage> createState() => _LibraryBadgeColorsPageState();
 }
@@ -2964,8 +2973,15 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
     }
     try {
       final sources = <String, LibMeta>{};
-      await _loadRegisteredMetas(sources, force: _hasLoaded);
-      if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
+      final load = widget.loadSources;
+      if (load == null) {
+        await _loadRegisteredMetas(sources, force: _hasLoaded);
+        if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
+      } else {
+        for (final meta in await load()) {
+          sources[meta.sourceServerId] = meta;
+        }
+      }
       final trees = <String, LibMeta>{
         for (final source in sources.values)
           if (source.unitTree != null) source.sourceServerId: source,
@@ -3299,6 +3315,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
             : '非末级 · 不分发（下级各用自己的词条）');
 
     return ListTile(
+      key: ValueKey('badge-edit-$id'),
       contentPadding:
           EdgeInsets.fromLTRB(isTop ? 16 : (16.0 + 24 * depth), 0, 16, 0),
       leading: Container(
@@ -3592,6 +3609,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
                 Wrap(spacing: 10, runSpacing: 10, children: [
                   for (var i = 0; i < LibraryBadge.palette.length; i++)
                     GestureDetector(
+                      key: ValueKey('badge-palette-$i'),
                       onTap: () => setLocal(() {
                         current = LibraryBadge.palette[i];
                         hsv = HSVColor.fromColor(colorFromArgb(current));
@@ -3852,7 +3870,8 @@ class LibBadges extends StatelessWidget {
               unitId: i < shown.length ? shown[i] : '',
               order: colorOrder,
               kind: i < shown.length
-                  ? LibraryBadge.entryKindOfUnit(shown[i])
+                  ? LibraryBadge.settingsRowKind(shown[i],
+                      isTop: UnitBadgeRegistry.mediaNames.containsKey(shown[i]))
                   : LibEntryKind.unit,
               color: LibraryBadge.colorForUnit(shown[i], order: colorOrder),
             ),
@@ -9944,6 +9963,7 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
       return;
     }
     final rel = relUnder(_libRoot, '${raw['path'] ?? ''}');
+    final badgeUnit = UnitBadgeRegistry.badgeUnit(cfg.serverIdFor(r.id), r.unitId);
     final b = basicLibFromJson(raw,
         id: r.id, rel: rel, fallbackName: '${raw['name'] ?? ''}');
     Navigator.of(context).push(DiziRoute(
@@ -9965,12 +9985,14 @@ class _LibraryRankPageState extends State<LibraryRankPage> {
                 (_) => PlayerPage(works: works, start: index, lib: b.id))),
         badgeOrder: List.of(UnitBadgeRegistry.order),
         sourceLabel: r.unitName,
-        sourceUnitId: r.unitId,
+        sourceUnitId: badgeUnit,
         sourceColor: r.unitId.isEmpty
             ? LibraryBadge.gray
-            : LibraryBadge.colorForUnit(r.unitId),
+            : LibraryBadge.colorForUnit(badgeUnit),
         sourceMediaLabel: r.topName,
-        sourceMediaId: r.topId,
+        sourceMediaId: UnitBadgeRegistry.mediaForUnit(badgeUnit).isEmpty
+            ? r.topId
+            : UnitBadgeRegistry.mediaForUnit(badgeUnit),
       ),
     ));
   }
@@ -17476,7 +17498,7 @@ class _PlayerPageState extends State<PlayerPage>
     required List<String> pics,
     required int idx,
   }) {
-    // 锁屏时进度条由底端只读细条承担，原位进度条隐藏。
+    // 锁屏时进度条移到锁屏遮罩上方，原位进度条隐藏。
     if (_locked) return const SizedBox.shrink();
     if (!isV && pics.length < 2) return const SizedBox.shrink();
     if (!isV) {
@@ -17485,33 +17507,7 @@ class _PlayerPageState extends State<PlayerPage>
     return _scrubOverlay();
   }
 
-  /// 锁屏状态屏幕底端的只读进度细条（不可交互）。
-  Widget _lockedProgressBar({
-    required bool isV,
-    required List<String> pics,
-    required int idx,
-  }) {
-    Widget bar(double f) => Stack(fit: StackFit.expand, children: [
-          Container(color: Colors.white24),
-          FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: unitFraction(f),
-            child: Container(color: Colors.white),
-          ),
-        ]);
-    return SizedBox(
-      height: kScrubThinHeight,
-      child: isV
-          ? ValueListenableBuilder<double>(
-              valueListenable: _progressVN,
-              builder: (_, f, __) => bar(f),
-            )
-          : bar(pics.isEmpty ? 0 : (idx + 1) / pics.length),
-    );
-  }
-
   // 舞台不参与进度手势。任务栏与进度条共享同一套预览和提交逻辑。
-  double _taskbarDy = 0;
 
   void _finishProgress({required bool commit}) {
     if (_scrubActive) return _scrubEnd(commit: commit);
@@ -17533,34 +17529,29 @@ class _PlayerPageState extends State<PlayerPage>
     bool taskbar = false,
   }) {
     int index(Offset p) => picIndexAtFraction(p.dx / width, pictures);
-    return GestureDetector(
+    return ProgressDrag(
       key: key,
-      behavior: taskbar ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
-      dragStartBehavior: DragStartBehavior.down,
+      hold: _holdControls,
+      release: _releaseControls,
       onTapUp: onTapUp,
-      onVerticalDragStart: taskbar ? (_) => _taskbarDy = 0 : null,
-      onVerticalDragUpdate: taskbar ? (d) => _taskbarDy += d.delta.dy : null,
-      onVerticalDragEnd: taskbar ? (d) {
-        final height = pc.position.viewportDimension;
+      onPageDrag: taskbar ? (dy, velocity) {
         final target = pageSwipeTarget(
-          page: 1 - _taskbarDy / height,
+          page: 1 - dy / pc.position.viewportDimension,
           fromPage: 1,
-          velocity: -(d.primaryVelocity ?? 0),
+          velocity: -velocity,
         );
         if (target != 1) _step(target.toInt() - 1);
       } : null,
-      onHorizontalDragStart: (d) {
-        if (pictures == 0) return _scrubStart(d.localPosition, width);
+      start: (p) {
+        if (pictures == 0) return _scrubStart(p, width);
         stopAuto();
-        _holdControls();
-        setState(() => _picDragVN.value = index(d.localPosition));
+        setState(() => _picDragVN.value = index(p));
       },
-      onHorizontalDragUpdate: (d) {
-        if (pictures == 0) return _scrubMove(d.localPosition, width);
-        if (_picDragVN.value != null) _picDragVN.value = index(d.localPosition);
+      move: (p) {
+        if (pictures == 0) return _scrubMove(p, width);
+        if (_picDragVN.value != null) _picDragVN.value = index(p);
       },
-      onHorizontalDragEnd: (_) => _finishProgress(commit: true),
-      onHorizontalDragCancel: () => _finishProgress(commit: false),
+      finish: (commit) => _finishProgress(commit: commit),
       child: child,
     );
   }
@@ -17607,12 +17598,12 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
+          // 命中带止于信息区下缘，预览和气泡的绘制空间始终留给舞台。
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            height: active ? kScrubActiveHeight : kScrubThinHeight,
+            height: kScrubHitHeight,
             child: MouseRegion(
               // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
               onEnter: (_) {
@@ -17638,6 +17629,7 @@ class _PlayerPageState extends State<PlayerPage>
     return Positioned(
       left: 0,
       right: 0,
+      key: const ValueKey('video-progress'),
       // 未锁屏时全屏进度条保持在任务栏上方（原来位置）；只有锁屏才贴屏幕底端。
       bottom: fs && !_locked
           ? _liveTaskbarHeight(MediaQuery.paddingOf(context))
@@ -17910,7 +17902,7 @@ class _PlayerPageState extends State<PlayerPage>
     // T：进度层贴在本页舞台底边（PageView 子页 Stack 内）；作者/标题信息行
     // 在进度层上方避让，避免压住进度条。
     final chapterCount = workChapterCount(w);
-    const infoBottomInPage = 16.0;
+    const infoBottomInPage = kScrubHitHeight;
     if (!broken) _scheduleTaskbarMeasure();
     // 邻页缓存只保留当前 ±2，避免滑动久后持有过多封面。
     _neighborPages.removeWhere((k, _) => k.index < cur - 2 || k.index > cur + 2);
@@ -18011,7 +18003,6 @@ class _PlayerPageState extends State<PlayerPage>
                 _releaseControls();
           },
           onPointerCancel: (e) {
-            _finishProgress(commit: false);
             _lpTracker.cancel();
             _lpTimer?.cancel();
             _stagePointers.remove(e.pointer);
@@ -18143,7 +18134,8 @@ class _PlayerPageState extends State<PlayerPage>
                         // 0.9.293：海报的三项参数与邻页/预载/图文底图同源。
                         final posterImg = _playerImageFor(cur);
                         final posterCover = posterImg.cover;
-                        return GestureDetector(
+                        return Stack(fit: StackFit.expand, children: [
+                          GestureDetector(
                           // 默认 deferToChild：只有子组件画到的像素才响应。
                           // 视频 contain 铺在中间时，四周黑边点下去没有任何
                           // handler，点击被直接吞掉。opaque 让整块舞台都算命中。
@@ -18216,13 +18208,10 @@ class _PlayerPageState extends State<PlayerPage>
                                   }),
                                 ),
                               ),
+                          ]),
+                          ),
                             // owner 2026-11-20：舞台上不再有任何加载圈，
                             // 起播阶段由封面兜住。
-                            _stageProgressOverlay(
-                              isV: true,
-                              pics: const <String>[],
-                              idx: 0,
-                            ),
                             if (!_draggingProgress && !_locked)
                               ..._stageOverlayChildren(
                                 w: it,
@@ -18238,8 +18227,12 @@ class _PlayerPageState extends State<PlayerPage>
                                 railOpacity: railOpacity,
                                 railMs: railMs,
                               ),
-                            ]),
-                        );
+                            _stageProgressOverlay(
+                              isV: true,
+                              pics: const <String>[],
+                              idx: 0,
+                            ),
+                        ]);
                       }
                       return GestureDetector(
                         // 与视频分支同理：deferToChild 时 contain 留出的
@@ -18425,10 +18418,11 @@ class _PlayerPageState extends State<PlayerPage>
                     ),
                   ),
                 ),
-              // T：任务栏只放自身控件并固定屏幕最底；移动端全屏时隐藏，
-              // 舞台铺满（进度条仍在页内舞台底部随页滑动）。
+                ],
+              // 拖动时保留任务栏识别器和布局。
               if (!broken && !hideTaskbar)
                 Positioned(
+                  key: const ValueKey('player-taskbar'),
                   left: 0,
                   right: 0,
                   // A：实底任务栏贴屏幕底；视频舞台已按其高度内缩。
@@ -18438,7 +18432,7 @@ class _PlayerPageState extends State<PlayerPage>
                     child: IgnorePointer(
                       ignoring: fs && !ui,
                       child: AnimatedOpacity(
-                        opacity: chromeOpacity,
+                        opacity: _draggingProgress ? 0 : chromeOpacity,
                         duration: Duration(milliseconds: chromeMs),
                         curve: Curves.easeOut,
                         child: _progressDrag(
@@ -18447,7 +18441,7 @@ class _PlayerPageState extends State<PlayerPage>
                           taskbar: true,
                           pictures: isV ? 0 : pics.length,
                           child: IgnorePointer(
-                            ignoring: !ui,
+                            ignoring: !ui || _draggingProgress,
                             child: Container(
                           key: _taskbarKey,
                           // P1 §4：非全屏 56dp 纯黑 + 1px #1AFFFFFF 顶部分割线；
@@ -18551,7 +18545,6 @@ class _PlayerPageState extends State<PlayerPage>
               // 自带手势域，不与 PageView 竖向翻页抢手势。
               if (_commentVisible) _commentPanelOverlay(viewSize),
               if (_menuVisible) _stageMenuOverlay(),
-                ],
             ]),
           ),
               ),
@@ -18579,16 +18572,11 @@ class _PlayerPageState extends State<PlayerPage>
                     onPressed: _toggleScreenLock,
                   ),
                 ),
-              // 锁屏时屏幕最底端的细进度条：只读展示进度，不可交互；随 ui 显隐。
-              if (_locked && ui)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: IgnorePointer(
-                    child: _lockedProgressBar(isV: isV, pics: pics, idx: idx),
-                  ),
-                ),
+              if (_locked && ui && !broken)
+                if (isV)
+                  _scrubOverlay()
+                else if (pics.length > 1)
+                  _picProgressFlush(pics: pics, idx: idx),
             ]),
         ),
       ),

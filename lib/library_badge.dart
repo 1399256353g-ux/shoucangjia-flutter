@@ -183,7 +183,15 @@ class LibraryBadge {
     final value = lookupByLibId(table, id);
     if (value != null || !id.contains(kNodeKeySep)) return value;
     final sources = basic ? _basicSource : _colorSource;
-    if (sources.containsKey(id)) return null;
+    if (lookupByLibId(sources, id) != null) return null;
+    // 已有连接内色值时，旧裸键的自动来源不能覆盖它。
+    if (identical(table, sources) &&
+        (basic
+            ? lookupByLibId(basicCustom, id) != null
+            : lookupByLibId(custom, id) != null ||
+                lookupByLibId(topCustom, id) != null)) {
+      return null;
+    }
     return lookupByLibId(table, localId(id));
   }
 
@@ -821,7 +829,7 @@ class LibraryBadge {
   /// 设置/清除基础库词条色。
   static Future<void> setBasicColor(String basicId, int? argb) async {
     if (basicId.isEmpty) return;
-    if (basicColorAt(basicId) == argb) return;
+    if (lookupByLibId(basicCustom, basicId) == argb) return;
     // 清除必须清掉全部等价键（`b` / `node:b`）。
     //
     // 旧写法只 `remove(basicId)`：传进来的 id 若带 `node:` 前缀
@@ -1102,12 +1110,13 @@ class LibraryBadge {
   /// 清除时把同一单元库的 `rel` / `node:rel` 两种键一起删掉。
   static Future<void> setColor(String libId, int? argb) async {
     if (libId.isEmpty) return;
-    if (customColorFor(libId) == argb &&
-        !(ownsTopTable(libId) && lookupByLibId(custom, libId) != null)) return;
+    final root = mediaRootKeyOf(libId);
+    final own = lookupByLibId(root.isEmpty ? custom : topCustom, libId);
+    final legacy = lookupByLibId(root.isEmpty ? topCustom : custom, libId);
+    if (own == argb && legacy == null) return;
     removeByLibId(custom, libId);
     // 媒体库根的色归 [topCustom]（与 [colorValueAt] 同一归属），其余写 [custom]；
     // 两张表都清一次，切来源时不留残留（[removeByLibId] 是空操作安全的）。
-    final root = mediaRootKeyOf(libId);
     final removedLegacy = removeByLibId(topCustom, libId) > 0;
     if (root.isNotEmpty && root != libId) removeByLibId(topCustom, root);
     if (argb != null) {

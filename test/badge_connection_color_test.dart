@@ -4,7 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoucangjia/author_grade.dart';
 import 'package:shoucangjia/library_badge.dart';
 import 'package:shoucangjia/library_tree.dart';
-import 'package:shoucangjia/main.dart' show LibMeta, UnitBadges;
+import 'package:shoucangjia/main.dart' show LibMeta, UnitBadges, LibraryBadgeColorsPage;
+import 'package:shoucangjia/lib_tree_filter.dart';
 import 'package:shoucangjia/unit_library.dart';
 import 'package:shoucangjia/unit_library_view.dart';
 
@@ -38,6 +39,86 @@ void main() {
     await LibraryBadge.load();
     UnitBadgeRegistry.setFrom(tree('1', home: true));
     UnitBadgeRegistry.setFrom(tree('2'), partial: true);
+  });
+
+  test('连接内已保存的色值缺来源时优先于旧裸键自动来源', () async {
+    await LibraryBadge.setSource('node:u', BadgeColorSource.autoAssign);
+    await LibraryBadge.setSource('b', BadgeColorSource.autoAssign, basic: true);
+    final unit = LibraryBadge.scopedId('1', 'u');
+    await LibraryBadge.setColor(unit, red);
+    await LibraryBadge.setBasicColor(LibraryBadge.scopedId('1', 'b'), violet);
+    await LibraryBadge.load();
+    expect(LibraryBadge.colorForUnit(unit), red);
+    expect(LibraryBadge.basicColorFor('b', unit), violet);
+    expect(LibraryBadge.sourceFor(LibraryBadge.scopedId('2', 'u')),
+        BadgeColorSource.autoAssign);
+  });
+
+  testWidgets('单连接从设置页保存后重入，卡片、作者和筛选继承根色', (t) async {
+    final root = UnitLibrary(
+      node: const LibNode(id: 'secret', name: '0', rel: ''),
+      basics: const [],
+      children: tree('1').children.single.children,
+    );
+    final leaf = root.children.single.children.single;
+    final meta = LibMeta(
+      basics: leaf.basics, stats: const {}, sourceServerId: '1',
+      unitTree: root, units: flattenUnits(root), basicToUnit: unitOfBasics(root),
+    );
+    UnitBadgeRegistry.setFrom(root);
+    LibraryBadge.custom['node:secret'] = blue;
+    await LibraryBadge.save();
+    await LibraryBadge.load();
+    expect(LibraryBadge.colorForUnit('secret'), blue);
+    Future<void> open() async {
+      await t.pumpWidget(MaterialApp(home: LibraryBadgeColorsPage(
+        loadSources: () async => [meta],
+      )));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('badge-section-toggle-secret')));
+      await t.pumpAndSettle();
+    }
+
+    await open();
+    final row = find.byKey(const ValueKey('badge-edit-secret'));
+    await t.tap(row);
+    await t.pumpAndSettle();
+    final swatch = find.byKey(const ValueKey('badge-palette-4'));
+    await t.ensureVisible(swatch);
+    await t.tap(swatch);
+    await t.pump();
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    LibraryBadge.topCustom.clear();
+    await LibraryBadge.load();
+    final chosen = LibraryBadge.palette[4];
+    expect(LibraryBadge.topCustom['secret'], chosen);
+    expect(LibraryBadge.custom.containsKey('node:secret'), isFalse);
+    await open();
+    expect(t.widget<LibBadgeChip>(find.descendant(
+      of: row, matching: find.byType(LibBadgeChip),
+    )).color, chosen);
+
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ListView(children: [
+      UnitBadges(meta: meta, mediaPath: '', basicId: 'b', grade: ''),
+      SizedBox(height: 260, child: BasicLibCard(
+        basic: leaf.basics.single, unitKey: 'node:u/v', unitLabel: leaf.name,
+        onTap: () {},
+      )),
+      LibTreeView(roots: [libTreeFromUnit(leaf)], onChanged: (_, __) {}),
+    ]))));
+    await t.pumpAndSettle();
+    final chips = find.byType(LibBadgeChip);
+    expect(chips.evaluate().length, greaterThanOrEqualTo(5));
+    for (var i = 0; i < chips.evaluate().length; i++) {
+      final box = t.widget<Container>(find.descendant(
+        of: chips.at(i), matching: find.byType(Container),
+      ).first);
+      expect((box.decoration! as BoxDecoration).color, Color(chosen));
+    }
+    final tile = t.widget<ExpansionTile>(find.byType(ExpansionTile));
+    expect((tile.title as Text).style!.color, Color(chosen));
   });
 
   test('旧表别名、缺失色值与显式恢复继承在重载后仍按连接隔离', () async {
