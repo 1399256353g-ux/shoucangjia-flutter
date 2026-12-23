@@ -16784,7 +16784,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
-  // 图文单张渲染：GIF 用 Image.network 才能播放动画，其余走缓存图
+  // 动图直接解码原始响应，静图保留屏幕宽度预算。
   Widget picView(String path, {String? lib}) {
     final url = cfg.mediaUrl(path, lib: lib);
     final it = _workAt(cur);
@@ -16809,18 +16809,15 @@ class _PlayerPageState extends State<PlayerPage>
     // （跨连接进入的图文作品），拿当前库的账号去取图就是 401，界面显示
     // 「图片加载失败」而文件其实好好的。与视频/海报同一口径 `headersFor`。
     final imgHeaders = cfg.headersFor(lib);
-    if (isGifPath(path)) {
+    if (needsNativePictureDecode(path)) {
       return Image.network(url,
           key: ValueKey('gif-$url-$_imgReload'),
           headers: imgHeaders,
-          // 动图同样按屏幕宽度解码；解码尺寸不影响帧动画播放。
-          cacheWidth: decodeW,
+          filterQuality: FilterQuality.high,
           fit: BoxFit.contain,
-          gaplessPlayback: true,
-          loadingBuilder: (c, child, p) => p == null
-              ? child
-              : const Center(
-                  child: CircularProgressIndicator(color: Colors.white38)),
+          frameBuilder: (_, child, frame, __) => frame == null
+              ? _picPreview(it, path, lib: lib)
+              : child,
           errorBuilder: (_, __, ___) => retryBox());
     }
     return CachedNetworkImage(
