@@ -15337,7 +15337,7 @@ class _PlayerPageState extends State<PlayerPage>
           if (_swipe == StageSwipe.next || _swipe == StageSwipe.previous) {
             final direction = _swipe == StageSwipe.next ? 1 : -1;
             _pictureOffset.value = direction *
-                (-_swipeDx * direction / width).clamp(0.0, 1.0).toDouble();
+                unitFraction(-_swipeDx * direction / width);
           } else if (_swipe == StageSwipe.back) {
             _playerRoute.backProgress += dx / width;
           } else if (_swipe == StageSwipe.returnToAuthor) {
