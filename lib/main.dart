@@ -16810,8 +16810,7 @@ class _PlayerPageState extends State<PlayerPage>
     final url = cfg.mediaUrl(path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
-    // 0.9.292：与视频海报同一个公式（`screenDecodeWidth`）——此前这里自己写
-    // `fallback: 1080` 且没有上限，宽屏/NaN 时会与海报分叉成两个缓存键。
+    // 与视频海报共用 screenDecodeWidth，静图不重复分配解码缓存。
     final decodeW = screenDecodeWidth(
       viewportWidth: MediaQuery.sizeOf(context).width,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
@@ -16832,7 +16831,7 @@ class _PlayerPageState extends State<PlayerPage>
     final imgHeaders = cfg.headersFor(lib);
     if (needsNativePictureDecode(path)) {
       return Image.network(url,
-          key: ValueKey('gif-$url-$_imgReload'),
+          key: ValueKey((cur, _imgReload)),
           headers: imgHeaders,
           filterQuality: FilterQuality.high,
           fit: BoxFit.contain,
@@ -16843,7 +16842,7 @@ class _PlayerPageState extends State<PlayerPage>
     }
     return CachedNetworkImage(
         cacheManager: DiziCache.manager,
-        key: ValueKey('pic-$url-$_imgReload'),
+        key: ValueKey((cur, _imgReload)),
         imageUrl: url,
         httpHeaders: imgHeaders,
         memCacheWidth: decodeW,
