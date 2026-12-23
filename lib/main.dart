@@ -176,6 +176,7 @@ import 'preload_plan.dart';
 import 'preload_pool.dart';
 import 'video_prefetch.dart';
 import 'video_layout.dart';
+import 'picture_slide.dart';
 import 'swipe_physics.dart';
 import 'stage_tap.dart';
 import 'star_store.dart';
@@ -15243,6 +15244,9 @@ class _PlayerPageState extends State<PlayerPage>
   int _swipeWork = -1;
   int _swipeIndex = 0;
   double _swipeDx = 0;
+  late final _pictureOffset = AnimationController(
+    vsync: this, lowerBound: -1, upperBound: 1, value: 0,
+  );
   bool _backEdge = false;
 
   // 舞台作为 PageView 的祖先参加横轴竞争，进度条子控件先赢。
@@ -15261,7 +15265,7 @@ class _PlayerPageState extends State<PlayerPage>
           _swipeIndex = index;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
           _swipeDx = 0;
-          final blocked = _authorPreview != null ||
+          final blocked = _pictureOffset.isAnimating || _authorPreview != null ||
               _picZoom.isZoomed ||
               _pinching ||
               pointers > 0 ||
@@ -15309,7 +15313,11 @@ class _PlayerPageState extends State<PlayerPage>
             }
           }
           _swipeDx += dx;
-          if (_swipe == StageSwipe.back) {
+          if (_swipe == StageSwipe.next || _swipe == StageSwipe.previous) {
+            final direction = _swipe == StageSwipe.next ? 1 : -1;
+            _pictureOffset.value = direction *
+                (-_swipeDx * direction / width).clamp(0.0, 1.0).toDouble();
+          } else if (_swipe == StageSwipe.back) {
             _playerRoute.backProgress += dx / width;
           } else if (_swipe == StageSwipe.returnToAuthor) {
             _playerRoute.backProgress = AuthorDrag.progress(dx: -_swipeDx, width: width);
@@ -15334,8 +15342,21 @@ class _PlayerPageState extends State<PlayerPage>
       case StageSwipe.next:
       case StageSwipe.previous:
         final step = action == StageSwipe.next ? 1 : -1;
-        if (!abort && (-velocity * step > 100 || -_swipeDx * step >= 48)) {
-          setState(() => _setPicIndex(_swipeIndex + step));
+        final origin = _swipeIndex;
+        final work = _swipeWork;
+        final target = abort ? 0 :
+            PictureSlide.target(_pictureOffset.value, velocity, step);
+        try {
+          await _pictureOffset.animateTo(target.toDouble(),
+              duration: pageTurnDuration, curve: pageTurnCurve).orCancel;
+        } on TickerCanceled {
+          return;
+        }
+        if (!mounted) return;
+        _pictureOffset.value = 0;
+        if (target != 0 && cur == work && img == origin &&
+            !_pageSwiping && !_pinching && !_picZoom.isZoomed) {
+          setState(() => _setPicIndex(origin + target));
         }
       case StageSwipe.author:
         final preview = _authorPreview!;
@@ -16216,6 +16237,7 @@ class _PlayerPageState extends State<PlayerPage>
     _winResizeTimer?.cancel();
     _scrubFracVN.dispose();
     LibMeta.structure.removeListener(_refreshPlayerMeta);
+    _pictureOffset.dispose();
     _picDragVN.dispose();
     // 先断开派生进度对位置/时长的监听，再释放底层 notifier。
     _progressVN.dispose();
@@ -16789,7 +16811,7 @@ class _PlayerPageState extends State<PlayerPage>
     final imgHeaders = cfg.headersFor(lib);
     if (isGifPath(path)) {
       return Image.network(url,
-          key: ValueKey('gif-$cur-$img-$_imgReload'),
+          key: ValueKey('gif-$url-$_imgReload'),
           headers: imgHeaders,
           // 动图同样按屏幕宽度解码；解码尺寸不影响帧动画播放。
           cacheWidth: decodeW,
@@ -16803,7 +16825,7 @@ class _PlayerPageState extends State<PlayerPage>
     }
     return CachedNetworkImage(
         cacheManager: DiziCache.manager,
-        key: ValueKey('pic-$cur-$img-$_imgReload'),
+        key: ValueKey('pic-$url-$_imgReload'),
         imageUrl: url,
         httpHeaders: imgHeaders,
         memCacheWidth: decodeW,
@@ -16817,6 +16839,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   // G14：切图时同步重置缩放（新图从原始大小开始）
   void _setPicIndex(int v) {
+    _pictureOffset.value = 0;
     img = v;
     _resetPicZoomState();
   }
@@ -18335,8 +18358,12 @@ class _PlayerPageState extends State<PlayerPage>
                                         _picZoom.offset.dy, 0),
                                   child: ValueListenableBuilder<int?>(
                                     valueListenable: _picDragVN,
-                                    builder: (_, drag, __) =>
-                                        picView(pics[drag ?? idx], lib: _curLib),
+                                    builder: (_, drag, __) => PictureSlide(
+                                      position: _pictureOffset,
+                                      index: drag ?? idx,
+                                      count: pics.length,
+                                      picture: (i) => picView(pics[i], lib: _curLib),
+                                    ),
                                   ),
                                 ),
                               ),
