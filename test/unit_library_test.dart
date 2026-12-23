@@ -31,6 +31,20 @@ void main() {
   });
 
   group('buildUnitTree 层级与收敛', () {
+    test('取消和恢复上级节点时保留深层节点和基础库归属', () {
+      for (final marks in [
+        ['a', 'a/b/c'], ['a/b/c'], ['a', 'a/b/c'],
+      ]) {
+        final tree = buildUnitTree(
+          nodes: nodesFromMarks(marks),
+          basics: [basic('1', 'a/b/c/d')],
+        )!;
+        expect(tree.children.single.id, marks.first);
+        expect(unitOfBasics(tree), {'1': 'a/b/c'});
+        expect(unitForBasic(tree, '1')!.basics, hasLength(1));
+      }
+    });
+
     test('顶级单元库成单元库，基础库挂在最深节点下', () {
       final nodes = [
         const LibNode(id: 'big-01', rel: '(1) A', name: '(1) A'),

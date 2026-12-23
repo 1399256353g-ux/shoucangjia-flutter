@@ -384,6 +384,7 @@ UnitLibrary? buildUnitTree({
   }
 
   // 3. 建立节点树（父子按前缀关系）。
+  final roots = <LibNode>[];
   final childrenOf = <String, List<LibNode>>{};
   final sortedNodes = stableSort(byKey.values.toList(),
       (a, b) => a.segments.length.compareTo(b.segments.length));
@@ -400,7 +401,9 @@ UnitLibrary? buildUnitTree({
       }
     }
     present[key] = n;
-    if (parent != null) {
+    if (parent == null) {
+      roots.add(n);
+    } else {
       childrenOf
           .putIfAbsent(
               _nodeKeyOf(parent.serverId, parent.segments.join('/')), () => [])
@@ -424,11 +427,7 @@ UnitLibrary? buildUnitTree({
     return UnitLibrary(node: n, basics: own, children: kids);
   }
 
-  // 5. 顶级单元库＝第一层路径段（没有节点声明时用默认 SECRET）。
-  final roots = <LibNode>[];
-  for (final n in sortedNodes) {
-    if (n.segments.length == 1) roots.add(n);
-  }
+  // 5. 没有已选祖先的节点直接挂到媒体库，不受物理目录深度限制。
   final rootUnits = <UnitLibrary>[];
   for (final r in roots) {
     final u = build(r);

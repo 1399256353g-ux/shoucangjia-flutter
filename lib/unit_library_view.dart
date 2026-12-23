@@ -880,6 +880,13 @@ class _StarredUnitsPageState extends State<StarredUnitsPage> {
                   padding: EdgeInsets.zero,
                   children: [
                     if (units.isNotEmpty)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 10, 16, 2),
+                        child: Text('单元库',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                    if (units.isNotEmpty)
                       GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
@@ -1131,12 +1138,35 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
     return ValueListenableBuilder<int>(
       valueListenable: LibraryBadge.revision,
       builder: (_, __, ___) {
-        final argb =
-            LibraryBadge.colorForUnit(unit.badgeId, order: UnitBadgeRegistry.order);
+        final order = UnitBadgeRegistry.order;
+        final media = UnitBadgeRegistry.mediaForUnit(unit.badgeId);
+        final mediaName = UnitBadgeRegistry.mediaNames[media];
+        final argb = LibraryBadge.colorForUnit(unit.badgeId, order: order);
+        if (!widget.topCard && !unit.isMediaRoot) {
+          return Row(children: [
+            if (mediaName != null && media != unit.badgeId) ...[
+              Flexible(child: LibBadgeChip(
+                label: libEntryTitle(media, mediaName),
+                color: LibraryBadge.colorForUnit(media, order: order),
+                unitId: media,
+                order: order,
+                kind: LibEntryKind.top,
+              )),
+              const SizedBox(width: 4),
+            ],
+            Flexible(child: LibBadgeChip(
+              label: libEntryTitle(unit.id, unit.name),
+              color: argb,
+              unitId: unit.badgeId,
+              order: order,
+            )),
+          ]);
+        }
         return Align(
           alignment: Alignment.centerLeft,
           child: LibBadgeChip(
             key: ValueKey('unit-top-entry-${unit.id}'),
+            order: order,
             label: libEntryTitle(unit.id, unit.name),
             color: argb,
             unitId: unit.badgeId,
@@ -1205,7 +1235,7 @@ class _UnitLibraryCardState extends State<UnitLibraryCard> {
               child: LibCardInfo(
                 // owner 2026-11-26：媒体库卡片要贴**带文字**的词条
                 // （含 emoji 后缀），不再是只有图案的色点。
-                badge: widget.topCard ? _topEntrySwatch(unit) : null,
+                badge: _topEntrySwatch(unit),
                 // 0.9.352：标题先走「去序号 + 名字空回落 id」，不再直接传
                 // `unit.name`——名字没下发时卡片标题整条空白，而同一个库的
                 // 词条（`labels` → `labelOrId`）却显示 id。

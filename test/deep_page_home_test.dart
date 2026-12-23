@@ -89,7 +89,12 @@ void main() {
 
     final unitInfo = t.widget<LibCardInfo>(find.byType(LibCardInfo));
     expect(unitInfo.dense, isFalse);
-    final unitTitle = t.widget<Text>(find.text('A')).style!.fontSize!;
+    // 单元库卡片现在也会贴词条（同一名称会同时出现在词条与标题），
+    // 取字号最大的那一个作为标题字号。
+    final unitTitle = t
+        .widgetList<Text>(find.text('A'))
+        .map((w) => w.style!.fontSize!)
+        .reduce((a, b) => a > b ? a : b);
     final unitStats =
         t.widget<Text>(find.textContaining('3 作者 · 30 作品')).style!.fontSize!;
 

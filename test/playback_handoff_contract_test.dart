@@ -107,7 +107,8 @@ void main() {
     expect(controls, contains('onHorizontalDragCancel: () => finish(false)'));
     expect(source, contains('pictures: isV ? 0 : pics.length'));
     expect(controls, contains('onHorizontalDragStart: (d)'));
-    expect(source, contains('picView(pics[drag ?? idx]'));
+    expect(source, contains('index: drag ?? idx'));
+    expect(source, contains('picView(pics[i]'));
     expect(source, contains('child: LockedStageControls('));
     expect(source, contains('onTap: ui ? hideUiNow : showUi'));
     expect(source, contains('stage-lock'));

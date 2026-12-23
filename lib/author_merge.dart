@@ -49,6 +49,17 @@ List<Map<String, dynamic>> mergeAuthorWorks(Iterable<Iterable<dynamic>> perLib) 
   return out;
 }
 
+/// 作品所属基础库与拉取作品的注册库可以不同。筛选和词条用前者。
+String authorBasicOf(dynamic work, {String fallback = ''}) {
+  if (work is Map) {
+    for (final key in const ['_bid', 'basicId']) {
+      final id = '${work[key] ?? ''}'.trim();
+      if (id.isNotEmpty) return id;
+    }
+  }
+  return workLibOf(work, fallback: fallback);
+}
+
 /// 按来源库筛选作品；[lib] 为空表示「全部」。
 List<Map<String, dynamic>> filterWorksByLib(
   Iterable<dynamic> works, {
@@ -66,7 +77,7 @@ List<Map<String, dynamic>> filterWorksByLib(
   for (final w in works) {
     if (w is! Map) continue;
     final m = Map<String, dynamic>.from(w);
-    if (workLibOf(m, fallback: fallbackLib) == want) out.add(m);
+    if (authorBasicOf(m, fallback: fallbackLib) == want) out.add(m);
   }
   return out;
 }
@@ -78,6 +89,6 @@ List<MapEntry<String, int>> libFilterOptions(
 }) {
   return tallyInOrder<dynamic>(
     works.whereType<Map>(),
-    (w) => workLibOf(w, fallback: fallbackLib),
+    (w) => authorBasicOf(w, fallback: fallbackLib),
   );
 }

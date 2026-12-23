@@ -30,6 +30,7 @@ class WorkCard extends StatefulWidget {
   final String title;
   final String typeLabel;
   final String coverUrl;
+  final String alternateUrl;
   final Map<String, String> headers;
   final VoidCallback? onTap;
   /// 右下角：时长 / 图片张数。
@@ -44,6 +45,7 @@ class WorkCard extends StatefulWidget {
     required this.title,
     required this.typeLabel,
     required this.coverUrl,
+    this.alternateUrl = '',
     this.headers = const {},
     this.onTap,
     this.badge,
@@ -72,6 +74,18 @@ class _WorkCardState extends State<WorkCard> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
+    Widget image(String url, {String alternate = ''}) {
+      if (url.isEmpty) return Container(color: Colors.black26);
+      return CachedNetworkImage(
+        cacheManager: DiziCache.manager,
+        imageUrl: withImageWidth(url, kWorkImageWidth),
+        httpHeaders: w.headers,
+        memCacheWidth: workCardDecodeWidth(MediaQuery.devicePixelRatioOf(context)),
+        fit: BoxFit.cover,
+        fadeInDuration: Duration.zero,
+        errorWidget: (_, __, ___) => image(alternate == url ? '' : alternate),
+      );
+    }
     // 不要在这里套 RepaintBoundary：卡片被顶部栏部分遮住时，悬停触发的
     // 局部重绘只会重画可见区域，露出的那一段没有像素缓存，表现就是整卡
     // 重新出现、被遮住的部分一片空白。
@@ -89,23 +103,7 @@ class _WorkCardState extends State<WorkCard> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(WorkCard.radius),
         child: Stack(fit: StackFit.expand, children: [
-          if (w.coverUrl.isEmpty)
-            Container(color: Colors.black26)
-          else
-            CachedNetworkImage(
-              cacheManager: DiziCache.manager,
-              // 0.9.24：卡片只显示 110–180dp，向服务端要 440px 缩图即可，
-              // 不再整张原图拉下来再解码（「封面加载慢」的主要来源）。
-              imageUrl: withImageWidth(w.coverUrl, kWorkImageWidth),
-              httpHeaders: w.headers,
-              // 卡片最大约 220 逻辑像素：解码宽度全站统一（见 decode_plan），
-              // 列表卡和预热用同一个值，缓存键一致 → 命中后不再二次解码。
-              memCacheWidth:
-                  workCardDecodeWidth(MediaQuery.devicePixelRatioOf(context)),
-              fit: BoxFit.cover,
-              fadeInDuration: Duration.zero,
-              errorWidget: (_, __, ___) => Container(color: Colors.black26),
-            ),
+          image(w.coverUrl, alternate: w.alternateUrl),
           // 标题 + 类型：压在封面底部
           Positioned(
             left: 0,

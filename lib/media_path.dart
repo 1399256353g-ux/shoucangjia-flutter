@@ -339,6 +339,12 @@ bool isGifMediaPath(String p) {
   return l.endsWith('.gif');
 }
 
+/// 播放层不能从 WebP 扩展名区分静图和动画，交给原始多帧解码器。
+bool needsNativePictureDecode(String path) {
+  final name = stripMediaSuffix(path).toLowerCase();
+  return isGifMediaPath(path) || name.endsWith('.webp') || name.endsWith('.apng');
+}
+
 String encodeMediaPath(String path) {
   if (path.isEmpty) return path;
   if (isAbsoluteMediaUrl(path)) return path;

@@ -188,6 +188,7 @@ void main() {
       onToggleUnitStar: (u) => toggled = u.id,
     )));
     expect(find.byKey(const ValueKey('unit-big-01')), findsOneWidget);
+    expect(find.text('单元库'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('unit-star-big-01')));
     expect(toggled, 'big-01');
   });

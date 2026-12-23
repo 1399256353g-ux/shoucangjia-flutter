@@ -36,7 +36,7 @@ import 'node_key.dart';
 import 'author_grade.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
-import 'unit_library.dart' show isMediaRootId;
+import 'unit_library.dart' show isMediaRootId, kMediaRootIdPrefix;
 
 /// 词条种类：**四种**（媒体库 / 单元库 / 基础库 / 作者）。
 ///
@@ -172,6 +172,14 @@ class LibraryBadge {
     if (server.isEmpty || id.isEmpty || id.contains(kNodeKeySep) ||
         id == 'secret' || isMediaRootId(id)) return id;
     return nodeKey(server, relOf(id));
+  }
+
+  // 直属媒体库时父键是 media:<连接>，没有单元库键的分隔符。
+  static String basicBadgeId(String basic, String parent) {
+    final server = isMediaRootId(parent)
+        ? parent.substring(kMediaRootIdPrefix.length)
+        : nodeKeyServerId(parent);
+    return scopedId(server, basic);
   }
 
   static String localId(String id) =>
@@ -685,7 +693,7 @@ class LibraryBadge {
   /// 顶级单元库色，最后才是自动配色（顺序不可倒置：越具体越优先）。
   static int basicColorFor(String basicId, String unitId,
       {List<String> order = const []}) {
-    basicId = scopedId(nodeKeyServerId(unitId), basicId);
+    basicId = basicBadgeId(basicId, unitId);
     final src = sourceForBasic(basicId);
     if (src == BadgeColorSource.autoAssign && basicId.isNotEmpty) {
       return autoColorOf(basicId, order: order);
@@ -782,7 +790,7 @@ class LibraryBadge {
 
   /// 基础库实际从哪一层继承了颜色（从所属单元库本层开始逐级上行）。
   static String inheritedColorFromBasic(String basicId, String unitId) {
-    basicId = scopedId(nodeKeyServerId(unitId), basicId);
+    basicId = basicBadgeId(basicId, unitId);
     if (hasOwnBasicColor(basicId)) return '';
     if (sourceForBasic(basicId) == BadgeColorSource.autoAssign) return '';
     if (unitId.isEmpty || unitId == 'secret') return '';

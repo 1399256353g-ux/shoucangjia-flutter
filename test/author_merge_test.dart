@@ -2,8 +2,20 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoucangjia/author_merge.dart';
+import 'package:shoucangjia/author_dir_filter.dart';
 
 void main() {
+  test('同一请求库下两个基础库分别计数和着色，筛选不改请求库', () {
+    final items = [
+      {'_lib': 'r', '_bid': '1', 'm': ['@1/1.jpg']},
+      {'_lib': 'r', 'basicId': '2', 'm': ['@1/2.jpg']},
+    ];
+    expect(libFilterOptions(items).map((e) => e.key), ['1', '2']);
+    expect(authorDirOptionsOfWorks(items).map((e) => e.option.lib), ['1', '2']);
+    expect(filterWorksByLib(items, lib: '2').single['_lib'], 'r');
+    expect(filterWorksByAuthorDir(items, lib: '1', authorDir: '@1').single['_bid'], '1');
+  });
+
   group('authorLibCount / authorSourceSummary', () {
     test('去空去重后计数', () {
       expect(authorLibCount(const []), 0);

@@ -176,6 +176,7 @@ import 'preload_plan.dart';
 import 'preload_pool.dart';
 import 'video_prefetch.dart';
 import 'video_layout.dart';
+import 'picture_slide.dart';
 import 'swipe_physics.dart';
 import 'stage_tap.dart';
 import 'star_store.dart';
@@ -426,8 +427,23 @@ class Cfg {
   }
 
   /// 媒体绝对地址：按作品所属库路由到对应 IP。
-  String mediaUrl(String p, {String? lib}) =>
-      '${baseFor(lib)}${encodeMediaPath(media(p, lib: lib))}';
+  String mediaUrl(String p, {String? lib}) {
+    final path = media(p, lib: lib);
+    final base = baseFor(lib);
+    if (isAbsoluteMediaUrl(path)) {
+      // 调用方携带库鉴权头，只允许同源绝对地址。
+      final target = Uri.tryParse(path);
+      final origin = Uri.tryParse(base);
+      if (target == null || origin == null ||
+          target.scheme != origin.scheme || target.host != origin.host ||
+          target.port != origin.port || target.userInfo.isNotEmpty) return '';
+      return path;
+    }
+    return '$base${encodeMediaPath(path)}';
+  }
+
+  String searchLibrary(String registered, String basic, String server) =>
+      server.isNotEmpty && serverIdFor(basic) == server ? basic : registered;
 }
 
 /// 给封面地址追加缓存击穿参数。
@@ -958,6 +974,30 @@ class LibMeta {
 
   String badgeParent(String basic) => badgeUnit(unitOfBasic(basic));
 
+  // 跨连接挂载时，主库的元数据只描述其中一台服务器。
+  static String badgeServer(String basic, LibMeta? meta) {
+    final bound = cfg.serverIdFor(basic);
+    return bound.isEmpty ? meta?.sourceServerId ?? '' : bound;
+  }
+
+  static String parentFor(String basic, LibMeta? meta) {
+    final server = badgeServer(basic, meta);
+    final key = LibraryBadge.scopedId(server, basic);
+    if (server == meta?.sourceServerId) {
+      final local = meta!.badgeParent(basic);
+      if (local.isNotEmpty) return local;
+    }
+    return UnitBadgeRegistry.keys[key] ??
+        (server.isEmpty ? UnitBadgeRegistry.keys[basic] : null) ?? '';
+  }
+
+  static int filterColor(String basic, LibMeta? meta) =>
+      LibraryBadge.basicColorFor(
+        LibraryBadge.scopedId(badgeServer(basic, meta), basic),
+        parentFor(basic, meta),
+        order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const []),
+      );
+
   String unitOfBasic(String basicId) => unitIdOfBasic(basicToUnit, basicId);
 
   /// P3：基础库 → 所属顶级节点 id（经基础库→单元库→顶级节点）。
@@ -981,6 +1021,13 @@ class LibMeta {
     return units.any((u) => idFormsOf(u.id).any(forms.contains))
         ? tree.id
         : '';
+  }
+
+  static final structure = ValueNotifier<int>(0);
+
+  static void structureSaved() {
+    invalidate();
+    structure.value++;
   }
 
   static final Map<String, LibMeta> cache = <String, LibMeta>{};
@@ -1032,6 +1079,7 @@ class LibMeta {
         DateTime.now().difference(at) < cacheTtl) {
       return Future.value(hit);
     }
+    final generation = structure.value;
     return _loading.putIfAbsent(key, () async {
       var basics = const <BasicLib>[];
       var allBasics = const <BasicLib>[];
@@ -1078,6 +1126,15 @@ class LibMeta {
           if (lj is Map && base.isEmpty) base = '${lj['root'] ?? ''}'.trim();
           if (lj is Map && base.isNotEmpty) {
             final ljm = Map<String, dynamic>.from(lj);
+            final server = source.isScoped ? source.serverId : cfg.serverIdFor(lib);
+            if (server.isNotEmpty) {
+              ljm['basicLibraries'] = [
+                for (final raw in mapsOf(ljm['basicLibraries']))
+                  withServerOrigin(raw, id: server,
+                      base: source.isScoped ? source.base : cfg.baseFor(lib),
+                      label: source.isScoped ? '' : cfg.serverLabelFor(lib)),
+              ];
+            }
             basics = basicsUnderBase(ljm, base);
             final bigs = ljm['bigLibraries'];
             if (bigs is List) {
@@ -1144,7 +1201,7 @@ class LibMeta {
               }
               allBasics = rootBasics.isNotEmpty ? rootBasics : basics;
               // 单元库＝owner 在「文件结构」里勾选的节点文件夹（/api/nodes），
-              // 与主页使用同一份来源；只有节点为空时才退回 v2 分组。
+              // 与主页使用同一份来源；仅当节点接口不可用时退回 v2 分组。
               // 解析与归一化只在 [parseNodesPayload] 一处（与主页同一个入口）。
               var markRels = const <String>[];
               var markCovers = const <String, String>{};
@@ -1165,7 +1222,7 @@ class LibMeta {
               final treeCovers = <String, String>{};
               collectUnitCovers(ljm, treeCovers,
                   source.isScoped ? source.serverId : cfg.serverIdFor(lib));
-              final nodes = markRels.isEmpty
+              final nodes = rs[3].statusCode != 200
                   ? nodesFromV2(ljm, root: base)
                   : nodesFromMarks(markRels,
                       covers: unitCoverTable(
@@ -1204,8 +1261,8 @@ class LibMeta {
                 // 保证作者主页/播放页与主页/基础库卡取同一份单元库词条。
                 // 只接受「有下级单元库」的完整树，避免个别基础库作用域
                 // 的退化树（全部落 SECRET）覆盖掉主页的好映射。
-                if (tree.children.isNotEmpty ||
-                    UnitBadgeRegistry.keys.isEmpty) {
+                if (generation == structure.value &&
+                    (tree.children.isNotEmpty || UnitBadgeRegistry.keys.isEmpty)) {
                   UnitBadgeRegistry.setFrom(tree, partial: true);
                 }
               }
@@ -1228,6 +1285,7 @@ class LibMeta {
           units: units,
           basicToUnit: basicToUnit,
           topName: topName);
+      if (generation != structure.value) return load(lib, source: source);
       cache[key] = meta;
       _cachedAt[key] = DateTime.now();
       _loading.remove(key);
@@ -2405,6 +2463,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _openFolders(ServerConn s) async {
     await Navigator.of(context).push(DiziRoute<void>(
       builder: (_) => FolderStructurePage(
+        onSaved: (_) async => LibMeta.structureSaved(),
         sources: [
           FolderSource(
             id: s.id,
@@ -2955,7 +3014,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   @override
   void initState() {
     super.initState();
+    LibMeta.structure.addListener(_loadLibs);
     _init();
+  }
+
+  @override
+  void dispose() {
+    LibMeta.structure.removeListener(_loadLibs);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -2975,7 +3041,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       final sources = <String, LibMeta>{};
       final load = widget.loadSources;
       if (load == null) {
-        await _loadRegisteredMetas(sources, force: _hasLoaded);
+        await _loadRegisteredMetas(sources, force: _hasLoaded, scoped: true);
         if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
       } else {
         for (final meta in await load()) {
@@ -3388,7 +3454,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
 
   Widget _basicTile(BasicLib b, {int depth = 1, UnitLibrary? parent}) {
     final unitId = parent?.badgeId ?? _sourceFor(b.id)?.badgeParent(b.id) ?? '';
-    final id = LibraryBadge.scopedId(nodeKeyServerId(unitId), b.id);
+    final id = LibraryBadge.basicBadgeId(b.id, unitId);
 
     final color = LibraryBadge.basicColorFor(id, unitId, order: _orderFor(id));
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
@@ -3938,16 +4004,12 @@ class UnitBadges extends StatelessWidget {
   /// 基础库 → 所属单元库 id。
   String _unitKeyOf(String basic) {
     if (basic.isEmpty) return '';
-    final local = unitKeys[basic] ?? meta?.unitOfBasic(basic) ?? '';
-    if (local.isNotEmpty) return local;
-    final server = meta?.sourceServerId ?? '';
-    return UnitBadgeRegistry.keys[LibraryBadge.scopedId(server, basic)] ??
-        UnitBadgeRegistry.keys[basic] ?? '';
+    return unitKeys[basic] ?? LibMeta.parentFor(basic, meta);
   }
 
   /// 单元库 id → 名称。
   String _unitNameOf(String basic, String unitId) {
-    final key = LibraryBadge.scopedId(meta?.sourceServerId ?? '', basic);
+    final key = LibraryBadge.scopedId(LibMeta.badgeServer(basic, meta), basic);
     final direct = unitLabels[basic] ?? UnitBadgeRegistry.labels[key];
     if (direct != null && direct.isNotEmpty) return direct;
     return meta?.unitNameOf(unitId) ?? '';
@@ -4026,10 +4088,11 @@ class UnitBadges extends StatelessWidget {
       // 不是「名字缺失」，而是「这个作者没挂在这个基础库」。
       final label = libEntryTitle(basic, meta?.basicById(basic)?.name);
       // 同一基础库只贴一条（多来源可能重复传入同一个库）。
-      if (basicChips.any((c) => c.unitId == basic)) continue;
+      final badgeId = LibraryBadge.scopedId(LibMeta.badgeServer(basic, meta), basic);
+      if (basicChips.any((c) => c.unitId == badgeId)) continue;
       basicChips.add(BadgeChipSpec(
         label: label,
-        unitId: basic,
+        unitId: badgeId,
         parentId: parentOf(basic),
         order: List.of(UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
         kind: LibEntryKind.basic,
@@ -4040,7 +4103,7 @@ class UnitBadges extends StatelessWidget {
         // 走的是注册表（`LibBadges` 里 `orderOr`），这里若直读 `meta.unitOrder`，
         // 退化 meta（没有单元库树）时同一个作者的两条词条会用两套顺序取色。
         color: LibraryBadge.basicColorFor(
-          basic,
+          badgeId,
           parentOf(basic),
           order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const []),
         ),
@@ -4065,7 +4128,9 @@ class UnitBadges extends StatelessWidget {
     final mediaIds = <String>[];
     final namesWithTop = <String, String>{...names};
     for (final unitId in ids) {
-      final local = meta?.unitTree != null;
+      final server = nodeKeyServerId(unitId);
+      final local = meta?.unitTree != null &&
+          (server.isEmpty || server == meta?.sourceServerId);
       final topId = local
           ? meta!.mediaIdFor(LibraryBadge.localId(unitId))
           : UnitBadgeRegistry.mediaForUnit(meta?.badgeUnit(unitId) ?? unitId);
@@ -6598,6 +6663,7 @@ class _LibraryPageState extends State<LibraryPage> {
     StarStore.instance.addListener(_onStarsChanged);
     // 封面设置成功后立即刷新库卡片，不必等手动刷新/重启。
     coverRevision.addListener(_onCoverChanged);
+    LibMeta.structure.addListener(_onCoverChanged);
     load();
   }
 
@@ -6605,6 +6671,7 @@ class _LibraryPageState extends State<LibraryPage> {
   void dispose() {
     StarStore.instance.removeListener(_onStarsChanged);
     coverRevision.removeListener(_onCoverChanged);
+    LibMeta.structure.removeListener(_onCoverChanged);
     _menuScroll.dispose();
     _coverClient.close();
     super.dispose();
@@ -6854,6 +6921,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 读取 v2 索引与本地星标；任何失败都只影响分组区，不影响已注册库。
   Future<void> _loadTree() async {
+    final generation = LibMeta.structure.value;
     try {
       // 0.9.6：星标统一从 StarStore 读，保证各页面看到同一份数据。
       await StarStore.instance.load();
@@ -7006,6 +7074,7 @@ class _LibraryPageState extends State<LibraryPage> {
         topName: TopNodeName.current,
         topNameOf: (sid) => rootNames[sid] ?? '',
       );
+      if (generation != LibMeta.structure.value) return;
       // K7：单元库被删除/重建后，清掉已不存在节点的星标（标记只存本机
       // SharedPreferences，不写 NAS）。树拿不到时（网络失败）不动标记。
       if (units != null) {
@@ -7029,7 +7098,7 @@ class _LibraryPageState extends State<LibraryPage> {
         }
         kept = StarStore.instance.ordered;
       }
-      if (!mounted) return;
+      if (!mounted || generation != LibMeta.structure.value) return;
       setState(() {
         stars = kept;
         tree = t;
@@ -7037,7 +7106,7 @@ class _LibraryPageState extends State<LibraryPage> {
         _latestBasics.clear();
         _latestUnits.clear();
         void index(UnitLibrary unit) {
-          _latestUnits[UnitCoverStore.unitKey(unit.rel, serverId: unit.node.serverId)] = unit;
+          _latestUnits[unit.badgeId] = unit;
           for (final basic in unit.basics) {
             _latestBasics[UnitCoverStore.basicKey(basic.id, serverId: basic.serverId)] = basic;
           }
@@ -7171,13 +7240,22 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
-    u = _latestUnits[UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)] ?? u;
+    u = _latestUnits[u.badgeId] ?? u;
     return withCoverRev(unitCoverUrl(u,
         route: (path, id) => cfg.mediaUrl(path, lib: id),
         thumbUrlOf: (b, path) => cfg.mediaUrl(path, lib: b.id)));
   }
 
   void _openStars() {
+    Navigator.of(context).push(DiziRoute<void>(
+      builder: (c) => ValueListenableBuilder(
+        valueListenable: UnitCoverStore.revision,
+        builder: (_, __, ___) => _starredPage(c),
+      ),
+    ));
+  }
+
+  Widget _starredPage(BuildContext c) {
     final root = unitTree;
     final starred = <UnitLibrary>[];
     final starredBasics = <BasicLib>[];
@@ -7204,8 +7282,8 @@ class _LibraryPageState extends State<LibraryPage> {
       return u?.badgeId ?? '';
     }
 
-    Navigator.of(context).push(DiziRoute<void>(
-      builder: (c) => StarredUnitsPage(
+    return StarredUnitsPage(
+        key: ObjectKey(root),
         units: starred,
         basics: starredBasics,
         onOpenUnit: _openUnit,
@@ -7222,8 +7300,7 @@ class _LibraryPageState extends State<LibraryPage> {
         coverMenuOf: _coverMenuFor,
         onConfigureUnit: _openUnitCrawler,
         refreshOf: _quickRefresh,
-      ),
-    ));
+    );
   }
 
   /// 鉴权头。格式只有 `basicAuthHeader` 一个出处。
@@ -7289,18 +7366,22 @@ class _LibraryPageState extends State<LibraryPage> {
 
   void _openUnit(UnitLibrary u) {
     Navigator.of(context).push(DiziRoute<void>(
-      builder: (c) => UnitLibraryPage(
-        unit: u,
-        stars: stars.toSet(),
-        headersOf: cfg.headersFor,
-        onToggleBasicStar: _toggleBasicStar,
-        onOpenUnit: (sub) => Navigator.of(c).push(DiziRoute<void>(
-          builder: (_) => UnitLibraryPage(
-            unit: sub,
+      builder: (c) => ValueListenableBuilder(
+        valueListenable: UnitCoverStore.revision,
+        builder: (_, __, ___) {
+          final current = _latestUnits[u.badgeId];
+          if (current == null) {
+            return Scaffold(
+              appBar: AppBar(),
+              body: const Center(child: Text('此单元库已不在当前结构中')),
+            );
+          }
+          return UnitLibraryPage(
+            unit: current,
             stars: stars.toSet(),
             headersOf: cfg.headersFor,
             onToggleBasicStar: _toggleBasicStar,
-            onOpenUnit: (s2) => _openUnit(s2),
+            onOpenUnit: _openUnit,
             onToggleUnitStar: _toggleUnitStar,
             onTapBasic: (b) => _showBasicOn(c, b),
             coverOf: _coverUrlFor,
@@ -7309,16 +7390,8 @@ class _LibraryPageState extends State<LibraryPage> {
             coverUploader: uploadCoverFromPicker,
             coverMenuOf: _coverMenuFor,
             refreshOf: _quickRefresh,
-          ),
-        )),
-        onToggleUnitStar: _toggleUnitStar,
-        onTapBasic: (b) => _showBasicOn(c, b),
-        coverOf: _coverUrlFor,
-        unitCoverOf: _unitCoverUrl,
-        onConfigureUnit: _openUnitCrawler,
-        coverUploader: uploadCoverFromPicker,
-        coverMenuOf: _coverMenuFor,
-        refreshOf: _quickRefresh,
+          );
+        },
       ),
     ));
   }
@@ -9262,6 +9335,7 @@ class _RankPageState extends State<RankPage> {
   @override
   void initState() {
     super.initState();
+    LibMeta.structure.addListener(_reloadTree);
     loadPageFilter('rank').then((v) {
       if (mounted) setState(() => _filter = v.withoutWorkTypes());
     });
@@ -9271,6 +9345,17 @@ class _RankPageState extends State<RankPage> {
   }
 
   Future<void>? _metadata;
+
+  @override
+  void dispose() {
+    LibMeta.structure.removeListener(_reloadTree);
+    super.dispose();
+  }
+
+  void _reloadTree() {
+    metas.clear();
+    _metadata = _loadMetadata();
+  }
 
   Future<void> _ensureMetadata() => _metadata ??= _loadMetadata();
 
@@ -10717,6 +10802,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PerfDiagnostics.instance.endSpan('page:authors');
     });
+    LibMeta.structure.addListener(loadLibs);
     loadLibs();
     _loadSort();
     load();
@@ -10728,6 +10814,7 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
   void dispose() {
     syncTimer?.cancel();
     _scroll.removeListener(_maybeLoadMore);
+    LibMeta.structure.removeListener(loadLibs);
     _queryCtl.dispose();
     _scroll.dispose();
     super.dispose();
@@ -10999,7 +11086,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       setState(() {
-        metas[cfg.lib] = meta;
+        metas
+          ..clear()
+          ..[cfg.lib] = meta;
       });
       // 其余已注册库（第二条连接）的元数据也装上：筛选面板靠它列出别的库。
       await _loadAllRegisteredMetas();
@@ -12794,6 +12883,7 @@ class _PlayerPageState extends State<PlayerPage>
     // 赛跑，恢复晚到时播放器已按默认倍速起播，用户看到的就是「没记忆」。
     speed = AppSettings.defaultSpeed;
     _prefsReady = _restorePlaybackPrefs();
+    LibMeta.structure.addListener(_refreshPlayerMeta);
     _ensureMetaFor(_curLib);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -12860,6 +12950,11 @@ class _PlayerPageState extends State<PlayerPage>
       link: _link,
       shuffle: shuffle,
     )));
+  }
+
+  void _refreshPlayerMeta() {
+    _metaLib = '';
+    _ensureMetaFor(_curLib);
   }
 
   Future<void> _ensureMetaFor(String lib) async {
@@ -15170,6 +15265,9 @@ class _PlayerPageState extends State<PlayerPage>
   int _swipeWork = -1;
   int _swipeIndex = 0;
   double _swipeDx = 0;
+  late final _pictureOffset = AnimationController(
+    vsync: this, lowerBound: -1, upperBound: 1, value: 0,
+  );
   bool _backEdge = false;
 
   // 舞台作为 PageView 的祖先参加横轴竞争，进度条子控件先赢。
@@ -15188,7 +15286,7 @@ class _PlayerPageState extends State<PlayerPage>
           _swipeIndex = index;
           _backEdge = _mobileStageTap && d.localPosition.dx < 20;
           _swipeDx = 0;
-          final blocked = _authorPreview != null ||
+          final blocked = _pictureOffset.isAnimating || _authorPreview != null ||
               _picZoom.isZoomed ||
               _pinching ||
               pointers > 0 ||
@@ -15236,7 +15334,11 @@ class _PlayerPageState extends State<PlayerPage>
             }
           }
           _swipeDx += dx;
-          if (_swipe == StageSwipe.back) {
+          if (_swipe == StageSwipe.next || _swipe == StageSwipe.previous) {
+            final direction = _swipe == StageSwipe.next ? 1 : -1;
+            _pictureOffset.value = direction *
+                unitFraction(-_swipeDx * direction / width);
+          } else if (_swipe == StageSwipe.back) {
             _playerRoute.backProgress += dx / width;
           } else if (_swipe == StageSwipe.returnToAuthor) {
             _playerRoute.backProgress = AuthorDrag.progress(dx: -_swipeDx, width: width);
@@ -15261,8 +15363,21 @@ class _PlayerPageState extends State<PlayerPage>
       case StageSwipe.next:
       case StageSwipe.previous:
         final step = action == StageSwipe.next ? 1 : -1;
-        if (!abort && (-velocity * step > 100 || -_swipeDx * step >= 48)) {
-          setState(() => _setPicIndex(_swipeIndex + step));
+        final origin = _swipeIndex;
+        final work = _swipeWork;
+        final target = abort ? 0 :
+            PictureSlide.target(_pictureOffset.value, velocity, step);
+        try {
+          await _pictureOffset.animateTo(target.toDouble(),
+              duration: pageTurnDuration, curve: pageTurnCurve).orCancel;
+        } on TickerCanceled {
+          return;
+        }
+        if (!mounted) return;
+        _pictureOffset.value = 0;
+        if (target != 0 && cur == work && img == origin &&
+            !_pageSwiping && !_pinching && !_picZoom.isZoomed) {
+          setState(() => _setPicIndex(origin + target));
         }
       case StageSwipe.author:
         final preview = _authorPreview!;
@@ -16142,6 +16257,8 @@ class _PlayerPageState extends State<PlayerPage>
     focus.dispose();
     _winResizeTimer?.cancel();
     _scrubFracVN.dispose();
+    LibMeta.structure.removeListener(_refreshPlayerMeta);
+    _pictureOffset.dispose();
     _picDragVN.dispose();
     // 先断开派生进度对位置/时长的监听，再释放底层 notifier。
     _progressVN.dispose();
@@ -16688,13 +16805,12 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
-  // 图文单张渲染：GIF 用 Image.network 才能播放动画，其余走缓存图
+  // 动图直接解码原始响应，静图保留屏幕宽度预算。
   Widget picView(String path, {String? lib}) {
     final url = cfg.mediaUrl(path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
-    // 0.9.292：与视频海报同一个公式（`screenDecodeWidth`）——此前这里自己写
-    // `fallback: 1080` 且没有上限，宽屏/NaN 时会与海报分叉成两个缓存键。
+    // 与视频海报共用 screenDecodeWidth，静图不重复分配解码缓存。
     final decodeW = screenDecodeWidth(
       viewportWidth: MediaQuery.sizeOf(context).width,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
@@ -16713,23 +16829,20 @@ class _PlayerPageState extends State<PlayerPage>
     // （跨连接进入的图文作品），拿当前库的账号去取图就是 401，界面显示
     // 「图片加载失败」而文件其实好好的。与视频/海报同一口径 `headersFor`。
     final imgHeaders = cfg.headersFor(lib);
-    if (isGifPath(path)) {
+    if (needsNativePictureDecode(path)) {
       return Image.network(url,
-          key: ValueKey('gif-$cur-$img-$_imgReload'),
+          key: ValueKey((cur, _imgReload)),
           headers: imgHeaders,
-          // 动图同样按屏幕宽度解码；解码尺寸不影响帧动画播放。
-          cacheWidth: decodeW,
+          filterQuality: FilterQuality.high,
           fit: BoxFit.contain,
-          gaplessPlayback: true,
-          loadingBuilder: (c, child, p) => p == null
-              ? child
-              : const Center(
-                  child: CircularProgressIndicator(color: Colors.white38)),
+          frameBuilder: (_, child, frame, __) => frame == null
+              ? _picPreview(it, path, lib: lib)
+              : child,
           errorBuilder: (_, __, ___) => retryBox());
     }
     return CachedNetworkImage(
         cacheManager: DiziCache.manager,
-        key: ValueKey('pic-$cur-$img-$_imgReload'),
+        key: ValueKey((cur, _imgReload)),
         imageUrl: url,
         httpHeaders: imgHeaders,
         memCacheWidth: decodeW,
@@ -16743,6 +16856,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   // G14：切图时同步重置缩放（新图从原始大小开始）
   void _setPicIndex(int v) {
+    _pictureOffset.value = 0;
     img = v;
     _resetPicZoomState();
   }
@@ -18261,8 +18375,12 @@ class _PlayerPageState extends State<PlayerPage>
                                         _picZoom.offset.dy, 0),
                                   child: ValueListenableBuilder<int?>(
                                     valueListenable: _picDragVN,
-                                    builder: (_, drag, __) =>
-                                        picView(pics[drag ?? idx], lib: _curLib),
+                                    builder: (_, drag, __) => PictureSlide(
+                                      position: _pictureOffset,
+                                      index: drag ?? idx,
+                                      count: pics.length,
+                                      picture: (i) => picView(pics[i], lib: _curLib),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -18681,6 +18799,7 @@ class _RecommendPageState extends State<RecommendPage> {
   void initState() {
     super.initState();
     hiddenWorks.addListener(_hiddenChanged);
+    LibMeta.structure.addListener(_loadMeta);
     unawaited(_restoreAndLoad());
     PerfDiagnostics.instance.beginSpan('page:recommend');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -18691,6 +18810,7 @@ class _RecommendPageState extends State<RecommendPage> {
   @override
   void dispose() {
     hiddenWorks.removeListener(_hiddenChanged);
+    LibMeta.structure.removeListener(_loadMeta);
     super.dispose();
   }
 
@@ -19156,12 +19276,14 @@ class _RecommendPageState extends State<RecommendPage> {
 
 /// 搜索页待扫的基础库（0.9.23：并发拉取用）。
 class _BasicJob {
+  final String metaKey;
   final String lib;
   final String basicId;
   final String rel;
   final String name;
 
   const _BasicJob({
+    required this.metaKey,
     required this.lib,
     required this.basicId,
     required this.rel,
@@ -19180,7 +19302,8 @@ class _BasicJob {
   ///
   /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
   /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
-Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas, {bool force = false}) async {
+Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
+    {bool force = false, bool scoped = false}) async {
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
       fallbackUser: cfg.user,
@@ -19233,10 +19356,11 @@ Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas, {bool force = fals
       }
     }
     for (final job in jobs) {
-      if (metas.containsKey(job.lib)) continue;
+      final key = scoped ? metaCacheKey(job.lib, job.source) : job.lib;
+      if (metas.containsKey(key)) continue;
       try {
         final m = await LibMeta.load(job.lib, source: job.source, force: force);
-        metas[job.lib] = m;
+        metas[key] = m;
       } catch (_) {}
     }
 }
@@ -19266,6 +19390,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    LibMeta.structure.addListener(loadAll);
     loadPageFilter('search').then((v) {
       if (mounted) setState(() => _filter = v);
     });
@@ -19279,17 +19404,20 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    LibMeta.structure.removeListener(loadAll);
     q.dispose();
     super.dispose();
   }
 
-
-
   Future<void> loadAll() async {
     final token = ++_loadToken;
-    await _loadRegisteredMetas(metas);
+    final next = <String, LibMeta>{};
+    await _loadRegisteredMetas(next);
+    if (next.isEmpty) next[cfg.lib] = await LibMeta.load(cfg.lib);
     if (!mounted || token != _loadToken) return;
-    if (metas.isEmpty) metas[cfg.lib] = await LibMeta.load(cfg.lib);
+    metas
+      ..clear()
+      ..addAll(next);
     final seen = <String>{};
     final out = <Map<String, dynamic>>[];
     // 0.9.23：先收集要扫的 (库, 基础库) 列表，再按 6 路并发拉 works.json；
@@ -19300,8 +19428,11 @@ class _SearchPageState extends State<SearchPage> {
         final meta = metas[lib]!;
         for (final b in meta.filterBasics) {
           if (!seen.add(scopedKey(meta.sourceServerId, b.id))) continue;
-          jobs.add(
-              _BasicJob(lib: lib, basicId: b.id, rel: b.rel, name: b.name));
+          jobs.add(_BasicJob(
+            metaKey: lib,
+            lib: cfg.searchLibrary(lib, b.id, meta.sourceServerId),
+            basicId: b.id, rel: b.rel, name: b.name,
+          ));
         }
       }
       if (mounted) {
@@ -19335,6 +19466,7 @@ class _SearchPageState extends State<SearchPage> {
             'works': ws,
             'i': i,
             '_lib': j.lib,
+            '_metaKey': j.metaKey,
             '_bid': j.basicId,
             '_rel': j.rel,
           });
@@ -19403,7 +19535,7 @@ class _SearchPageState extends State<SearchPage> {
     // 0.9.293：`'${e['_lib']}'` 在字段缺失时会得到字面量 "null"——比空串
     // 更难发现（`metas['null']` 取不到，静默退化成「无元数据」）。
     final lib = workLibTag(e);
-    final meta = metas[lib];
+    final meta = metas[e['_metaKey'] ?? lib];
     final av = '${w['av'] ?? ''}';
     final author = '${w['a'] ?? ''}';
     final type = workFilterType(Map<String, dynamic>.from(w));
@@ -19458,7 +19590,7 @@ class _SearchPageState extends State<SearchPage> {
       final w = e['w'] as Map;
       final lib = workLibTag(e);
       final author = '${w['a'] ?? ''}';
-      grades.add(metas[lib]?.gradeFor(author, authorWorkCount['$lib|$author'] ?? 0) ?? '');
+      grades.add(metas[e['_metaKey'] ?? lib]?.gradeFor(author, authorWorkCount['$lib|$author'] ?? 0) ?? '');
       types.add(workFilterType(Map<String, dynamic>.from(w)));
     }
     final res = await showAuthorFilterSheet(
@@ -20315,6 +20447,18 @@ class _AuthorPageState extends State<AuthorPage> {
   List<String> get _libs =>
       (widget.libs == null || widget.libs!.isEmpty) ? [cfg.lib] : widget.libs!;
 
+  List<MapEntry<String, int>> _basicChoices = const [];
+
+  List<String> get _badgeBasics {
+    final ids = <String>{
+      for (final id in _libs)
+        if (meta?.basicById(id) != null || UnitBadgeRegistry.keys.containsKey(
+            LibraryBadge.scopedId(LibMeta.badgeServer(id, meta), id))) id,
+      for (final option in _basicChoices) option.key,
+    }..remove('');
+    return ids.isEmpty ? _libs : ids.toList();
+  }
+
   String get displayAv => av.isNotEmpty ? av : fallbackAv;
 
   /// 0.9.41：本机手动头像（作者主页长按头像设置）。
@@ -20686,12 +20830,14 @@ class _AuthorPageState extends State<AuthorPage> {
     // 头像没有同步」。挂载分组在别处改过时，本页手里的 `libs` 与作品集
     // 都可能是旧的——分组决定的正是「哪些库算同一位作者」。
     mountRevision.addListener(_onMountChanged);
+    LibMeta.structure.addListener(_onMountChanged);
     load();
   }
 
   @override
   void dispose() {
     mountRevision.removeListener(_onMountChanged);
+    LibMeta.structure.removeListener(_onMountChanged);
     _headerCollapsed.dispose();
     _authorScroll.dispose();
     super.dispose();
@@ -20983,6 +21129,7 @@ class _AuthorPageState extends State<AuthorPage> {
     filteredWorks = filterWorksByType(byLib, typeFilter);
     typeCounts = workTypeCounts(works);
     // 目录筛选项与上面同一轮重算：作品集合变了（合并/拆分/刷新）才重扫一次。
+    _basicChoices = libFilterOptions(works, fallbackLib: primaryLib);
     final dirs = authorDirOptionsOfWorks(works, fallbackLib: primaryLib);
     _dirChoices = dirs.length > 1 ? dirs : const [];
   }
@@ -21021,11 +21168,10 @@ class _AuthorPageState extends State<AuthorPage> {
     if (raw is! Map) return '';
     final m = meta;
     if (m == null) return '';
-    var basic = '${raw['_bid'] ?? ''}'.trim();
-    if (basic.isEmpty) {
-      final libId = workLibTag(raw);
-      if (libId.isNotEmpty && m.basicById(libId) != null) basic = libId;
-    }
+    var basic = authorBasicOf(raw);
+    final registered = UnitBadgeRegistry.mediaForUnit(LibMeta.parentFor(basic, m));
+    if (registered.isNotEmpty) return registered;
+    if (m.basicById(basic) == null) basic = '';
     final av = '${raw['av'] ?? ''}'.trim();
     if (basic.isEmpty && av.isNotEmpty) basic = m.basicIdForPath(av);
     if (basic.isEmpty) return '';
@@ -21040,7 +21186,8 @@ class _AuthorPageState extends State<AuthorPage> {
   ///
   /// 0.9.347：遍历与回落规则收进 `LibMeta.topLabelFor` —— 删除监测页那份
   /// 与这里逐字相同，两页同一个媒体库必须显示同一个名字。
-  String _topLabel(String id) => meta?.topLabelFor(id) ?? id;
+  String _topLabel(String id) =>
+      UnitBadgeRegistry.mediaNames[id] ?? meta?.topLabelFor(id) ?? id;
 
   /// 切换顶级单元库筛选项（空串 = 全部）。
   void _setTopFilter(String top) {
@@ -21251,7 +21398,7 @@ class _AuthorPageState extends State<AuthorPage> {
                     fallbackId: primaryLib.isEmpty ? cfg.lib : primaryLib,
                     // owner 2026-11-26：这个作者分布在几个基础库，就贴几条
                     // 词条（他挂了几处文件夹一目了然），不再只贴主库一条。
-                    basicIds: _libs,
+                    basicIds: _badgeBasics,
                     works: works.length,
                   ),
                   // 跨库合并作者：多库时才提示「来自 N 个库」。
@@ -21487,9 +21634,7 @@ class _AuthorPageState extends State<AuthorPage> {
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
                           child: LibraryFilterChip(
-                              colorFor: () => LibraryBadge.basicColorFor(
-                                  o.option.lib, meta?.badgeParent(o.option.lib) ?? '',
-                                  order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
+                              colorFor: () => LibMeta.filterColor(o.option.lib, meta),
                               key: ValueKey('author-dir-${o.option.key}'),
                               // 多库时才带库名前缀：两个库各有一个同名
                               // `@目录` 时，两条一模一样的词条点哪个都像错的。
@@ -21507,7 +21652,7 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               // 跨库同名作者合并：只在作者确实来自多个基础库时出现来源筛选，
               // 单库作者（常态）不额外占一行。
-              if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
+              if (_basicChoices.length > 1)
                 HorizontalChipBar(
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
@@ -21522,13 +21667,12 @@ class _AuthorPageState extends State<AuthorPage> {
                           showCheckmark: false,
                           onSelected: (_) => _setLibFilter('')),
                     ),
-                    for (final o
-                        in libFilterOptions(works, fallbackLib: primaryLib))
+                    for (final o in _basicChoices)
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
                           child: LibraryFilterChip(
-                                  colorFor: () => LibraryBadge.basicColorFor(o.key, meta?.badgeParent(o.key) ?? '', order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
+                                  colorFor: () => LibMeta.filterColor(o.key, meta),
                               key: ValueKey('author-lib-${o.key}'),
                               label: Text(
                                   '${libLabel(o.key)} ${formatCount(o.value)}',
@@ -22090,15 +22234,12 @@ class _WorkGridState extends State<WorkGrid> {
         final w = works[i];
         final lib = _libFor(w);
         // 封面统一走 work_cover：th → 图文首图 → 视频抽帧（带版本参数避开旧缓存）
-        final cover = workCoverUrl(
-          w,
-          lib: lib,
-          urls: standardCoverUrls(
-            lib: lib,
-            mediaUrlOf: cfg.mediaUrl,
-            urlOf: cfg.u,
-          ),
+        final urls = standardCoverUrls(
+          lib: lib, mediaUrlOf: cfg.mediaUrl, urlOf: cfg.u,
         );
+        final cover = workCoverUrl(w, lib: lib, urls: urls);
+        final alternate = w is Map && w['th'] != null
+            ? coverImageUrl(secondaryCoverPath(w), urls) : '';
         // G13：视频右下角显示时长，图文显示图片张数
         final wid = '${(w is Map ? w['id'] : null) ?? ''}';
         final selected = widget.selecting && widget.selectedIds.contains(wid);
@@ -22106,7 +22247,8 @@ class _WorkGridState extends State<WorkGrid> {
         Widget card = WorkCard(
           title: '${w['ti'] ?? ''}',
           typeLabel: widget.subtitleOf?.call(w) ?? workTypeLabel(w),
-          coverUrl: cover,
+          coverUrl: cover.isEmpty ? alternate : cover,
+          alternateUrl: alternate,
           headers: cfg.headersFor(_libFor(w)),
           badge: workCoverBadge(w),
           watchLib: lib,

@@ -20,7 +20,7 @@ library;
 import 'rel_path.dart';
 import 'node_key.dart' show scopedKey;
 import 'tally_order.dart';
-import 'work_lib.dart';
+import 'author_merge.dart' show authorBasicOf;
 import 'work_safety.dart';
 
 /// 作品是否属于某个作者目录（按媒体路径里的路径段判定）。
@@ -59,7 +59,7 @@ List<Map<String, dynamic>> filterWorksByAuthorDir(
   final out = <Map<String, dynamic>>[];
   for (final w in works) {
     if (w is! Map) continue;
-    if (wantLib.isNotEmpty && workLibOf(w, fallback: fallbackLib) != wantLib) {
+    if (wantLib.isNotEmpty && authorBasicOf(w, fallback: fallbackLib) != wantLib) {
       continue;
     }
     if (!workInAuthorDir(w, wantDir)) continue;
@@ -105,7 +105,7 @@ List<({AuthorDirOption option, int count})> authorDirOptionsOfWorks(
     (w) {
       final dir = authorDirOfWork(w);
       if (dir.isEmpty) return '';
-      final lib = workLibOf(w, fallback: fallbackLib);
+      final lib = authorBasicOf(w, fallback: fallbackLib);
       final o = AuthorDirOption(lib: lib, authorDir: dir);
       // 同一个键只建一个选项；计数仍由 [tallyInOrder] 统一做。
       byKey.putIfAbsent(o.key, () => o);
