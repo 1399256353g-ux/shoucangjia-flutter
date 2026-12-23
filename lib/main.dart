@@ -3014,7 +3014,14 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
   @override
   void initState() {
     super.initState();
+    LibMeta.structure.addListener(_loadLibs);
     _init();
+  }
+
+  @override
+  void dispose() {
+    LibMeta.structure.removeListener(_loadLibs);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -3034,7 +3041,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       final sources = <String, LibMeta>{};
       final load = widget.loadSources;
       if (load == null) {
-        await _loadRegisteredMetas(sources, force: _hasLoaded);
+        await _loadRegisteredMetas(sources, force: _hasLoaded, scoped: true);
         if (sources.isEmpty) sources[cfg.lib] = await LibMeta.load(cfg.lib, force: true);
       } else {
         for (final meta in await load()) {
@@ -3447,7 +3454,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
 
   Widget _basicTile(BasicLib b, {int depth = 1, UnitLibrary? parent}) {
     final unitId = parent?.badgeId ?? _sourceFor(b.id)?.badgeParent(b.id) ?? '';
-    final id = LibraryBadge.scopedId(nodeKeyServerId(unitId), b.id);
+    final id = LibraryBadge.basicBadgeId(b.id, unitId);
 
     final color = LibraryBadge.basicColorFor(id, unitId, order: _orderFor(id));
     // 文案与颜色同源：以前这行写 `own ? '自定义' : '继承'`，
@@ -4081,10 +4088,11 @@ class UnitBadges extends StatelessWidget {
       // 不是「名字缺失」，而是「这个作者没挂在这个基础库」。
       final label = libEntryTitle(basic, meta?.basicById(basic)?.name);
       // 同一基础库只贴一条（多来源可能重复传入同一个库）。
-      if (basicChips.any((c) => c.unitId == basic)) continue;
+      final badgeId = LibraryBadge.scopedId(LibMeta.badgeServer(basic, meta), basic);
+      if (basicChips.any((c) => c.unitId == badgeId)) continue;
       basicChips.add(BadgeChipSpec(
         label: label,
-        unitId: basic,
+        unitId: badgeId,
         parentId: parentOf(basic),
         order: List.of(UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const [])),
         kind: LibEntryKind.basic,
@@ -4095,7 +4103,7 @@ class UnitBadges extends StatelessWidget {
         // 走的是注册表（`LibBadges` 里 `orderOr`），这里若直读 `meta.unitOrder`，
         // 退化 meta（没有单元库树）时同一个作者的两条词条会用两套顺序取色。
         color: LibraryBadge.basicColorFor(
-          basic,
+          badgeId,
           parentOf(basic),
           order: UnitBadgeRegistry.orderOr(meta?.unitOrder ?? const []),
         ),
@@ -7098,7 +7106,7 @@ class _LibraryPageState extends State<LibraryPage> {
         _latestBasics.clear();
         _latestUnits.clear();
         void index(UnitLibrary unit) {
-          _latestUnits[UnitCoverStore.unitKey(unit.rel, serverId: unit.node.serverId)] = unit;
+          _latestUnits[unit.badgeId] = unit;
           for (final basic in unit.basics) {
             _latestBasics[UnitCoverStore.basicKey(basic.id, serverId: basic.serverId)] = basic;
           }
@@ -7232,7 +7240,7 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 0.9.35：owner 手动设置的单元库封面（服务端 `unit-covers.json` → `cover.u`）
   /// 优先 > 手动 `_cover/` > 子树最高播放基础库的封面 > 第一个有封面的基础库。
   String _unitCoverUrl(UnitLibrary u) {
-    u = _latestUnits[UnitCoverStore.unitKey(u.rel, serverId: u.node.serverId)] ?? u;
+    u = _latestUnits[u.badgeId] ?? u;
     return withCoverRev(unitCoverUrl(u,
         route: (path, id) => cfg.mediaUrl(path, lib: id),
         thumbUrlOf: (b, path) => cfg.mediaUrl(path, lib: b.id)));
@@ -7358,18 +7366,22 @@ class _LibraryPageState extends State<LibraryPage> {
 
   void _openUnit(UnitLibrary u) {
     Navigator.of(context).push(DiziRoute<void>(
-      builder: (c) => UnitLibraryPage(
-        unit: u,
-        stars: stars.toSet(),
-        headersOf: cfg.headersFor,
-        onToggleBasicStar: _toggleBasicStar,
-        onOpenUnit: (sub) => Navigator.of(c).push(DiziRoute<void>(
-          builder: (_) => UnitLibraryPage(
-            unit: sub,
+      builder: (c) => ValueListenableBuilder(
+        valueListenable: UnitCoverStore.revision,
+        builder: (_, __, ___) {
+          final current = _latestUnits[u.badgeId];
+          if (current == null) {
+            return Scaffold(
+              appBar: AppBar(),
+              body: const Center(child: Text('此单元库已不在当前结构中')),
+            );
+          }
+          return UnitLibraryPage(
+            unit: current,
             stars: stars.toSet(),
             headersOf: cfg.headersFor,
             onToggleBasicStar: _toggleBasicStar,
-            onOpenUnit: (s2) => _openUnit(s2),
+            onOpenUnit: _openUnit,
             onToggleUnitStar: _toggleUnitStar,
             onTapBasic: (b) => _showBasicOn(c, b),
             coverOf: _coverUrlFor,
@@ -7378,16 +7390,8 @@ class _LibraryPageState extends State<LibraryPage> {
             coverUploader: uploadCoverFromPicker,
             coverMenuOf: _coverMenuFor,
             refreshOf: _quickRefresh,
-          ),
-        )),
-        onToggleUnitStar: _toggleUnitStar,
-        onTapBasic: (b) => _showBasicOn(c, b),
-        coverOf: _coverUrlFor,
-        unitCoverOf: _unitCoverUrl,
-        onConfigureUnit: _openUnitCrawler,
-        coverUploader: uploadCoverFromPicker,
-        coverMenuOf: _coverMenuFor,
-        refreshOf: _quickRefresh,
+          );
+        },
       ),
     ));
   }
@@ -11082,7 +11086,9 @@ class _AuthorGridPageState extends State<AuthorGridPage> {
       final meta = await LibMeta.load(cfg.lib);
       if (!mounted) return;
       setState(() {
-        metas..clear()..[cfg.lib] = meta;
+        metas
+          ..clear()
+          ..[cfg.lib] = meta;
       });
       // 其余已注册库（第二条连接）的元数据也装上：筛选面板靠它列出别的库。
       await _loadAllRegisteredMetas();
@@ -19297,7 +19303,8 @@ class _BasicJob {
   ///
   /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
   /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
-Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas, {bool force = false}) async {
+Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
+    {bool force = false, bool scoped = false}) async {
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
       fallbackUser: cfg.user,
@@ -19350,10 +19357,11 @@ Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas, {bool force = fals
       }
     }
     for (final job in jobs) {
-      if (metas.containsKey(job.lib)) continue;
+      final key = scoped ? metaCacheKey(job.lib, job.source) : job.lib;
+      if (metas.containsKey(key)) continue;
       try {
         final m = await LibMeta.load(job.lib, source: job.source, force: force);
-        metas[job.lib] = m;
+        metas[key] = m;
       } catch (_) {}
     }
 }

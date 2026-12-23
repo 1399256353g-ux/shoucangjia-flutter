@@ -67,6 +67,14 @@ void main() {
     expect(LibMeta.structure.value, generation + 1);
   });
 
+  test('直属媒体库的基础库不丢失颜色所在的连接', () async {
+    await LibraryBadge.setBasicColor(LibraryBadge.scopedId('1', 'b'), violet);
+    await LibraryBadge.setBasicColor(LibraryBadge.scopedId('2', 'b'), blue);
+    await LibraryBadge.load();
+    expect(LibraryBadge.basicColorFor('b', mediaRootId('1')), violet);
+    expect(LibraryBadge.basicColorFor('b', mediaRootId('2')), blue);
+  });
+
   test('连接内已保存的色值缺来源时优先于旧裸键自动来源', () async {
     await LibraryBadge.setSource('node:u', BadgeColorSource.autoAssign);
     await LibraryBadge.setSource('b', BadgeColorSource.autoAssign, basic: true);
