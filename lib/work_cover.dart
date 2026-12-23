@@ -110,31 +110,37 @@ bool isApiThumbPath(String p) => isApiMediaPath(p);
 /// 不经过抽帧接口就能直接用上的封面路径；没有则返回空串。
 String workCoverPath(dynamic work) {
   if (work is! Map) return '';
-  final th = '${work['th'] ?? ''}'.trim();
-  if (th.isNotEmpty) return th;
+  final th = _imageField(work['th']);
+  return th.isEmpty ? secondaryCoverPath(work) : th;
+}
+
+String _imageField(dynamic field) {
+  if (field is! String) return '';
+  final value = field.trim();
+  return value == 'null' || isVideoPath(value) ? '' : value;
+}
+
+/// 仅使用现有图片，不为损坏的缩略图创建媒体。
+String secondaryCoverPath(Map work) {
   if (!isVideoWork(work)) {
     final m = work['m'];
-    // 单图作品常见把 `m` 写成字符串而不是数组；两种都要认，
-    // 否则这类作品在列表里永远没有封面。
-    if (m is String) {
-      final one = m.trim();
-      if (one.isNotEmpty && !isVideoPath(one)) return one;
+    for (final e in m is List ? m : [m]) {
+      final path = _imageField(e);
+      if (path.isNotEmpty) return path;
     }
-    if (m is List) {
-      for (final e in m) {
-        final one = '$e'.trim();
-        if (one.isEmpty) continue;
-        if (isVideoPath(one)) continue;
-        return one;
-      }
-    }
-    // 兼容只给单图的字段名
-    for (final k in const ['img', 'cover', 'p']) {
-      final one = '${work[k] ?? ''}'.trim();
-      if (one.isNotEmpty && !isVideoPath(one)) return one;
+  }
+  for (final k in const ['img', 'cover', 'p']) {
+    final path = _imageField(work[k]);
+    if (path.isNotEmpty && (!isVideoWork(work) || isImageMediaPath(path))) {
+      return path;
     }
   }
   return '';
+}
+
+String coverImageUrl(String path, WorkCoverUrls urls) {
+  if (path.isEmpty) return '';
+  return isApiThumbPath(path) ? urls.rawUrl(path) : urls.mediaUrl(path);
 }
 
 /// 作品是否需要服务端抽帧（视频且没有现成缩略图）。
@@ -159,12 +165,7 @@ String workCoverUrl(
   required WorkCoverUrls urls,
 }) {
   final path = workCoverPath(work);
-  if (path.isNotEmpty) {
-    // 服务端已把 `th` 落成 `/api/thumb/...`：它是接口不是媒体文件，
-    // 直接补服务器前缀（再套 `/media/<lib>/` 会 404）。
-    if (isApiThumbPath(path)) return urls.rawUrl(path);
-    return urls.mediaUrl(path);
-  }
+  if (path.isNotEmpty) return coverImageUrl(path, urls);
   if (!workNeedsFrameThumb(work)) return '';
   final id = '${(work as Map)['id'] ?? ''}'.trim();
   return urls.thumbUrl(lib, id);

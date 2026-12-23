@@ -1,3 +1,4 @@
+import 'package:shoucangjia/main.dart' show Cfg;
 import 'package:shoucangjia/work_cover.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -6,6 +7,32 @@ void main() {
     mediaUrl: (p) => 'MEDIA:$p',
     rawUrl: (p) => 'RAW:$p',
   );
+
+  test('搜索使用同连接基础库的相对封面，保留同源绝对地址', () {
+    const base = 'https://synthetic.invalid';
+    final cfg = Cfg()..bindLibrary('b', base, server: '2');
+    final lib = cfg.searchLibrary('r', 'b', '2');
+    expect(lib, 'b');
+    expect(cfg.searchLibrary('r', 'b', '1'), 'r');
+    final routes = standardCoverUrls(
+      lib: lib, mediaUrlOf: cfg.mediaUrl, urlOf: cfg.u,
+    );
+    expect(workCoverUrl({'th': '1.jpg'}, lib: lib, urls: routes),
+        '$base/media/b/1.jpg');
+    expect(cfg.mediaUrl('$base/media/b/1.jpg', lib: lib), '$base/media/b/1.jpg');
+    expect(cfg.mediaUrl('https://other.invalid/1.jpg', lib: lib), isEmpty);
+  });
+
+  test('无效字段不转字符串，失效缩略图仍能选到现有图', () {
+    final w = {
+      't': 'p', 'th': '/api/thumb/b/1',
+      'm': [null, {}, '1.mp4', '2.webp'],
+    };
+    expect(workCoverPath(w), '/api/thumb/b/1');
+    expect(coverImageUrl(secondaryCoverPath(w), urls), 'MEDIA:2.webp');
+    expect(workCoverPath({...w, 'th': {}}), '2.webp');
+    expect(workCoverPath({'t': 'v', 'cover': '3.jpg'}), '3.jpg');
+  });
 
   group('workCoverUrl', () {
     test('th 优先，直接走媒体地址', () {

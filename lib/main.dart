@@ -427,8 +427,23 @@ class Cfg {
   }
 
   /// 媒体绝对地址：按作品所属库路由到对应 IP。
-  String mediaUrl(String p, {String? lib}) =>
-      '${baseFor(lib)}${encodeMediaPath(media(p, lib: lib))}';
+  String mediaUrl(String p, {String? lib}) {
+    final path = media(p, lib: lib);
+    final base = baseFor(lib);
+    if (isAbsoluteMediaUrl(path)) {
+      // 调用方携带库鉴权头，只允许同源绝对地址。
+      final target = Uri.tryParse(path);
+      final origin = Uri.tryParse(base);
+      if (target == null || origin == null ||
+          target.scheme != origin.scheme || target.host != origin.host ||
+          target.port != origin.port || target.userInfo.isNotEmpty) return '';
+      return path;
+    }
+    return '$base${encodeMediaPath(path)}';
+  }
+
+  String searchLibrary(String registered, String basic, String server) =>
+      server.isNotEmpty && serverIdFor(basic) == server ? basic : registered;
 }
 
 /// 给封面地址追加缓存击穿参数。
@@ -19256,12 +19271,14 @@ class _RecommendPageState extends State<RecommendPage> {
 
 /// 搜索页待扫的基础库（0.9.23：并发拉取用）。
 class _BasicJob {
+  final String metaKey;
   final String lib;
   final String basicId;
   final String rel;
   final String name;
 
   const _BasicJob({
+    required this.metaKey,
     required this.lib,
     required this.basicId,
     required this.rel,
@@ -19404,8 +19421,11 @@ class _SearchPageState extends State<SearchPage> {
         final meta = metas[lib]!;
         for (final b in meta.filterBasics) {
           if (!seen.add(scopedKey(meta.sourceServerId, b.id))) continue;
-          jobs.add(
-              _BasicJob(lib: lib, basicId: b.id, rel: b.rel, name: b.name));
+          jobs.add(_BasicJob(
+            metaKey: lib,
+            lib: cfg.searchLibrary(lib, b.id, meta.sourceServerId),
+            basicId: b.id, rel: b.rel, name: b.name,
+          ));
         }
       }
       if (mounted) {
@@ -19439,6 +19459,7 @@ class _SearchPageState extends State<SearchPage> {
             'works': ws,
             'i': i,
             '_lib': j.lib,
+            '_metaKey': j.metaKey,
             '_bid': j.basicId,
             '_rel': j.rel,
           });
@@ -19507,7 +19528,7 @@ class _SearchPageState extends State<SearchPage> {
     // 0.9.293：`'${e['_lib']}'` 在字段缺失时会得到字面量 "null"——比空串
     // 更难发现（`metas['null']` 取不到，静默退化成「无元数据」）。
     final lib = workLibTag(e);
-    final meta = metas[lib];
+    final meta = metas[e['_metaKey'] ?? lib];
     final av = '${w['av'] ?? ''}';
     final author = '${w['a'] ?? ''}';
     final type = workFilterType(Map<String, dynamic>.from(w));
@@ -19562,7 +19583,7 @@ class _SearchPageState extends State<SearchPage> {
       final w = e['w'] as Map;
       final lib = workLibTag(e);
       final author = '${w['a'] ?? ''}';
-      grades.add(metas[lib]?.gradeFor(author, authorWorkCount['$lib|$author'] ?? 0) ?? '');
+      grades.add(metas[e['_metaKey'] ?? lib]?.gradeFor(author, authorWorkCount['$lib|$author'] ?? 0) ?? '');
       types.add(workFilterType(Map<String, dynamic>.from(w)));
     }
     final res = await showAuthorFilterSheet(
@@ -22194,15 +22215,12 @@ class _WorkGridState extends State<WorkGrid> {
         final w = works[i];
         final lib = _libFor(w);
         // 封面统一走 work_cover：th → 图文首图 → 视频抽帧（带版本参数避开旧缓存）
-        final cover = workCoverUrl(
-          w,
-          lib: lib,
-          urls: standardCoverUrls(
-            lib: lib,
-            mediaUrlOf: cfg.mediaUrl,
-            urlOf: cfg.u,
-          ),
+        final urls = standardCoverUrls(
+          lib: lib, mediaUrlOf: cfg.mediaUrl, urlOf: cfg.u,
         );
+        final cover = workCoverUrl(w, lib: lib, urls: urls);
+        final alternate = w is Map && w['th'] != null
+            ? coverImageUrl(secondaryCoverPath(w), urls) : '';
         // G13：视频右下角显示时长，图文显示图片张数
         final wid = '${(w is Map ? w['id'] : null) ?? ''}';
         final selected = widget.selecting && widget.selectedIds.contains(wid);
@@ -22210,7 +22228,8 @@ class _WorkGridState extends State<WorkGrid> {
         Widget card = WorkCard(
           title: '${w['ti'] ?? ''}',
           typeLabel: widget.subtitleOf?.call(w) ?? workTypeLabel(w),
-          coverUrl: cover,
+          coverUrl: cover.isEmpty ? alternate : cover,
+          alternateUrl: alternate,
           headers: cfg.headersFor(_libFor(w)),
           badge: workCoverBadge(w),
           watchLib: lib,
