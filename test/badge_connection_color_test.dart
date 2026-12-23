@@ -41,6 +41,32 @@ void main() {
     UnitBadgeRegistry.setFrom(tree('2'), partial: true);
   });
 
+  testWidgets('中间卡、作者筛选与设置重载使用同一连接的配色', (t) async {
+    final root = tree('1');
+    final mid = root.children.single.children.single;
+    final meta = LibMeta(
+      basics: mid.children.single.basics, stats: const {}, sourceServerId: '1',
+      unitTree: root, units: flattenUnits(root), basicToUnit: unitOfBasics(root),
+    );
+    await LibraryBadge.setTopColor('media:1', red);
+    await LibraryBadge.setColor(mid.badgeId, violet);
+    await LibraryBadge.setBasicColor(LibraryBadge.scopedId('2', 'b'), blue);
+    await LibraryBadge.load();
+    expect(LibMeta.filterColor('b', meta), violet);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(
+      width: 220, height: 280, child: UnitLibraryCard(unit: mid),
+    ))));
+    final chips = t.widgetList<LibBadgeChip>(find.byType(LibBadgeChip));
+    expect(chips.map((c) => c.color), [red, violet]);
+    await LibraryBadge.setBasicColor(LibraryBadge.scopedId('1', 'b'), blue);
+    expect(LibMeta.filterColor('b', meta), blue);
+    LibMeta.cache['synthetic'] = meta;
+    final generation = LibMeta.structure.value;
+    LibMeta.structureSaved();
+    expect(LibMeta.cache, isEmpty);
+    expect(LibMeta.structure.value, generation + 1);
+  });
+
   test('连接内已保存的色值缺来源时优先于旧裸键自动来源', () async {
     await LibraryBadge.setSource('node:u', BadgeColorSource.autoAssign);
     await LibraryBadge.setSource('b', BadgeColorSource.autoAssign, basic: true);
