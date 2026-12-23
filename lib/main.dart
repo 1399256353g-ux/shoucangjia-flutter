@@ -20447,6 +20447,18 @@ class _AuthorPageState extends State<AuthorPage> {
   List<String> get _libs =>
       (widget.libs == null || widget.libs!.isEmpty) ? [cfg.lib] : widget.libs!;
 
+  List<MapEntry<String, int>> _basicChoices = const [];
+
+  List<String> get _badgeBasics {
+    final ids = <String>{
+      for (final id in _libs)
+        if (meta?.basicById(id) != null || UnitBadgeRegistry.keys.containsKey(
+            LibraryBadge.scopedId(LibMeta.badgeServer(id, meta), id))) id,
+      for (final option in _basicChoices) option.key,
+    }..remove('');
+    return ids.isEmpty ? _libs : ids.toList();
+  }
+
   String get displayAv => av.isNotEmpty ? av : fallbackAv;
 
   /// 0.9.41：本机手动头像（作者主页长按头像设置）。
@@ -21117,6 +21129,7 @@ class _AuthorPageState extends State<AuthorPage> {
     filteredWorks = filterWorksByType(byLib, typeFilter);
     typeCounts = workTypeCounts(works);
     // 目录筛选项与上面同一轮重算：作品集合变了（合并/拆分/刷新）才重扫一次。
+    _basicChoices = libFilterOptions(works, fallbackLib: primaryLib);
     final dirs = authorDirOptionsOfWorks(works, fallbackLib: primaryLib);
     _dirChoices = dirs.length > 1 ? dirs : const [];
   }
@@ -21155,11 +21168,10 @@ class _AuthorPageState extends State<AuthorPage> {
     if (raw is! Map) return '';
     final m = meta;
     if (m == null) return '';
-    var basic = '${raw['_bid'] ?? ''}'.trim();
-    if (basic.isEmpty) {
-      final libId = workLibTag(raw);
-      if (libId.isNotEmpty && m.basicById(libId) != null) basic = libId;
-    }
+    var basic = authorBasicOf(raw);
+    final registered = UnitBadgeRegistry.mediaForUnit(LibMeta.parentFor(basic, m));
+    if (registered.isNotEmpty) return registered;
+    if (m.basicById(basic) == null) basic = '';
     final av = '${raw['av'] ?? ''}'.trim();
     if (basic.isEmpty && av.isNotEmpty) basic = m.basicIdForPath(av);
     if (basic.isEmpty) return '';
@@ -21174,7 +21186,8 @@ class _AuthorPageState extends State<AuthorPage> {
   ///
   /// 0.9.347：遍历与回落规则收进 `LibMeta.topLabelFor` —— 删除监测页那份
   /// 与这里逐字相同，两页同一个媒体库必须显示同一个名字。
-  String _topLabel(String id) => meta?.topLabelFor(id) ?? id;
+  String _topLabel(String id) =>
+      UnitBadgeRegistry.mediaNames[id] ?? meta?.topLabelFor(id) ?? id;
 
   /// 切换顶级单元库筛选项（空串 = 全部）。
   void _setTopFilter(String top) {
@@ -21385,7 +21398,7 @@ class _AuthorPageState extends State<AuthorPage> {
                     fallbackId: primaryLib.isEmpty ? cfg.lib : primaryLib,
                     // owner 2026-11-26：这个作者分布在几个基础库，就贴几条
                     // 词条（他挂了几处文件夹一目了然），不再只贴主库一条。
-                    basicIds: {..._libs, ...works.map<String>(_libOfWork)}.toList(),
+                    basicIds: _badgeBasics,
                     works: works.length,
                   ),
                   // 跨库合并作者：多库时才提示「来自 N 个库」。
@@ -21639,7 +21652,7 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
               // 跨库同名作者合并：只在作者确实来自多个基础库时出现来源筛选，
               // 单库作者（常态）不额外占一行。
-              if (libFilterOptions(works, fallbackLib: primaryLib).length > 1)
+              if (_basicChoices.length > 1)
                 HorizontalChipBar(
                   key: const ValueKey('author-lib-filter'),
                   height: 42,
@@ -21654,8 +21667,7 @@ class _AuthorPageState extends State<AuthorPage> {
                           showCheckmark: false,
                           onSelected: (_) => _setLibFilter('')),
                     ),
-                    for (final o
-                        in libFilterOptions(works, fallbackLib: primaryLib))
+                    for (final o in _basicChoices)
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Center(
