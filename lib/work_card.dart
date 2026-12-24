@@ -30,7 +30,7 @@ class WorkCard extends StatefulWidget {
   final String title;
   final String typeLabel;
   final String coverUrl;
-  final String alternateUrl;
+  final Iterable<String> alternateUrls;
   final Map<String, String> headers;
   final VoidCallback? onTap;
   /// 右下角：时长 / 图片张数。
@@ -45,7 +45,7 @@ class WorkCard extends StatefulWidget {
     required this.title,
     required this.typeLabel,
     required this.coverUrl,
-    this.alternateUrl = '',
+    this.alternateUrls = const [],
     this.headers = const {},
     this.onTap,
     this.badge,
@@ -56,6 +56,14 @@ class WorkCard extends StatefulWidget {
   @override
   State<WorkCard> createState() => _WorkCardState();
 }
+
+List<String> workCardImageUrls(Iterable<String> urls) => <String>{
+  for (final url in urls)
+    if (url.isNotEmpty) ...[
+      withImageWidth(url, kWorkImageWidth),
+      originalPictureUrl(url),
+    ],
+}.toList(growable: false);
 
 class _WorkCardState extends State<WorkCard> {
   /// 桌面端悬停描边（0.9.70）：改用 ValueNotifier 只驱动描边这一层。
@@ -74,16 +82,29 @@ class _WorkCardState extends State<WorkCard> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    Widget image(String url, {String alternate = ''}) {
-      if (url.isEmpty) return Container(color: Colors.black26);
+    final scheme = Theme.of(context).colorScheme;
+    final missing = ColoredBox(
+      key: const ValueKey('work-cover-missing'),
+      color: scheme.surfaceContainerHighest,
+      child: Center(child: Icon(Icons.broken_image_outlined,
+          color: scheme.onSurfaceVariant)),
+    );
+    final primary = workCardImageUrls([w.coverUrl]);
+    late final remaining = workCardImageUrls(w.alternateUrls)
+        .where((url) => !primary.contains(url)).toList();
+    Widget image(int index) {
+      final next = index - primary.length;
+      if (next >= 0 && next >= remaining.length) return missing;
+      final url = next < 0 ? primary[index] : remaining[next];
       return CachedNetworkImage(
         cacheManager: DiziCache.manager,
-        imageUrl: withImageWidth(url, kWorkImageWidth),
+        imageUrl: url,
+        placeholder: (_, __) => ColoredBox(color: scheme.surfaceContainerHighest),
         httpHeaders: w.headers,
         memCacheWidth: workCardDecodeWidth(MediaQuery.devicePixelRatioOf(context)),
         fit: BoxFit.cover,
         fadeInDuration: Duration.zero,
-        errorWidget: (_, __, ___) => image(alternate == url ? '' : alternate),
+        errorWidget: (_, __, ___) => image(index + 1),
       );
     }
     // 不要在这里套 RepaintBoundary：卡片被顶部栏部分遮住时，悬停触发的
@@ -103,7 +124,7 @@ class _WorkCardState extends State<WorkCard> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(WorkCard.radius),
         child: Stack(fit: StackFit.expand, children: [
-          image(w.coverUrl, alternate: w.alternateUrl),
+          image(0),
           // 标题 + 类型：压在封面底部
           Positioned(
             left: 0,

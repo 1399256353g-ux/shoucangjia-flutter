@@ -41,6 +41,44 @@ void main() {
     UnitBadgeRegistry.setFrom(tree('2'), partial: true);
   });
 
+  testWidgets('旧根迁移后重启，两连接纯色封面与实际词条同色', (t) async {
+    await LibraryBadge.setSource('secret', BadgeColorSource.fixedCustom);
+    await LibraryBadge.setTopColor('secret', violet);
+    await LibraryBadge.migrateSingleRoot('1');
+    await LibraryBadge.setSource('media:2', BadgeColorSource.fixedCustom);
+    await LibraryBadge.setTopColor('media:2', blue);
+    for (var pass = 0; pass < 2; pass++) {
+      LibraryBadge.topCustom.clear();
+      LibraryBadge.applySourceJson(null);
+      await LibraryBadge.load();
+      UnitBadgeRegistry.setFrom(tree('2'), partial: true);
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Row(children: [
+        for (final sid in ['1', '2'])
+          SizedBox(width: 240, height: 300, child: UnitLibraryCard(
+            unit: tree(sid, home: true).children.single, topCard: true,
+          )),
+      ]))));
+      for (final entry in {'1': violet, '2': blue}.entries) {
+        final root = 'media:${entry.key}';
+        final card = find.byKey(ValueKey('unit-card-$root'));
+        final fill = t.widget<Container>(find.descendant(
+          of: card, matching: find.byKey(const ValueKey('unit-cover-tint')),
+        ));
+        final chip = t.widget<Container>(find.descendant(
+          of: find.byKey(ValueKey('unit-top-entry-$root')),
+          matching: find.byType(Container),
+        ).first);
+        expect(fill.color, Color(entry.value));
+        expect((chip.decoration! as BoxDecoration).color, fill.color);
+      }
+      await t.pumpWidget(const SizedBox());
+    }
+    await LibraryBadge.setSource('media:1', BadgeColorSource.autoAssign);
+    await LibraryBadge.load();
+    expect(LibraryBadge.colorForUnit('media:1'), LibraryBadge.autoColorOf('media:1'));
+    expect(LibraryBadge.colorForUnit('media:2'), blue);
+  });
+
   testWidgets('中间卡、作者筛选与设置重载使用同一连接的配色', (t) async {
     final root = tree('1');
     final mid = root.children.single.children.single;

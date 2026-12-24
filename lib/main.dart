@@ -177,10 +177,12 @@ import 'preload_pool.dart';
 import 'video_prefetch.dart';
 import 'video_layout.dart';
 import 'picture_slide.dart';
+import 'picture_motion.dart';
 import 'swipe_physics.dart';
 import 'stage_tap.dart';
 import 'star_store.dart';
 import 'start_fade.dart';
+import 'slot_audio.dart';
 import 'source_lib.dart';
 import 'watch_progress.dart';
 import 'work_author.dart';
@@ -440,6 +442,18 @@ class Cfg {
       return path;
     }
     return '$base${encodeMediaPath(path)}';
+  }
+
+  /// 仅已识别的媒体扩展名后才视作 URL 后缀，保留文件名内部的 # 和 ?。
+  String pictureUrl(String path, {String? lib}) {
+    final parts = splitMediaSuffix(path);
+    if (isNetworkMediaUrl(path) || isApiMediaPath(path) ||
+        !isMediaFilePath(parts.path)) {
+      return mediaUrl(path, lib: lib);
+    }
+    final baseUrl = mediaUrl(parts.path, lib: lib);
+    final query = parts.query.isEmpty ? '' : '?${parts.query}';
+    return '$baseUrl$query${parts.fragment}';
   }
 
   String searchLibrary(String registered, String basic, String server) =>
@@ -2334,6 +2348,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     await LibraryCornerBadge.load();
     // P1：词条配色与三层级外观必须在首帧前就位，否则首屏卡片会先闪默认色。
     await LibraryBadge.load();
+    if (servers.length == 1) {
+      await LibraryBadge.migrateSingleRoot(servers.single.id);
+    }
     // P6：等级配置以服务端为准；这里先用本机只读缓存，联网后再覆写一次。
     await AuthorGrade.load();
     unawaited(syncAuthorGradeFromServer());
@@ -3143,7 +3160,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       );
 
   List<String> _orderFor(String id) =>
-      UnitBadgeRegistry.orderOr(_sourceFor(id)?.unitOrder ?? const []);
+      isMediaRootId(id)
+          ? UnitBadgeRegistry.order
+          : UnitBadgeRegistry.orderOr(_sourceFor(id)?.unitOrder ?? const []);
 
   @override
   Widget build(BuildContext context) {
@@ -12291,13 +12310,15 @@ class _PlaybackSlot {
   late final VideoController vc;
 
   // iOS 各 mpv 实例共享音频会话。预载视频只解画面，交接时才选音轨。
-  Future<void> selectAudio(bool active) async {
+  final audio = SlotAudio();
+
+  Future<void> selectAudio(bool active) => audio.submit(() async {
     final native = player.platform;
     if (native is NativePlayer) {
       await native.setProperty('aid', active ? 'auto' : 'no');
       PauseTrace.mark('audio:sid=$sid active=$active');
     }
-  }
+  });
 
   _PlaybackSlot(this.tag,
       {this.sid = 0, DecodeMode mode = DecodeMode.hardware}) {
@@ -12462,12 +12483,26 @@ class _PlayerPageState extends State<PlayerPage>
   }
   bool _appForeground = true;
 
+  Future<void> _writeVolume(double value, {bool preparing = false}) {
+    if (_slots.isEmpty) return Future<void>.value();
+    final slot = _active;
+    final token = _openToken;
+    final fade = _fadeGen;
+    return slot.audio.volume(value, slot.player.setVolume, ownsAudio: () =>
+        mounted && _slots.isNotEmpty && identical(slot, _active) &&
+        token == _openToken && token == _mediaToken && fade == _fadeGen &&
+        (preparing || !_opening) && _appForeground && !_commentVisible);
+  }
+
   void _silence() {
     if (_slots.isEmpty) return;
     _fadeGen++;
     _fadeTimer?.cancel();
-    player.setVolume(0);
-    player.pause();
+    final slot = _active;
+    unawaited(slot.audio.submit(() async {
+      await slot.player.setVolume(0);
+      await slot.player.pause();
+    }));
   }
 
   bool _pauseForRoute(String reason) {
@@ -13563,7 +13598,7 @@ class _PlayerPageState extends State<PlayerPage>
         _slotActive = 0;
         open(cur, saveProgress: false);
       } else if (paused && !_pausedByBackground) {
-        player.setVolume(_commentVisible ? 0 : volume);
+        _writeVolume(_commentVisible ? 0 : volume);
       }
       if (_mobileStageTap) _syncFullscreenWithView();
       // 从后台/模拟器切回时焦点可能丢失，方向键会失效；恢复时重新拿回焦点
@@ -13614,7 +13649,7 @@ class _PlayerPageState extends State<PlayerPage>
     final isV = _workAt(cur)['t'] == 'v';
     _feed(PlaybackEvent.play);
     setState(() => _pausedIntent = false);
-    player.setVolume(_commentVisible ? 0 : volume);
+    _writeVolume(_commentVisible ? 0 : volume);
     if (_opening) return;
     _requestPlayState(playing: true);
     _schedulePreload();
@@ -13803,7 +13838,7 @@ class _PlayerPageState extends State<PlayerPage>
     _opening = true;
     for (final s in old) {
       try {
-        await s.player.dispose();
+        await s.audio.submit(s.player.dispose);
       } catch (_) {}
     }
     PerfDiagnostics.instance.slotsReleased(old.length);
@@ -14046,6 +14081,8 @@ class _PlayerPageState extends State<PlayerPage>
     final epoch = ++slot.epoch;
     try {
       PauseTrace.mark('preload:stop-idle(sid=${slot.sid})');
+      await slot.audio.submit(() => slot.player.setVolume(0));
+      await slot.selectAudio(false);
       await slot.player.stop();
       if (!mounted ||
           gen != _preloadGen ||
@@ -14053,8 +14090,6 @@ class _PlayerPageState extends State<PlayerPage>
           identical(slot, _active)) {
         return false;
       }
-      await slot.player.setVolume(0);
-      if (Platform.isIOS) await slot.selectAudio(false);
       // 磁盘缓存属性必须在 loadfile 之前落定，否则这条预载媒体用不上缓存。
       await slot.mpvCacheReady;
       if (!mounted ||
@@ -14247,9 +14282,8 @@ class _PlayerPageState extends State<PlayerPage>
         dur = Duration.zero;
       });
       try {
-        final outgoing = player;
         final generation = _openToken;
-        await outgoing.setVolume(0);
+        await _writeVolume(0);
         if (generation != _openToken) return;
         await player.stop();
       } catch (_) {}
@@ -14324,16 +14358,14 @@ class _PlayerPageState extends State<PlayerPage>
       if (!identical(old, target)) {
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
-          await old.player.setVolume(0);
+          await old.audio.submit(() => old.player.setVolume(0));
           if (my != _openToken) return;
           await old.player.pause();
           if (my != _openToken) return;
-          if (Platform.isIOS) {
-            if (parkOld) {
-              await old.selectAudio(false);
-            } else {
-              await old.player.stop();
-            }
+          if (parkOld) {
+            await old.selectAudio(false);
+          } else {
+            await old.player.stop();
           }
         } catch (error) {
           if (my == _openToken) _showFailure(classifyPlaybackError(error));
@@ -14344,15 +14376,13 @@ class _PlayerPageState extends State<PlayerPage>
       _slotActive = _slots.indexOf(target);
       _markSlotResident(target.sid, i, key);
       _bindPlayer(seedVideoParams: true);
-      if (Platform.isIOS) {
-        try {
-          await target.selectAudio(true);
-        } catch (error) {
-          if (my == _openToken) _showFailure(classifyPlaybackError(error));
-          return;
-        }
-        if (my != _openToken) return;
+      try {
+        await target.selectAudio(true);
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
       }
+      if (my != _openToken) return;
       _mediaToken = my;
       // 停靠旧槽位是 `await`：那两行 pause/setVolume 期间页面可能已被 pop
       // （back 退出时 setState 会直接抛「setState() called after dispose()」）。
@@ -14367,10 +14397,13 @@ class _PlayerPageState extends State<PlayerPage>
       PauseTrace.mark('open:stop-current');
       _preloadCache.removeSlot(_active.sid);
       try {
-        await player.setVolume(0);
+        await _writeVolume(0);
         if (my != _openToken) return;
         await player.stop();
-      } catch (_) {}
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
     }
     if (my != _openToken) return;
     _refreshDrop('${w['id'] ?? ''}', my, _ownerLib(w));
@@ -14394,10 +14427,8 @@ class _PlayerPageState extends State<PlayerPage>
           _openMediaUrl = cfg.mediaUrl(w['au'].toString(), lib: wl);
         }
         if (_openMediaUrl.isNotEmpty) {
-          if (Platform.isIOS) {
-            await _active.selectAudio(true);
-            if (my != _openToken) return;
-          }
+          await _active.selectAudio(true);
+          if (my != _openToken) return;
           _active.mediaUrl = _openMediaUrl;
           _bindPlayer();
           await player.open(
@@ -14459,11 +14490,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // I3：视频起播先静音，首帧出来后再分步淡入，避免喇叭先爆一声。
     final fadeIn =
-        shouldFadeIn(isVideo: w['t'] == 'v', paused: paused, volume: volume);
+        shouldFadeIn(isVideo: w['t'] == 'v', paused: paused, volume: volume,
+            hasSoundtrack: _mediaToken == my);
     _fadeTimer?.cancel();
     _fadeGen++;
     try {
-      await player.setVolume(fadeIn || !_appForeground ? 0 : volume);
+      await _writeVolume(fadeIn || !_appForeground || _commentVisible ? 0 : volume,
+          preparing: true);
       if (my != _openToken) return;
       await player.setRate(speed);
     } catch (_) {}
@@ -14547,7 +14580,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (fadeIn && paused && _appForeground && my == _openToken) {
       _fadeTimer?.cancel();
       try {
-        await player.setVolume(volume);
+        await _writeVolume(volume);
       } catch (error) {
         if (my == _openToken) _showFailure(classifyPlaybackError(error));
         return;
@@ -14926,7 +14959,7 @@ class _PlayerPageState extends State<PlayerPage>
       });
       if (target <= 0) {
         try {
-          player.setVolume(volume);
+          _writeVolume(volume);
         } catch (_) {}
       }
       // P2：评论面板收起后重新开始沉浸计时。
@@ -15641,6 +15674,8 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   void toggleMute() {
+    _fadeTimer?.cancel();
+    _fadeGen++;
     _volHintTimer?.cancel();
     setState(() {
       muted = !muted;
@@ -15651,7 +15686,7 @@ class _PlayerPageState extends State<PlayerPage>
           nowMuted: muted, current: volume, last: lastVol);
       showVol = true; // 轻量反馈，不弹模块
     });
-    player.setVolume(volume);
+    _writeVolume(volume);
     _keepVolHint();
     _persistPlaybackPrefs();
   }
@@ -15663,7 +15698,7 @@ class _PlayerPageState extends State<PlayerPage>
     final steps = fadeInSteps(volume);
     if (steps.isEmpty) {
       try {
-        player.setVolume(volume);
+        _writeVolume(volume);
       } catch (_) {}
       return;
     }
@@ -15677,12 +15712,12 @@ class _PlayerPageState extends State<PlayerPage>
       if (i >= steps.length) {
         t.cancel();
         try {
-          player.setVolume(volume);
+          _writeVolume(volume);
         } catch (_) {}
         return;
       }
       try {
-        player.setVolume(steps[i]);
+        _writeVolume(steps[i]);
       } catch (_) {}
       i++;
     });
@@ -15699,7 +15734,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (nv > 0) lastVol = nv;
     });
     // P1b：评论面板打开期间保持静音，关闭时由面板逻辑恢复。
-    player.setVolume(_commentVisible ? 0 : nv);
+    _writeVolume(_commentVisible ? 0 : nv);
     _persistPlaybackPrefs();
   }
 
@@ -16182,10 +16217,7 @@ class _PlayerPageState extends State<PlayerPage>
     _unbindPlayer();
     for (final s in _slots) {
       // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
-      try {
-        s.player.stop();
-      } catch (_) {}
-      s.player.dispose();
+      unawaited(s.audio.submit(s.player.dispose));
     }
     PerfDiagnostics.instance.slotsReleased(_slots.length);
     _preloadCache.clear();
@@ -16294,7 +16326,7 @@ class _PlayerPageState extends State<PlayerPage>
       lib: l,
       urls: standardCoverUrls(
         lib: l,
-        mediaUrlOf: cfg.mediaUrl,
+        mediaUrlOf: cfg.pictureUrl,
         urlOf: cfg.u,
       ),
     );
@@ -16807,7 +16839,8 @@ class _PlayerPageState extends State<PlayerPage>
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
   // 动图直接解码原始响应，静图保留屏幕宽度预算。
   Widget picView(String path, {String? lib}) {
-    final url = cfg.mediaUrl(path, lib: lib);
+    final native = needsNativePictureDecode(path) || isVideoMediaPath(path);
+    final url = cfg.pictureUrl(native ? originalPictureUrl(path) : path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
     // 与视频海报共用 screenDecodeWidth，静图不重复分配解码缓存。
@@ -16829,15 +16862,21 @@ class _PlayerPageState extends State<PlayerPage>
     // （跨连接进入的图文作品），拿当前库的账号去取图就是 401，界面显示
     // 「图片加载失败」而文件其实好好的。与视频/海报同一口径 `headersFor`。
     final imgHeaders = cfg.headersFor(lib);
+    if (isVideoMediaPath(path)) {
+      return PictureMotion(
+        key: ValueKey((cur, url, _imgReload)),
+        url: url,
+        headers: imgHeaders,
+        playing: !paused && _appForeground,
+        error: retryBox,
+      );
+    }
     if (needsNativePictureDecode(path)) {
       return Image.network(url,
           key: ValueKey((cur, _imgReload)),
           headers: imgHeaders,
           filterQuality: FilterQuality.high,
           fit: BoxFit.contain,
-          frameBuilder: (_, child, frame, __) => frame == null
-              ? _picPreview(it, path, lib: lib)
-              : child,
           errorBuilder: (_, __, ___) => retryBox());
     }
     return CachedNetworkImage(
@@ -19303,7 +19342,8 @@ class _BasicJob {
   /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
   /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
 Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
-    {bool force = false, bool scoped = false}) async {
+    {bool force = false, bool scoped = false,
+    void Function(String key, String lib, MetaSource source)? onSource}) async {
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
       fallbackUser: cfg.user,
@@ -19361,8 +19401,19 @@ Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
       try {
         final m = await LibMeta.load(job.lib, source: job.source, force: force);
         metas[key] = m;
+        onSource?.call(key, job.lib, job.source);
       } catch (_) {}
     }
+}
+
+/// 搜索保留请求时的连接，避免同名基础库被另一连接的全局绑定覆盖。
+Cfg searchSourceConfig(MetaSource source, String registered) {
+  if (source.isEmpty) return cfg;
+  return Cfg()
+    ..base = source.base
+    ..user = source.user
+    ..pass = source.pass
+    ..bindLibrary(registered, source.base, server: source.serverId);
 }
 
 class SearchPage extends StatefulWidget {
@@ -19384,6 +19435,7 @@ class _SearchPageState extends State<SearchPage> {
   String kw = '';
   int _loadToken = 0;
   // 0.9.23：并行拉取进度（已载入 / 共几个基础库）
+  Map<String, Cfg> _sources = {};
   int _loadedBasics = 0;
   int _totalBasics = 0;
 
@@ -19412,7 +19464,12 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> loadAll() async {
     final token = ++_loadToken;
     final next = <String, LibMeta>{};
-    await _loadRegisteredMetas(next);
+    final sources = <String, Cfg>{};
+    final registered = <String, String>{};
+    await _loadRegisteredMetas(next, scoped: true, onSource: (key, lib, source) {
+      sources[key] = searchSourceConfig(source, lib);
+      registered[key] = lib;
+    });
     if (next.isEmpty) next[cfg.lib] = await LibMeta.load(cfg.lib);
     if (!mounted || token != _loadToken) return;
     metas
@@ -19428,9 +19485,13 @@ class _SearchPageState extends State<SearchPage> {
         final meta = metas[lib]!;
         for (final b in meta.filterBasics) {
           if (!seen.add(scopedKey(meta.sourceServerId, b.id))) continue;
+          final source = sources[lib];
+          if (source != null && !identical(source, cfg)) {
+            source.bindLibrary(b.id, source.base, server: meta.sourceServerId);
+          }
           jobs.add(_BasicJob(
             metaKey: lib,
-            lib: cfg.searchLibrary(lib, b.id, meta.sourceServerId),
+            lib: cfg.searchLibrary(registered[lib] ?? lib, b.id, meta.sourceServerId),
             basicId: b.id, rel: b.rel, name: b.name,
           ));
         }
@@ -19447,7 +19508,7 @@ class _SearchPageState extends State<SearchPage> {
         (j) async {
           List<dynamic> ws;
           try {
-            ws = await _libWorks(j.lib, j.basicId);
+            ws = await _libWorks(j.lib, j.basicId, sources[j.metaKey] ?? cfg);
           } catch (_) {
             ws = const <dynamic>[];
           }
@@ -19481,6 +19542,7 @@ class _SearchPageState extends State<SearchPage> {
       authorWorkCount[key] = (authorWorkCount[key] ?? 0) + 1;
     }
     setState(() {
+      _sources = sources;
       all = out;
       loading = false;
       _loadedBasics = _totalBasics;
@@ -19493,7 +19555,7 @@ class _SearchPageState extends State<SearchPage> {
   /// 取。0.9.325 之前这里写的是 `cfg.headers`——那是**当前库**那条连接的账号：
   /// 搜索范围切到另一台服务器上的库时，请求打到 B 却带 A 的密码，全部 401，
   /// 界面上表现为「这个库里一条作品都没有」（空列表与真的没有作品长得一样）。
-  Future<List<dynamic>> _libWorks(String lib, String basicId) async {
+  Future<List<dynamic>> _libWorks(String lib, String basicId, Cfg cfg) async {
     const pageSize = 1000;
     const cap = 40000;
     final ws = <dynamic>[];
@@ -19704,10 +19766,12 @@ class _SearchPageState extends State<SearchPage> {
                             {
                               ...mapOrNull(e['w'])!,
                               '_lib': workLibTag(e),
+                              '_metaKey': e['_metaKey'],
                               '_bid': '${e['_bid'] ?? ''}',
                             }
                       ],
                       lib: cfg.lib,
+                      coverSource: (w) => _sources[w['_metaKey']] ?? cfg,
                       // 搜索结果在卡片上保留作者，双击即从结果列表起播
                       subtitleOf: (w) =>
                           '@${authorDisplayNameFromWork(w)} · ${workTypeLabel(w)}',
@@ -22019,8 +22083,11 @@ class WorkGrid extends StatefulWidget {
   final bool fromAuthor;
 
   // T3：已移除旧「收藏夹」idx/名称传参链
+  final Cfg Function(dynamic work)? coverSource;
+
   const WorkGrid({
     super.key,
+    this.coverSource,
     required this.works,
     this.lib,
     this.subtitleOf,
@@ -22158,17 +22225,18 @@ class _WorkGridState extends State<WorkGrid> {
       // 写成列表字面量会先为每一条跑 `workCoverUrl` + 拼两份标准地址。
       items: works.map((w) {
         final lib = _libFor(w);
+        final source = widget.coverSource?.call(w) ?? cfg;
         return (
           cover: workCoverUrl(
             w,
             lib: lib,
             urls: standardCoverUrls(
               lib: lib,
-              mediaUrlOf: cfg.mediaUrl,
-              urlOf: cfg.u,
+              mediaUrlOf: source.pictureUrl,
+              urlOf: source.u,
             ),
           ),
-          headers: cfg.headersFor(lib),
+          headers: source.headersFor(lib),
         );
       }),
     );
@@ -22233,13 +22301,12 @@ class _WorkGridState extends State<WorkGrid> {
       itemBuilder: (cardContext, i) {
         final w = works[i];
         final lib = _libFor(w);
-        // 封面统一走 work_cover：th → 图文首图 → 视频抽帧（带版本参数避开旧缓存）
+        // 与预取共用来源连接，备用图只在前一候选失败时加载。
+        final source = widget.coverSource?.call(w) ?? cfg;
         final urls = standardCoverUrls(
-          lib: lib, mediaUrlOf: cfg.mediaUrl, urlOf: cfg.u,
+          lib: lib, mediaUrlOf: source.pictureUrl, urlOf: source.u,
         );
-        final cover = workCoverUrl(w, lib: lib, urls: urls);
-        final alternate = w is Map && w['th'] != null
-            ? coverImageUrl(secondaryCoverPath(w), urls) : '';
+        final covers = workCoverUrls(w, lib: lib, urls: urls);
         // G13：视频右下角显示时长，图文显示图片张数
         final wid = '${(w is Map ? w['id'] : null) ?? ''}';
         final selected = widget.selecting && widget.selectedIds.contains(wid);
@@ -22247,9 +22314,9 @@ class _WorkGridState extends State<WorkGrid> {
         Widget card = WorkCard(
           title: '${w['ti'] ?? ''}',
           typeLabel: widget.subtitleOf?.call(w) ?? workTypeLabel(w),
-          coverUrl: cover.isEmpty ? alternate : cover,
-          alternateUrl: alternate,
-          headers: cfg.headersFor(_libFor(w)),
+          coverUrl: covers.firstOrNull ?? '',
+          alternateUrls: covers.skip(1),
+          headers: source.headersFor(lib),
           badge: workCoverBadge(w),
           watchLib: lib,
           watchId: wid,

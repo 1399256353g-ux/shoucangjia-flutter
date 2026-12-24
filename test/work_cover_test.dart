@@ -1,4 +1,7 @@
-import 'package:shoucangjia/main.dart' show Cfg;
+import 'package:flutter/material.dart';
+import 'package:shoucangjia/main.dart' show Cfg, searchSourceConfig;
+import 'package:shoucangjia/meta_source.dart';
+import 'package:shoucangjia/work_card.dart';
 import 'package:shoucangjia/work_cover.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +35,46 @@ void main() {
     expect(coverImageUrl(secondaryCoverPath(w), urls), 'MEDIA:2.webp');
     expect(workCoverPath({...w, 'th': {}}), '2.webp');
     expect(workCoverPath({'t': 'v', 'cover': '3.jpg'}), '3.jpg');
+  });
+
+  test('同库号按连接隔离，去除跨源地址、重复图及视频', () {
+    final sources = [
+      for (final sid in ['1', '2'])
+        searchSourceConfig(MetaSource(serverId: sid,
+            base: 'https://s$sid.invalid', user: sid), 'b'),
+    ];
+    expect(sources.first.headersFor('b'), isNot(sources.last.headersFor('b')));
+    final source = sources.last;
+    final routes = standardCoverUrls(
+      lib: 'b', mediaUrlOf: source.pictureUrl, urlOf: source.u,
+    );
+    final covers = workCoverUrls({
+      'th': 'https://s1.invalid/9.jpg',
+      'cover': 'api/thumb/b/1',
+      'img': 'media/b/2.jpg',
+      'p': '2.jpg',
+      'm': [null, {}, '4_anim.mp4', '3.png?v=8'],
+    }, lib: 'b', urls: routes);
+    expect(covers, [
+      'https://s2.invalid/api/thumb/b/1?lib=b',
+      'https://s2.invalid/media/b/2.jpg',
+      'https://s2.invalid/media/b/3.png?v=8',
+    ]);
+  });
+
+  test('无 th 时保留备用图，缩略失败回原图，重复地址不循环', () {
+    const a = 'https://s.invalid/1.jpg';
+    const b = 'https://s.invalid/2.jpg';
+    expect(workCardImageUrls([a, a, b]), ['$a?w=440', a, '$b?w=440', b]);
+    expect(workCoverUrls({'cover': '1.jpg', 'm': ['2.jpg', '3.jpg']},
+        lib: 'b', urls: urls), ['MEDIA:1.jpg', 'MEDIA:2.jpg', 'MEDIA:3.jpg']);
+  });
+
+  testWidgets('缺图显示可辨识占位', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body:
+        WorkCard(title: '1', typeLabel: '2', coverUrl: ''))));
+    expect(find.byKey(const ValueKey('work-cover-missing')), findsOneWidget);
+    expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
   });
 
   group('workCoverUrl', () {

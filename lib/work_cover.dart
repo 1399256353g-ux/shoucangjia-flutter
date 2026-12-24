@@ -110,32 +110,50 @@ bool isApiThumbPath(String p) => isApiMediaPath(p);
 /// 不经过抽帧接口就能直接用上的封面路径；没有则返回空串。
 String workCoverPath(dynamic work) {
   if (work is! Map) return '';
-  final th = _imageField(work['th']);
-  return th.isEmpty ? secondaryCoverPath(work) : th;
+  return _coverPaths(work).firstOrNull ?? '';
 }
 
 String _imageField(dynamic field) {
   if (field is! String) return '';
   final value = field.trim();
-  return value == 'null' || isVideoPath(value) ? '' : value;
+  if (value.toLowerCase() == 'null' || isVideoPath(value)) return '';
+  if (value.startsWith('api/thumb/') || value.startsWith('media/')) {
+    return '/$value';
+  }
+  return value;
 }
 
 /// 仅使用现有图片，不为损坏的缩略图创建媒体。
-String secondaryCoverPath(Map work) {
-  if (!isVideoWork(work)) {
-    final m = work['m'];
-    for (final e in m is List ? m : [m]) {
+String secondaryCoverPath(Map work) =>
+    _coverPaths(work, includeThumb: false).firstOrNull ?? '';
+
+Iterable<String> _coverPaths(Map work, {bool includeThumb = true}) sync* {
+  for (final k in [if (includeThumb) 'th', 'cover', 'img', 'p', 'm']) {
+    final field = work[k];
+    for (final e in field is List ? field : [field]) {
       final path = _imageField(e);
-      if (path.isNotEmpty) return path;
+      if (path.isEmpty) continue;
+      if (isVideoWork(work) && k != 'th' &&
+          !isImageMediaPath(path) && !isApiThumbPath(path)) continue;
+      yield path;
     }
   }
-  for (final k in const ['img', 'cover', 'p']) {
-    final path = _imageField(work[k]);
-    if (path.isNotEmpty && (!isVideoWork(work) || isImageMediaPath(path))) {
-      return path;
-    }
+}
+
+/// 路由后去重，同源校验拒绝的 URL 不占用候选位置。
+Iterable<String> workCoverUrls(dynamic work, {
+  required String lib,
+  required WorkCoverUrls urls,
+}) sync* {
+  if (work is! Map) return;
+  final seen = <String>{};
+  for (final path in _coverPaths(work)) {
+    final url = coverImageUrl(path, urls);
+    if (url.isNotEmpty && seen.add(url)) yield url;
   }
-  return '';
+  if (seen.isEmpty && workNeedsFrameThumb(work)) {
+    yield urls.thumbUrl(lib, '${work['id']}'.trim());
+  }
 }
 
 String coverImageUrl(String path, WorkCoverUrls urls) {
@@ -164,9 +182,5 @@ String workCoverUrl(
   required String lib,
   required WorkCoverUrls urls,
 }) {
-  final path = workCoverPath(work);
-  if (path.isNotEmpty) return coverImageUrl(path, urls);
-  if (!workNeedsFrameThumb(work)) return '';
-  final id = '${(work as Map)['id'] ?? ''}'.trim();
-  return urls.thumbUrl(lib, id);
+  return workCoverUrls(work, lib: lib, urls: urls).firstOrNull ?? '';
 }
