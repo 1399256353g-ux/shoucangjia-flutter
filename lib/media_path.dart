@@ -214,6 +214,7 @@ const List<String> kImageExts = <String>[
   '.jpg',
   '.jpeg',
   '.png',
+  '.apng',
   '.webp',
   '.gif',
   '.heic',
@@ -342,7 +343,9 @@ bool isGifMediaPath(String p) {
 /// 播放层不能从 WebP 扩展名区分静图和动画，交给原始多帧解码器。
 bool needsNativePictureDecode(String path) {
   final name = stripMediaSuffix(path).toLowerCase();
-  return isGifMediaPath(path) || name.endsWith('.webp') || name.endsWith('.apng');
+  // APNG 也常用 .png 扩展名。缩略后无法从首帧还原动画。
+  return isGifMediaPath(path) || name.endsWith('.webp') ||
+      name.endsWith('.apng') || name.endsWith('.png');
 }
 
 String encodeMediaPath(String path) {

@@ -177,6 +177,7 @@ import 'preload_pool.dart';
 import 'video_prefetch.dart';
 import 'video_layout.dart';
 import 'picture_slide.dart';
+import 'picture_motion.dart';
 import 'swipe_physics.dart';
 import 'stage_tap.dart';
 import 'star_store.dart';
@@ -16812,7 +16813,8 @@ class _PlayerPageState extends State<PlayerPage>
   // 长简介/文案：在任务栏内展开缩略全文（H13，参考抖音，不弹独立窗口）
   // 动图直接解码原始响应，静图保留屏幕宽度预算。
   Widget picView(String path, {String? lib}) {
-    final url = cfg.mediaUrl(path, lib: lib);
+    final native = needsNativePictureDecode(path) || isVideoMediaPath(path);
+    final url = cfg.mediaUrl(native ? originalPictureUrl(path) : path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
     // 与视频海报共用 screenDecodeWidth，静图不重复分配解码缓存。
@@ -16834,15 +16836,21 @@ class _PlayerPageState extends State<PlayerPage>
     // （跨连接进入的图文作品），拿当前库的账号去取图就是 401，界面显示
     // 「图片加载失败」而文件其实好好的。与视频/海报同一口径 `headersFor`。
     final imgHeaders = cfg.headersFor(lib);
+    if (isVideoMediaPath(path)) {
+      return PictureMotion(
+        key: ValueKey((cur, url, _imgReload)),
+        url: url,
+        headers: imgHeaders,
+        playing: !paused && _appForeground,
+        error: retryBox,
+      );
+    }
     if (needsNativePictureDecode(path)) {
       return Image.network(url,
           key: ValueKey((cur, _imgReload)),
           headers: imgHeaders,
           filterQuality: FilterQuality.high,
           fit: BoxFit.contain,
-          frameBuilder: (_, child, frame, __) => frame == null
-              ? _picPreview(it, path, lib: lib)
-              : child,
           errorBuilder: (_, __, ___) => retryBox());
     }
     return CachedNetworkImage(

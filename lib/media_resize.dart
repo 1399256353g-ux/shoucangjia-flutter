@@ -114,6 +114,15 @@ String _queryWithWidth(String query, int width) {
 ///
 /// 同一个 `w=` 在写的时候认大小写、读的时候不认，于是「加了宽度参数」的
 /// 请求被同一条规则的另一半判成「没加」。现在读写同一份。
+/// 保留版本、签名等原始字段和顺序，去掉缩略宽度。
+String originalPictureUrl(String url) {
+  final parts = splitMediaSuffix(url);
+  if (parts.query.isEmpty) return url;
+  final query = parts.query.split('&')
+      .where((p) => !widthParamOf(p).isWidthKey).join('&');
+  return parts.path + (query.isEmpty ? '' : '?$query') + parts.fragment;
+}
+
 int? requestedImageWidth(String raw) {
   final url = raw.trim();
   if (url.isEmpty) return null;
