@@ -2334,6 +2334,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     await LibraryCornerBadge.load();
     // P1：词条配色与三层级外观必须在首帧前就位，否则首屏卡片会先闪默认色。
     await LibraryBadge.load();
+    if (servers.length == 1) {
+      await LibraryBadge.migrateSingleRoot(servers.single.id);
+    }
     // P6：等级配置以服务端为准；这里先用本机只读缓存，联网后再覆写一次。
     await AuthorGrade.load();
     unawaited(syncAuthorGradeFromServer());
@@ -3143,7 +3146,9 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
       );
 
   List<String> _orderFor(String id) =>
-      UnitBadgeRegistry.orderOr(_sourceFor(id)?.unitOrder ?? const []);
+      isMediaRootId(id)
+          ? UnitBadgeRegistry.order
+          : UnitBadgeRegistry.orderOr(_sourceFor(id)?.unitOrder ?? const []);
 
   @override
   Widget build(BuildContext context) {

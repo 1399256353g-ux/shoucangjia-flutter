@@ -36,7 +36,7 @@ import 'node_key.dart';
 import 'author_grade.dart';
 import 'prefs_json.dart';
 import 'contrast.dart';
-import 'unit_library.dart' show isMediaRootId, kMediaRootIdPrefix;
+import 'unit_library.dart' show isMediaRootId, kMediaRootIdPrefix, mediaRootId;
 
 /// 词条种类：**四种**（媒体库 / 单元库 / 基础库 / 作者）。
 ///
@@ -862,6 +862,30 @@ class LibraryBadge {
       savePrefString(basicPrefsKey, encodeBasic());
 
   /// 设置/清除顶级单元库颜色。清空即撤销该顶级单元库的向下继承。
+  /// 只有配置中确实只有一个连接且从未写过连接根时，旧根才有唯一归属。
+  /// 不根据局部刷新或在线数量猜测。迁移后移除旧键，防止重置后复活。
+  static Future<void> migrateSingleRoot(String server) async {
+    if (server.trim().isEmpty) return;
+    final tables = [topCustom, custom, _colorSource];
+    if (tables.any((t) => t.keys.any((k) => isMediaRootId(relOf(k))))) return;
+    const legacy = 'secret';
+    final color = colorValueAt(legacy);
+    final source = sourceFor(legacy);
+    if (color == null && source != BadgeColorSource.autoAssign) return;
+    final root = mediaRootId(server);
+    if (source != BadgeColorSource.autoAssign && color != null) {
+      topCustom[root] = color;
+    }
+    if (source != BadgeColorSource.inheritTop) _colorSource[root] = source.name;
+    removeByLibId(topCustom, legacy);
+    removeByLibId(custom, legacy);
+    removeByLibId(_colorSource, legacy);
+    await saveTop();
+    await save();
+    await _saveSources();
+    _bump();
+  }
+
   static Future<void> setTopColor(String topId, int? argb) async {
     if (!ownsTopTable(topId)) return;
     await setColor(topId, argb);
