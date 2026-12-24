@@ -36,6 +36,7 @@ void main() {
   const blue = 0xff124987;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await LibraryBadge.migrateSingleRoot('');
     await LibraryBadge.load();
     UnitBadgeRegistry.setFrom(tree('1', home: true));
     UnitBadgeRegistry.setFrom(tree('2'), partial: true);
