@@ -46,19 +46,19 @@ void main() {
     expect(sources.first.headersFor('b'), isNot(sources.last.headersFor('b')));
     final source = sources.last;
     final routes = standardCoverUrls(
-      lib: 'b', mediaUrlOf: source.mediaUrl, urlOf: source.u,
+      lib: 'b', mediaUrlOf: source.pictureUrl, urlOf: source.u,
     );
     final covers = workCoverUrls({
       'th': 'https://s1.invalid/9.jpg',
       'cover': 'api/thumb/b/1',
       'img': 'media/b/2.jpg',
       'p': '2.jpg',
-      'm': [null, {}, '4_anim.mp4', '3.png'],
+      'm': [null, {}, '4_anim.mp4', '3.png?v=8'],
     }, lib: 'b', urls: routes);
     expect(covers, [
       'https://s2.invalid/api/thumb/b/1?lib=b',
       'https://s2.invalid/media/b/2.jpg',
-      'https://s2.invalid/media/b/3.png',
+      'https://s2.invalid/media/b/3.png?v=8',
     ]);
   });
 

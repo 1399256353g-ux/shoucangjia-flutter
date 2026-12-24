@@ -444,6 +444,18 @@ class Cfg {
     return '$base${encodeMediaPath(path)}';
   }
 
+  /// 仅已识别的媒体扩展名后才视作 URL 后缀，保留文件名内部的 # 和 ?。
+  String pictureUrl(String path, {String? lib}) {
+    final parts = splitMediaSuffix(path);
+    if (isNetworkMediaUrl(path) || isApiMediaPath(path) ||
+        !isMediaFilePath(parts.path)) {
+      return mediaUrl(path, lib: lib);
+    }
+    final baseUrl = mediaUrl(parts.path, lib: lib);
+    final query = parts.query.isEmpty ? '' : '?${parts.query}';
+    return '$baseUrl$query${parts.fragment}';
+  }
+
   String searchLibrary(String registered, String basic, String server) =>
       server.isNotEmpty && serverIdFor(basic) == server ? basic : registered;
 }
@@ -16314,7 +16326,7 @@ class _PlayerPageState extends State<PlayerPage>
       lib: l,
       urls: standardCoverUrls(
         lib: l,
-        mediaUrlOf: cfg.mediaUrl,
+        mediaUrlOf: cfg.pictureUrl,
         urlOf: cfg.u,
       ),
     );
@@ -16828,7 +16840,7 @@ class _PlayerPageState extends State<PlayerPage>
   // 动图直接解码原始响应，静图保留屏幕宽度预算。
   Widget picView(String path, {String? lib}) {
     final native = needsNativePictureDecode(path) || isVideoMediaPath(path);
-    final url = cfg.mediaUrl(native ? originalPictureUrl(path) : path, lib: lib);
+    final url = cfg.pictureUrl(native ? originalPictureUrl(path) : path, lib: lib);
     final it = _workAt(cur);
     // 原图可能几千像素宽，按屏幕宽度解码，避免大图整张进内存导致卡顿/闪退。
     // 与视频海报共用 screenDecodeWidth，静图不重复分配解码缓存。
@@ -22220,7 +22232,7 @@ class _WorkGridState extends State<WorkGrid> {
             lib: lib,
             urls: standardCoverUrls(
               lib: lib,
-              mediaUrlOf: source.mediaUrl,
+              mediaUrlOf: source.pictureUrl,
               urlOf: source.u,
             ),
           ),
@@ -22292,7 +22304,7 @@ class _WorkGridState extends State<WorkGrid> {
         // 与预取共用来源连接，备用图只在前一候选失败时加载。
         final source = widget.coverSource?.call(w) ?? cfg;
         final urls = standardCoverUrls(
-          lib: lib, mediaUrlOf: source.mediaUrl, urlOf: source.u,
+          lib: lib, mediaUrlOf: source.pictureUrl, urlOf: source.u,
         );
         final covers = workCoverUrls(w, lib: lib, urls: urls);
         // G13：视频右下角显示时长，图文显示图片张数
