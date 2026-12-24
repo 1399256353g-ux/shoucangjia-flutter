@@ -23,6 +23,21 @@ void main() {
     expect(LibraryBadge.colorForUnit('media:2'), isNot(violet));
   });
 
+  test('未跑 migrateSingleRoot 时，secret 也按现存唯一 media 根取色', () async {
+    await LibraryBadge.setSource('media:7', BadgeColorSource.fixedCustom);
+    await LibraryBadge.setTopColor('media:7', violet);
+    // 不调用 migrateSingleRoot（例如多连接配置/未走启动迁移的页面）
+    expect(LibraryBadge.colorForUnit('secret'), violet);
+    expect(LibraryBadge.sourceFor('secret'), BadgeColorSource.fixedCustom);
+  });
+
+  test('色表只有旧根 secret 时，media:<连接> 也读到该色', () async {
+    await LibraryBadge.setSource('secret', BadgeColorSource.fixedCustom);
+    await LibraryBadge.setTopColor('secret', violet);
+    expect(LibraryBadge.colorForUnit('media:9'), violet);
+    expect(LibraryBadge.sourceFor('media:9'), BadgeColorSource.fixedCustom);
+  });
+
   test('旧根 secret 保存的色经迁移后，secret 仍能读到', () async {
     await LibraryBadge.load();
     await LibraryBadge.setSource('secret', BadgeColorSource.fixedCustom);

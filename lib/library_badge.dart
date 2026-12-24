@@ -219,9 +219,28 @@ class LibraryBadge {
   /// 取色时同时查单连接旧根 `secret` 与连接媒体库根 `media:<连接>`；
   /// 两张表在 2.0.6 迁移后只留后者，旧树页面却仍用前者查。
   static List<String> _aliasIds(String id) {
-    if (_singleRootAlias.isEmpty) return [id];
-    if (id == 'secret') return ['secret', _singleRootAlias];
-    if (id == _singleRootAlias) return [_singleRootAlias, 'secret'];
+    // 不依赖启动时是否跑过 migrateSingleRoot：从色表里现存的媒体库根键
+    // 反推别名。单连接旧树页面拿 `secret` 查色、设置页拿 `media:<连接>`
+    // 存色，两边必须读到同一份。
+    final roots = <String>{};
+    for (final table in [topCustom, custom, _colorSource]) {
+      for (final key in table.keys) {
+        final rel = relOf(key);
+        if (isMediaRootId(rel)) roots.add(rel);
+      }
+    }
+    final root = roots.length == 1
+        ? roots.first
+        : (_singleRootAlias.isEmpty ? '' : _singleRootAlias);
+    if (root.isNotEmpty) {
+      if (id == 'secret') return ['secret', root];
+      if (id == root) return [root, 'secret'];
+    }
+    // 反向：色表里只存了旧根 `secret`（设置页用的是未作用域旧树），
+    // 其他页面却拿 `media:<连接>` 查色——同样视为同一个媒体库。
+    if (roots.isEmpty && id != 'secret' && isMediaRootId(relOf(id))) {
+      return [id, 'secret'];
+    }
     return [id];
   }
 
