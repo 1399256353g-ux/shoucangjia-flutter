@@ -9,6 +9,7 @@ void main() {
   const blue = 0xff124987;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await LibraryBadge.migrateSingleRoot('');
     await LibraryBadge.load();
   });
 
@@ -23,21 +24,26 @@ void main() {
     expect(LibraryBadge.colorForUnit('media:2'), isNot(violet));
   });
 
-  test('未跑 migrateSingleRoot 时，secret 也按现存唯一 media 根取色', () async {
+  test('多连接只有一个已配色的媒体库时，不能推断旧根归属', () async {
     await LibraryBadge.setSource('media:7', BadgeColorSource.fixedCustom);
     await LibraryBadge.setTopColor('media:7', violet);
-    // 不调用 migrateSingleRoot（例如多连接配置/未走启动迁移的页面）
-    expect(LibraryBadge.colorForUnit('secret'), violet);
-    expect(LibraryBadge.sourceFor('secret'), BadgeColorSource.fixedCustom);
+    expect(LibraryBadge.colorForUnit('secret'), LibraryBadge.gray);
+    expect(LibraryBadge.sourceFor('secret'), BadgeColorSource.inheritTop);
   });
 
-  test('色表只有旧根 secret 时，media:<连接> 也读到该色', () async {
+  test('旧根不能向所有连接广播，确认唯一连接后才共用读写键', () async {
     await LibraryBadge.setSource('secret', BadgeColorSource.fixedCustom);
     await LibraryBadge.setTopColor('secret', violet);
-    expect(LibraryBadge.colorForUnit('media:9'), violet);
+    expect(LibraryBadge.colorForUnit('media:9'), isNot(violet));
+    await LibraryBadge.migrateSingleRoot('9');
+    await LibraryBadge.setTopColor('secret', blue);
+    await LibraryBadge.load();
+    expect(LibraryBadge.topCustom, {'media:9': blue});
     expect(LibraryBadge.sourceFor('media:9'), BadgeColorSource.fixedCustom);
+    await LibraryBadge.setSource('secret', BadgeColorSource.inheritTop);
+    await LibraryBadge.load();
+    expect(LibraryBadge.hasOwnColor('media:9'), isFalse);
   });
-
   test('旧根 secret 保存的色经迁移后，secret 仍能读到', () async {
     await LibraryBadge.load();
     await LibraryBadge.setSource('secret', BadgeColorSource.fixedCustom);

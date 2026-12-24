@@ -131,7 +131,8 @@ void main() {
       final body = _body(main, 'static Future<LibMeta> load(',
           'String labelFor(String mediaPath, String fallback)');
       expect(body.contains('MetaSource source = MetaSource.none'), isTrue);
-      expect(body.contains('final key = metaCacheKey(lib, source);'), isTrue);
+      expect(body.contains('final key = metaCacheKey(lib,'), isTrue);
+      expect(body.contains('MetaSource(base: serverBase, serverId: server)'), isTrue);
       expect(body.contains('cache[key]'), isTrue);
       expect(body.contains('_cachedAt[key] = DateTime.now();'), isTrue);
       expect(body.contains('_loading.putIfAbsent(key'), isTrue);
@@ -144,8 +145,11 @@ void main() {
       expect(body.contains('source.isScoped'), isTrue);
       expect(body.contains('libApiUrl(source.base, path, lib)'), isTrue);
       expect(body.contains('hdr ?? cfg.headersFor(lib)'), isTrue);
-      expect(body.contains('serverBase: source.isScoped'), isTrue);
-      expect(body.contains('serverId: source.isScoped'), isTrue);
+      expect(body.contains('final serverBase = source.isScoped'), isTrue);
+      expect(body.contains('serverBase: serverBase'), isTrue);
+      expect(body.contains('final bound = source.isScoped'), isTrue);
+      expect(body.contains('serverId: server'), isTrue);
+      expect(body.contains('sourceServerId: server'), isTrue);
     });
   });
 

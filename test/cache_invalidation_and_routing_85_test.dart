@@ -62,8 +62,11 @@ void main() {
       // 0.9.323：节点归属改成「有显式来源就用来源连接的 base/id」，
       // 没来源时才回落 `cfg.baseFor(lib)`——两条分支都必须按同一个 lib，
       // 不能有一支写 `cfg.base`（当前库）。
-      expect(body.contains('serverBase: source.isScoped'), isTrue);
-      expect(body.contains('serverId: source.isScoped'), isTrue);
+      expect(body.contains('final serverBase = source.isScoped'), isTrue);
+      expect(body.contains('serverBase: serverBase'), isTrue);
+      expect(body.contains('final bound = source.isScoped'), isTrue);
+      expect(body.contains('serverId: server'), isTrue);
+      expect(body.contains('sourceServerId: server'), isTrue);
       expect(body.contains(': cfg.baseFor(lib)'), isTrue);
       expect(body.contains(': cfg.serverIdFor(lib)'), isTrue);
       expect(body.contains(': cfg.serverLabelFor(lib)'), isTrue);

@@ -90,10 +90,8 @@ enum BadgeColorSource { inheritTop, autoAssign, fixedCustom }
 class LibraryBadge {
   static const String prefsKey = 'lib_colors_v1';
 
-  /// 单连接旧树根 `secret` 与当前连接媒体库根 `media:<连接>` 的别名。
-  /// 设置页按 `media:` 存色；未带连接作用域加载的页面（旧树/无绑定）会拿
-  /// `secret` 查色，读到空就回落自动色。只在单一连接启动迁移时登记。
-  static String _singleRootAlias = '';
+  /// 仅完整配置中有唯一连接时，旧树根 secret 才有确定归属。
+  static String _singleRoot = '';
 
   /// 唯一变更信号：任何颜色/外观/emoji 改了都自增一次。
   ///
@@ -215,43 +213,12 @@ class LibraryBadge {
     return _sourceFromWire(_preference(_basicSource, basicId, basic: true));
   }
 
-  /// 某单元库的颜色来源（缺省继承顶级）。
-  /// 取色时同时查单连接旧根 `secret` 与连接媒体库根 `media:<连接>`；
-  /// 两张表在 2.0.6 迁移后只留后者，旧树页面却仍用前者查。
-  static List<String> _aliasIds(String id) {
-    // 不依赖启动时是否跑过 migrateSingleRoot：从色表里现存的媒体库根键
-    // 反推别名。单连接旧树页面拿 `secret` 查色、设置页拿 `media:<连接>`
-    // 存色，两边必须读到同一份。
-    final roots = <String>{};
-    for (final table in [topCustom, custom, _colorSource]) {
-      for (final key in table.keys) {
-        final rel = relOf(key);
-        if (isMediaRootId(rel)) roots.add(rel);
-      }
-    }
-    final root = roots.length == 1
-        ? roots.first
-        : (_singleRootAlias.isEmpty ? '' : _singleRootAlias);
-    if (root.isNotEmpty) {
-      if (id == 'secret') return ['secret', root];
-      if (id == root) return [root, 'secret'];
-    }
-    // 反向：色表里只存了旧根 `secret`（设置页用的是未作用域旧树），
-    // 其他页面却拿 `media:<连接>` 查色——同样视为同一个媒体库。
-    if (roots.isEmpty && id != 'secret' && isMediaRootId(relOf(id))) {
-      return [id, 'secret'];
-    }
-    return [id];
-  }
+  // 根的身份由连接配置确定。来源、色值、重置必须使用同一个键。
+  static String _colorId(String id) =>
+      _singleRoot.isNotEmpty && relOf(id) == 'secret' ? _singleRoot : id;
 
-  static BadgeColorSource sourceFor(String unitId) {
-    if (unitId.isEmpty) return BadgeColorSource.inheritTop;
-    for (final fid in _aliasIds(unitId)) {
-      final raw = _preference(_colorSource, fid);
-      if (raw != null) return _sourceFromWire(raw);
-    }
-    return BadgeColorSource.inheritTop;
-  }
+  static BadgeColorSource sourceFor(String unitId) =>
+      _sourceFromWire(_preference(_colorSource, _colorId(unitId)));
 
   /// 两张来源表的编码（唯一一处：读盘 [applySourceJson] 与落盘 [encodeSources]）。
   static String _encodeSourceTable(Map<String, String> table) =>
@@ -293,6 +260,7 @@ class LibraryBadge {
   static Future<void> setSource(String unitId, BadgeColorSource src,
       {bool basic = false}) async {
     if (unitId.isEmpty) return;
+    if (!basic) unitId = _colorId(unitId);
     final table = basic ? _basicSource : _colorSource;
     removeByLibId(table, unitId);
     final wire = wireOfSource(src);
@@ -435,48 +403,14 @@ class LibraryBadge {
 
   static int colorForUnit(String unitId, {List<String> order = const []}) {
     if (unitId.isEmpty) return gray;
-    // 「secret」（无归属的库根词条）是固定灰，不参与自动配色：
-    // 它有 topCustom 覆盖时用覆盖色，否则恒为 gray。
-    // 单连接形态下它同时就是媒体库根（树根），所以仍要尊重用户在本行
-    // 选的「自动分配」：否则设置页选了自动、颜色却停在灰色，看起来像
-    // 来源开关没生效（与下级库同一套语义）。
-    if (unitId == 'secret') {
-      if (sourceFor(unitId) == BadgeColorSource.autoAssign) {
-        return autoColorOf(
-            _singleRootAlias.isEmpty ? unitId : _singleRootAlias,
-            order: order);
-      }
-      return colorValueAt(unitId) ?? gray;
-    }
-    // owner 2026-11-25：按「颜色来源」决定走哪条链，不再写死「先继承顶级」。
-    // owner 2026-11-29：判定顺序与来源表一致——**先看本层设没设色**，再看
-    // 来源表怎么说。此前先按 [sourceFor] 分支：中间层选过「自定义」、表里还
-    // 留着旧值、后来又把来源切回「继承上级」时，表说继承、值池里却有它的色，
-    // 于是这一层自己显示继承色、下级分发链（[basicColorFor] 的 [_upstreamOf]）
-    // 却把它当分发源——同一条链两个说法。现在本层有值就以本层为准。
-    // 0.9.398：本层有值就以本层为准——这条对**这一层与它的下级**必须是同一个
-    // 答案。此前 `allowCustom` 只跳过第一趟、紧接着第二趟 `if (allowCustom)` 又查
-    // 了一遍同一张色表：同一个库在卡片上显示本层色、在派生路径上显示上一层的色
-    // ——两个值、都不报错。0.9.398 起口径收敛成「本层有值就以本层为准」，与
-    // [hasOwnColor] / [_upstreamOf] 同源，`allowCustom` 参数因此**已删除**（它
-    // 声明了却不再被读，留着只会让调用方以为调用它还能改变结果）。
-    if (sourceFor(unitId) != BadgeColorSource.autoAssign) {
-      final own = colorValueAt(unitId);
-      if (own != null) return own;
-    }
-    final src = sourceFor(unitId);
-    if (src == BadgeColorSource.autoAssign) {
+    // 先确定归属，再按本层来源、本层色值、最近上级的顺序取色。
+    unitId = _colorId(unitId);
+    if (sourceFor(unitId) == BadgeColorSource.autoAssign) {
       return autoColorOf(unitId, order: order);
     }
-    // 旧记录可能只有自定义来源，没有色值。继续向直接上级查找。
-    // owner 2026-11-27：「上级结构生成的词条要分发给下级啊」。
-    //
-    // 从**直接上级**开始逐级上行，第一个设过色的那层就是分发源。
-    // 此前只有「末梢分发 / 否则直达媒体库根」两种走法，中间层单元库
-    // （有下级、自己也设了色）的色谁都拿不到——下级跳过它直达根。
-    //
-    // 遍历本身只有 [_upstreamOf] 一处：emoji 后缀必须与颜色走同一条链
-    // （见 [emojiFor]），两处各写一遍必然分叉。
+    final own = colorValueAt(unitId);
+    if (own != null) return own;
+    if (unitId == 'secret') return gray;
     final srcUnit = _upstreamOf(unitId, hasColorAt);
     if (srcUnit.isNotEmpty) {
       final inherited = colorValueAt(srcUnit);
@@ -642,20 +576,12 @@ class LibraryBadge {
   /// id 只查 [custom]。
   static int? colorValueAt(String id) {
     if (id.isEmpty) return null;
-    for (final fid in _aliasIds(id)) {
-      if (ownsTopTable(fid)) {
-        final top = topColorFor(fid);
-        if (top != null) return top;
-      }
-      final own = _preference(custom, fid);
-      if (own != null) return own;
-      // 旧版单连接树曾把顶级单元库当作媒体库根，把本层色写进 topCustom。
-      // 读端兜底再查一次 topCustom，避免升级后同一份设置在设置页可见、
-      // 在播放页/作者页却回落到自动色（owner 反馈的「词条一股脑绿色」）。
-      final top = _preference(topCustom, fid);
+    id = _colorId(id);
+    if (ownsTopTable(id)) {
+      final top = topColorFor(id);
       if (top != null) return top;
     }
-    return null;
+    return _preference(custom, id) ?? _preference(topCustom, id);
   }
 
   /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
@@ -729,11 +655,7 @@ class LibraryBadge {
   /// 顶级单元库自定义色；没设过返回 null（调用方继续走自动配色/继承链）。
   static int? topColorFor(String topId) {
     if (topId.isEmpty) return null;
-    for (final fid in _aliasIds(topId)) {
-      final hit = lookupByLibId(topCustom, fid);
-      if (hit != null) return hit;
-    }
-    return null;
+    return lookupByLibId(topCustom, _colorId(topId));
   }
 
   /// 基础库词条色：自己的自定义色优先，其次继承所属上级单元库 →
@@ -908,30 +830,35 @@ class LibraryBadge {
   static Future<void> saveBasic() =>
       savePrefString(basicPrefsKey, encodeBasic());
 
-  /// 设置/清除顶级单元库颜色。清空即撤销该顶级单元库的向下继承。
-  /// 只有配置中确实只有一个连接且从未写过连接根时，旧根才有唯一归属。
-  /// 不根据局部刷新或在线数量猜测。迁移后移除旧键，防止重置后复活。
+  /// 用完整配置更新旧树的归属。多连接传空串，局部树刷新不改变归属。
   static Future<void> migrateSingleRoot(String server) async {
-    if (server.trim().isEmpty) return;
-    _singleRootAlias = mediaRootId(server);
-    final tables = [topCustom, custom, _colorSource];
-    if (tables.any((t) => t.keys.any((k) => isMediaRootId(relOf(k))))) return;
+    final root = server.trim().isEmpty ? '' : mediaRootId(server);
+    final changed = root != _singleRoot;
+    _singleRoot = root;
     const legacy = 'secret';
-    final color = colorValueAt(legacy);
-    final source = sourceFor(legacy);
-    if (color == null && source != BadgeColorSource.autoAssign) return;
-    final root = mediaRootId(server);
-    if (source != BadgeColorSource.autoAssign && color != null) {
-      topCustom[root] = color;
+    bool hasRecord(String key) =>
+        lookupByLibId(topCustom, key) != null ||
+        lookupByLibId(custom, key) != null ||
+        lookupByLibId(_colorSource, key) != null;
+    if (root.isEmpty || !hasRecord(legacy)) {
+      if (changed) _bump();
+      return;
     }
-    if (source != BadgeColorSource.inheritTop) _colorSource[root] = source.name;
+    // 已有连接记录整份优先，避免把旧根的自动来源套到新根的自定义色上。
+    if (!hasRecord(root)) {
+      final color = lookupByLibId(topCustom, legacy) ??
+          lookupByLibId(custom, legacy);
+      final source = lookupByLibId(_colorSource, legacy);
+      if (color != null) topCustom[root] = color;
+      if (source != null) _colorSource[root] = source;
+    }
     removeByLibId(topCustom, legacy);
     removeByLibId(custom, legacy);
     removeByLibId(_colorSource, legacy);
+    _bump();
     await saveTop();
     await save();
     await _saveSources();
-    _bump();
   }
 
   static Future<void> setTopColor(String topId, int? argb) async {
@@ -1190,6 +1117,7 @@ class LibraryBadge {
   /// 清除时把同一单元库的 `rel` / `node:rel` 两种键一起删掉。
   static Future<void> setColor(String libId, int? argb) async {
     if (libId.isEmpty) return;
+    libId = _colorId(libId);
     final root = mediaRootKeyOf(libId);
     final own = lookupByLibId(root.isEmpty ? custom : topCustom, libId);
     final legacy = lookupByLibId(root.isEmpty ? topCustom : custom, libId);

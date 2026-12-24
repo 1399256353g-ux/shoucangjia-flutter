@@ -312,6 +312,14 @@ class Cfg {
   /// J7：库 → 连接映射。同一库 id 在聚合时已去重，这里保存最终来源的 IP。
   final Map<String, Map<String, String>> _bindings = {};
 
+  Map<String, String> _serverByBase = const {};
+
+  Future<void> configureServers(List<ServerConn> servers) async {
+    _serverByBase = {for (final s in servers) s.base: s.id};
+    await LibraryBadge.migrateSingleRoot(
+        servers.length == 1 ? servers.single.id : '');
+  }
+
   void setBindings(Map<String, Map<String, String>> bindings) {
     _bindings
       ..clear()
@@ -1084,7 +1092,13 @@ class LibMeta {
   /// `lib-1` 时只按 `lib` 做键，后到的一份会把先到的一份顶掉。
   static Future<LibMeta> load(String lib,
       {bool force = false, MetaSource source = MetaSource.none}) {
-    final key = metaCacheKey(lib, source);
+    // 请求发出前固定连接。绑定刷新后，同名库不能复用另一连接或旧树的缓存。
+    final serverBase = source.isScoped ? source.base : cfg.baseFor(lib);
+    final bound = source.isScoped ? source.serverId : cfg.serverIdFor(lib);
+    final server = bound.isEmpty ? cfg._serverByBase[serverBase] ?? '' : bound;
+    final label = source.isScoped ? '' : cfg.serverLabelFor(lib);
+    final key = metaCacheKey(lib,
+        MetaSource(base: serverBase, serverId: server));
     final hit = cache[key];
     final at = _cachedAt[key];
     if (!force &&
@@ -1140,14 +1154,19 @@ class LibMeta {
           if (lj is Map && base.isEmpty) base = '${lj['root'] ?? ''}'.trim();
           if (lj is Map && base.isNotEmpty) {
             final ljm = Map<String, dynamic>.from(lj);
-            final server = source.isScoped ? source.serverId : cfg.serverIdFor(lib);
             if (server.isNotEmpty) {
-              ljm['basicLibraries'] = [
-                for (final raw in mapsOf(ljm['basicLibraries']))
-                  withServerOrigin(raw, id: server,
-                      base: source.isScoped ? source.base : cfg.baseFor(lib),
-                      label: source.isScoped ? '' : cfg.serverLabelFor(lib)),
-              ];
+              // /api/nodes 不可用时，V2 节点也必须与基础库属于同一连接。
+              for (final field in [
+                'basicLibraries',
+                if (rs[3].statusCode != 200) ...['nodes', 'bigLibraries', 'groups'],
+              ]) {
+                if (ljm[field] is! List) continue;
+                ljm[field] = [
+                  for (final raw in mapsOf(ljm[field]))
+                    withServerOrigin(raw, id: server,
+                        base: serverBase, label: label),
+                ];
+              }
             }
             basics = basicsUnderBase(ljm, base);
             final bigs = ljm['bigLibraries'];
@@ -1234,15 +1253,12 @@ class LibMeta {
               // 路由，节点却写当前库的 base/id 时，跨连接下单元库卡片的封面
               // 与挂载请求会打到另一台服务器。
               final treeCovers = <String, String>{};
-              collectUnitCovers(ljm, treeCovers,
-                  source.isScoped ? source.serverId : cfg.serverIdFor(lib));
+              collectUnitCovers(ljm, treeCovers, server);
               final nodes = rs[3].statusCode != 200
                   ? nodesFromV2(ljm, root: base)
                   : nodesFromMarks(markRels,
                       covers: unitCoverTable(
-                        serverId: source.isScoped
-                            ? source.serverId
-                            : cfg.serverIdFor(lib),
+                        serverId: server,
                         rels: markRels,
                         treeCovers: treeCovers,
                         nodesCovers: markCovers,
@@ -1250,15 +1266,9 @@ class LibMeta {
                       // 节点归属也按来源：`cfg.baseFor(lib)` 在绑定表为空时
                       // 回落到默认服务器，单元库卡片的封面与挂载请求就会
                       // 打到另一台机器（同族缺陷的「归属」那一份）。
-                      serverBase: source.isScoped
-                          ? source.base
-                          : cfg.baseFor(lib),
-                      serverId: source.isScoped
-                          ? source.serverId
-                          : cfg.serverIdFor(lib),
-                      serverLabel: source.isScoped
-                          ? ''
-                          : cfg.serverLabelFor(lib));
+                      serverBase: serverBase,
+                      serverId: server,
+                      serverLabel: label);
               final ownName =
                   ownTopName.isEmpty ? TopNodeName.current : ownTopName;
               final tree = buildUnitTree(
@@ -1290,7 +1300,7 @@ class LibMeta {
         }
       } catch (_) {}
       final meta = LibMeta(
-          sourceServerId: source.isScoped ? source.serverId : cfg.serverIdFor(lib),
+          sourceServerId: server,
           basics: basics,
           allBasics: allBasics,
           stats: stats,
@@ -2348,9 +2358,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     await LibraryCornerBadge.load();
     // P1：词条配色与三层级外观必须在首帧前就位，否则首屏卡片会先闪默认色。
     await LibraryBadge.load();
-    if (servers.length == 1) {
-      await LibraryBadge.migrateSingleRoot(servers.single.id);
-    }
+    await cfg.configureServers(servers);
     // P6：等级配置以服务端为准；这里先用本机只读缓存，联网后再覆写一次。
     await AuthorGrade.load();
     unawaited(syncAuthorGradeFromServer());
@@ -2469,6 +2477,7 @@ class _SettingsPageState extends State<SettingsPage> {
       cfg.base = '';
       cfg.pass = '';
     }
+    await cfg.configureServers(servers);
     connectionRevision.value++;
   }
 
