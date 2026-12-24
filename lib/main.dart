@@ -19330,7 +19330,8 @@ class _BasicJob {
   /// 所以这里遍历全部在线连接、各取自己的注册表，再逐库按 `MetaSource`
   /// 装载（地址与鉴权同源，跨连接不会串库）。单个库失败不影响其它库。
 Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
-    {bool force = false, bool scoped = false}) async {
+    {bool force = false, bool scoped = false,
+    void Function(String key, String lib, MetaSource source)? onSource}) async {
     final servers = await loadServersFromPrefs(
       fallbackBase: cfg.base,
       fallbackUser: cfg.user,
@@ -19388,8 +19389,19 @@ Future<void> _loadRegisteredMetas(Map<String, LibMeta> metas,
       try {
         final m = await LibMeta.load(job.lib, source: job.source, force: force);
         metas[key] = m;
+        onSource?.call(key, job.lib, job.source);
       } catch (_) {}
     }
+}
+
+/// 搜索保留请求时的连接，避免同名基础库被另一连接的全局绑定覆盖。
+Cfg searchSourceConfig(MetaSource source, String registered) {
+  if (source.isEmpty) return cfg;
+  return Cfg()
+    ..base = source.base
+    ..user = source.user
+    ..pass = source.pass
+    ..bindLibrary(registered, source.base, server: source.serverId);
 }
 
 class SearchPage extends StatefulWidget {
@@ -19411,6 +19423,7 @@ class _SearchPageState extends State<SearchPage> {
   String kw = '';
   int _loadToken = 0;
   // 0.9.23：并行拉取进度（已载入 / 共几个基础库）
+  Map<String, Cfg> _sources = {};
   int _loadedBasics = 0;
   int _totalBasics = 0;
 
@@ -19439,7 +19452,12 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> loadAll() async {
     final token = ++_loadToken;
     final next = <String, LibMeta>{};
-    await _loadRegisteredMetas(next);
+    final sources = <String, Cfg>{};
+    final registered = <String, String>{};
+    await _loadRegisteredMetas(next, scoped: true, onSource: (key, lib, source) {
+      sources[key] = searchSourceConfig(source, lib);
+      registered[key] = lib;
+    });
     if (next.isEmpty) next[cfg.lib] = await LibMeta.load(cfg.lib);
     if (!mounted || token != _loadToken) return;
     metas
@@ -19455,9 +19473,13 @@ class _SearchPageState extends State<SearchPage> {
         final meta = metas[lib]!;
         for (final b in meta.filterBasics) {
           if (!seen.add(scopedKey(meta.sourceServerId, b.id))) continue;
+          final source = sources[lib];
+          if (source != null && !identical(source, cfg)) {
+            source.bindLibrary(b.id, source.base, server: meta.sourceServerId);
+          }
           jobs.add(_BasicJob(
             metaKey: lib,
-            lib: cfg.searchLibrary(lib, b.id, meta.sourceServerId),
+            lib: cfg.searchLibrary(registered[lib] ?? lib, b.id, meta.sourceServerId),
             basicId: b.id, rel: b.rel, name: b.name,
           ));
         }
@@ -19474,7 +19496,7 @@ class _SearchPageState extends State<SearchPage> {
         (j) async {
           List<dynamic> ws;
           try {
-            ws = await _libWorks(j.lib, j.basicId);
+            ws = await _libWorks(j.lib, j.basicId, sources[j.metaKey] ?? cfg);
           } catch (_) {
             ws = const <dynamic>[];
           }
@@ -19508,6 +19530,7 @@ class _SearchPageState extends State<SearchPage> {
       authorWorkCount[key] = (authorWorkCount[key] ?? 0) + 1;
     }
     setState(() {
+      _sources = sources;
       all = out;
       loading = false;
       _loadedBasics = _totalBasics;
@@ -19520,7 +19543,7 @@ class _SearchPageState extends State<SearchPage> {
   /// 取。0.9.325 之前这里写的是 `cfg.headers`——那是**当前库**那条连接的账号：
   /// 搜索范围切到另一台服务器上的库时，请求打到 B 却带 A 的密码，全部 401，
   /// 界面上表现为「这个库里一条作品都没有」（空列表与真的没有作品长得一样）。
-  Future<List<dynamic>> _libWorks(String lib, String basicId) async {
+  Future<List<dynamic>> _libWorks(String lib, String basicId, Cfg cfg) async {
     const pageSize = 1000;
     const cap = 40000;
     final ws = <dynamic>[];
@@ -19731,10 +19754,12 @@ class _SearchPageState extends State<SearchPage> {
                             {
                               ...mapOrNull(e['w'])!,
                               '_lib': workLibTag(e),
+                              '_metaKey': e['_metaKey'],
                               '_bid': '${e['_bid'] ?? ''}',
                             }
                       ],
                       lib: cfg.lib,
+                      coverSource: (w) => _sources[w['_metaKey']] ?? cfg,
                       // 搜索结果在卡片上保留作者，双击即从结果列表起播
                       subtitleOf: (w) =>
                           '@${authorDisplayNameFromWork(w)} · ${workTypeLabel(w)}',
@@ -22046,8 +22071,11 @@ class WorkGrid extends StatefulWidget {
   final bool fromAuthor;
 
   // T3：已移除旧「收藏夹」idx/名称传参链
+  final Cfg Function(dynamic work)? coverSource;
+
   const WorkGrid({
     super.key,
+    this.coverSource,
     required this.works,
     this.lib,
     this.subtitleOf,
@@ -22185,17 +22213,18 @@ class _WorkGridState extends State<WorkGrid> {
       // 写成列表字面量会先为每一条跑 `workCoverUrl` + 拼两份标准地址。
       items: works.map((w) {
         final lib = _libFor(w);
+        final source = widget.coverSource?.call(w) ?? cfg;
         return (
           cover: workCoverUrl(
             w,
             lib: lib,
             urls: standardCoverUrls(
               lib: lib,
-              mediaUrlOf: cfg.mediaUrl,
-              urlOf: cfg.u,
+              mediaUrlOf: source.mediaUrl,
+              urlOf: source.u,
             ),
           ),
-          headers: cfg.headersFor(lib),
+          headers: source.headersFor(lib),
         );
       }),
     );
@@ -22260,13 +22289,12 @@ class _WorkGridState extends State<WorkGrid> {
       itemBuilder: (cardContext, i) {
         final w = works[i];
         final lib = _libFor(w);
-        // 封面统一走 work_cover：th → 图文首图 → 视频抽帧（带版本参数避开旧缓存）
+        // 与预取共用来源连接，备用图只在前一候选失败时加载。
+        final source = widget.coverSource?.call(w) ?? cfg;
         final urls = standardCoverUrls(
-          lib: lib, mediaUrlOf: cfg.mediaUrl, urlOf: cfg.u,
+          lib: lib, mediaUrlOf: source.mediaUrl, urlOf: source.u,
         );
-        final cover = workCoverUrl(w, lib: lib, urls: urls);
-        final alternate = w is Map && w['th'] != null
-            ? coverImageUrl(secondaryCoverPath(w), urls) : '';
+        final covers = workCoverUrls(w, lib: lib, urls: urls);
         // G13：视频右下角显示时长，图文显示图片张数
         final wid = '${(w is Map ? w['id'] : null) ?? ''}';
         final selected = widget.selecting && widget.selectedIds.contains(wid);
@@ -22274,9 +22302,9 @@ class _WorkGridState extends State<WorkGrid> {
         Widget card = WorkCard(
           title: '${w['ti'] ?? ''}',
           typeLabel: widget.subtitleOf?.call(w) ?? workTypeLabel(w),
-          coverUrl: cover.isEmpty ? alternate : cover,
-          alternateUrl: alternate,
-          headers: cfg.headersFor(_libFor(w)),
+          coverUrl: covers.firstOrNull ?? '',
+          alternateUrls: covers.skip(1),
+          headers: source.headersFor(lib),
           badge: workCoverBadge(w),
           watchLib: lib,
           watchId: wid,
