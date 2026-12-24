@@ -90,6 +90,11 @@ enum BadgeColorSource { inheritTop, autoAssign, fixedCustom }
 class LibraryBadge {
   static const String prefsKey = 'lib_colors_v1';
 
+  /// 单连接旧树根 `secret` 与当前连接媒体库根 `media:<连接>` 的别名。
+  /// 设置页按 `media:` 存色；未带连接作用域加载的页面（旧树/无绑定）会拿
+  /// `secret` 查色，读到空就回落自动色。只在单一连接启动迁移时登记。
+  static String _singleRootAlias = '';
+
   /// 唯一变更信号：任何颜色/外观/emoji 改了都自增一次。
   ///
   /// 词条取值来自静态 Map，卡片建好就不会自己重建；只靠设置页 setState
@@ -211,9 +216,22 @@ class LibraryBadge {
   }
 
   /// 某单元库的颜色来源（缺省继承顶级）。
+  /// 取色时同时查单连接旧根 `secret` 与连接媒体库根 `media:<连接>`；
+  /// 两张表在 2.0.6 迁移后只留后者，旧树页面却仍用前者查。
+  static List<String> _aliasIds(String id) {
+    if (_singleRootAlias.isEmpty) return [id];
+    if (id == 'secret') return ['secret', _singleRootAlias];
+    if (id == _singleRootAlias) return [_singleRootAlias, 'secret'];
+    return [id];
+  }
+
   static BadgeColorSource sourceFor(String unitId) {
     if (unitId.isEmpty) return BadgeColorSource.inheritTop;
-    return _sourceFromWire(_preference(_colorSource, unitId));
+    for (final fid in _aliasIds(unitId)) {
+      final raw = _preference(_colorSource, fid);
+      if (raw != null) return _sourceFromWire(raw);
+    }
+    return BadgeColorSource.inheritTop;
   }
 
   /// 两张来源表的编码（唯一一处：读盘 [applySourceJson] 与落盘 [encodeSources]）。
@@ -405,7 +423,9 @@ class LibraryBadge {
     // 来源开关没生效（与下级库同一套语义）。
     if (unitId == 'secret') {
       if (sourceFor(unitId) == BadgeColorSource.autoAssign) {
-        return autoColorOf(unitId, order: order);
+        return autoColorOf(
+            _singleRootAlias.isEmpty ? unitId : _singleRootAlias,
+            order: order);
       }
       return colorValueAt(unitId) ?? gray;
     }
@@ -603,16 +623,20 @@ class LibraryBadge {
   /// id 只查 [custom]。
   static int? colorValueAt(String id) {
     if (id.isEmpty) return null;
-    if (ownsTopTable(id)) {
-      final top = topColorFor(id);
+    for (final fid in _aliasIds(id)) {
+      if (ownsTopTable(fid)) {
+        final top = topColorFor(fid);
+        if (top != null) return top;
+      }
+      final own = _preference(custom, fid);
+      if (own != null) return own;
+      // 旧版单连接树曾把顶级单元库当作媒体库根，把本层色写进 topCustom。
+      // 读端兜底再查一次 topCustom，避免升级后同一份设置在设置页可见、
+      // 在播放页/作者页却回落到自动色（owner 反馈的「词条一股脑绿色」）。
+      final top = _preference(topCustom, fid);
       if (top != null) return top;
     }
-    final own = _preference(custom, id);
-    if (own != null) return own;
-    // 旧版单连接树曾把顶级单元库当作媒体库根，把本层色写进 topCustom。
-    // 读端兜底再查一次 topCustom，避免升级后同一份设置在设置页可见、
-    // 在播放页/作者页却回落到自动色（owner 反馈的「词条一股脑绿色」）。
-    return _preference(topCustom, id);
+    return null;
   }
 
   /// 这个 id 的颜色归属哪张表：媒体库根 → [topCustom]，其余 → [custom]；
@@ -686,7 +710,11 @@ class LibraryBadge {
   /// 顶级单元库自定义色；没设过返回 null（调用方继续走自动配色/继承链）。
   static int? topColorFor(String topId) {
     if (topId.isEmpty) return null;
-    return lookupByLibId(topCustom, topId);
+    for (final fid in _aliasIds(topId)) {
+      final hit = lookupByLibId(topCustom, fid);
+      if (hit != null) return hit;
+    }
+    return null;
   }
 
   /// 基础库词条色：自己的自定义色优先，其次继承所属上级单元库 →
@@ -866,6 +894,7 @@ class LibraryBadge {
   /// 不根据局部刷新或在线数量猜测。迁移后移除旧键，防止重置后复活。
   static Future<void> migrateSingleRoot(String server) async {
     if (server.trim().isEmpty) return;
+    _singleRootAlias = mediaRootId(server);
     final tables = [topCustom, custom, _colorSource];
     if (tables.any((t) => t.keys.any((k) => isMediaRootId(relOf(k))))) return;
     const legacy = 'secret';
