@@ -182,6 +182,7 @@ import 'swipe_physics.dart';
 import 'stage_tap.dart';
 import 'star_store.dart';
 import 'start_fade.dart';
+import 'slot_audio.dart';
 import 'source_lib.dart';
 import 'watch_progress.dart';
 import 'work_author.dart';
@@ -12297,13 +12298,15 @@ class _PlaybackSlot {
   late final VideoController vc;
 
   // iOS 各 mpv 实例共享音频会话。预载视频只解画面，交接时才选音轨。
-  Future<void> selectAudio(bool active) async {
+  final audio = SlotAudio();
+
+  Future<void> selectAudio(bool active) => audio.submit(() async {
     final native = player.platform;
     if (native is NativePlayer) {
       await native.setProperty('aid', active ? 'auto' : 'no');
       PauseTrace.mark('audio:sid=$sid active=$active');
     }
-  }
+  });
 
   _PlaybackSlot(this.tag,
       {this.sid = 0, DecodeMode mode = DecodeMode.hardware}) {
@@ -12468,12 +12471,26 @@ class _PlayerPageState extends State<PlayerPage>
   }
   bool _appForeground = true;
 
+  Future<void> _writeVolume(double value, {bool preparing = false}) {
+    if (_slots.isEmpty) return Future<void>.value();
+    final slot = _active;
+    final token = _openToken;
+    final fade = _fadeGen;
+    return slot.audio.volume(value, slot.player.setVolume, ownsAudio: () =>
+        mounted && _slots.isNotEmpty && identical(slot, _active) &&
+        token == _openToken && token == _mediaToken && fade == _fadeGen &&
+        (preparing || !_opening) && _appForeground && !_commentVisible);
+  }
+
   void _silence() {
     if (_slots.isEmpty) return;
     _fadeGen++;
     _fadeTimer?.cancel();
-    player.setVolume(0);
-    player.pause();
+    final slot = _active;
+    unawaited(slot.audio.submit(() async {
+      await slot.player.setVolume(0);
+      await slot.player.pause();
+    }));
   }
 
   bool _pauseForRoute(String reason) {
@@ -13569,7 +13586,7 @@ class _PlayerPageState extends State<PlayerPage>
         _slotActive = 0;
         open(cur, saveProgress: false);
       } else if (paused && !_pausedByBackground) {
-        player.setVolume(_commentVisible ? 0 : volume);
+        _writeVolume(_commentVisible ? 0 : volume);
       }
       if (_mobileStageTap) _syncFullscreenWithView();
       // 从后台/模拟器切回时焦点可能丢失，方向键会失效；恢复时重新拿回焦点
@@ -13620,7 +13637,7 @@ class _PlayerPageState extends State<PlayerPage>
     final isV = _workAt(cur)['t'] == 'v';
     _feed(PlaybackEvent.play);
     setState(() => _pausedIntent = false);
-    player.setVolume(_commentVisible ? 0 : volume);
+    _writeVolume(_commentVisible ? 0 : volume);
     if (_opening) return;
     _requestPlayState(playing: true);
     _schedulePreload();
@@ -13809,7 +13826,7 @@ class _PlayerPageState extends State<PlayerPage>
     _opening = true;
     for (final s in old) {
       try {
-        await s.player.dispose();
+        await s.audio.submit(s.player.dispose);
       } catch (_) {}
     }
     PerfDiagnostics.instance.slotsReleased(old.length);
@@ -14052,6 +14069,8 @@ class _PlayerPageState extends State<PlayerPage>
     final epoch = ++slot.epoch;
     try {
       PauseTrace.mark('preload:stop-idle(sid=${slot.sid})');
+      await slot.audio.submit(() => slot.player.setVolume(0));
+      await slot.selectAudio(false);
       await slot.player.stop();
       if (!mounted ||
           gen != _preloadGen ||
@@ -14059,8 +14078,6 @@ class _PlayerPageState extends State<PlayerPage>
           identical(slot, _active)) {
         return false;
       }
-      await slot.player.setVolume(0);
-      if (Platform.isIOS) await slot.selectAudio(false);
       // 磁盘缓存属性必须在 loadfile 之前落定，否则这条预载媒体用不上缓存。
       await slot.mpvCacheReady;
       if (!mounted ||
@@ -14253,9 +14270,8 @@ class _PlayerPageState extends State<PlayerPage>
         dur = Duration.zero;
       });
       try {
-        final outgoing = player;
         final generation = _openToken;
-        await outgoing.setVolume(0);
+        await _writeVolume(0);
         if (generation != _openToken) return;
         await player.stop();
       } catch (_) {}
@@ -14330,16 +14346,14 @@ class _PlayerPageState extends State<PlayerPage>
       if (!identical(old, target)) {
         PauseTrace.mark('open:park-old(sid=${old.sid},i=$fromIndex)');
         try {
-          await old.player.setVolume(0);
+          await old.audio.submit(() => old.player.setVolume(0));
           if (my != _openToken) return;
           await old.player.pause();
           if (my != _openToken) return;
-          if (Platform.isIOS) {
-            if (parkOld) {
-              await old.selectAudio(false);
-            } else {
-              await old.player.stop();
-            }
+          if (parkOld) {
+            await old.selectAudio(false);
+          } else {
+            await old.player.stop();
           }
         } catch (error) {
           if (my == _openToken) _showFailure(classifyPlaybackError(error));
@@ -14350,15 +14364,13 @@ class _PlayerPageState extends State<PlayerPage>
       _slotActive = _slots.indexOf(target);
       _markSlotResident(target.sid, i, key);
       _bindPlayer(seedVideoParams: true);
-      if (Platform.isIOS) {
-        try {
-          await target.selectAudio(true);
-        } catch (error) {
-          if (my == _openToken) _showFailure(classifyPlaybackError(error));
-          return;
-        }
-        if (my != _openToken) return;
+      try {
+        await target.selectAudio(true);
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
       }
+      if (my != _openToken) return;
       _mediaToken = my;
       // 停靠旧槽位是 `await`：那两行 pause/setVolume 期间页面可能已被 pop
       // （back 退出时 setState 会直接抛「setState() called after dispose()」）。
@@ -14373,10 +14385,13 @@ class _PlayerPageState extends State<PlayerPage>
       PauseTrace.mark('open:stop-current');
       _preloadCache.removeSlot(_active.sid);
       try {
-        await player.setVolume(0);
+        await _writeVolume(0);
         if (my != _openToken) return;
         await player.stop();
-      } catch (_) {}
+      } catch (error) {
+        if (my == _openToken) _showFailure(classifyPlaybackError(error));
+        return;
+      }
     }
     if (my != _openToken) return;
     _refreshDrop('${w['id'] ?? ''}', my, _ownerLib(w));
@@ -14400,10 +14415,8 @@ class _PlayerPageState extends State<PlayerPage>
           _openMediaUrl = cfg.mediaUrl(w['au'].toString(), lib: wl);
         }
         if (_openMediaUrl.isNotEmpty) {
-          if (Platform.isIOS) {
-            await _active.selectAudio(true);
-            if (my != _openToken) return;
-          }
+          await _active.selectAudio(true);
+          if (my != _openToken) return;
           _active.mediaUrl = _openMediaUrl;
           _bindPlayer();
           await player.open(
@@ -14465,11 +14478,13 @@ class _PlayerPageState extends State<PlayerPage>
     if (my != _openToken) return;
     // I3：视频起播先静音，首帧出来后再分步淡入，避免喇叭先爆一声。
     final fadeIn =
-        shouldFadeIn(isVideo: w['t'] == 'v', paused: paused, volume: volume);
+        shouldFadeIn(isVideo: w['t'] == 'v', paused: paused, volume: volume,
+            hasSoundtrack: _mediaToken == my);
     _fadeTimer?.cancel();
     _fadeGen++;
     try {
-      await player.setVolume(fadeIn || !_appForeground ? 0 : volume);
+      await _writeVolume(fadeIn || !_appForeground || _commentVisible ? 0 : volume,
+          preparing: true);
       if (my != _openToken) return;
       await player.setRate(speed);
     } catch (_) {}
@@ -14553,7 +14568,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (fadeIn && paused && _appForeground && my == _openToken) {
       _fadeTimer?.cancel();
       try {
-        await player.setVolume(volume);
+        await _writeVolume(volume);
       } catch (error) {
         if (my == _openToken) _showFailure(classifyPlaybackError(error));
         return;
@@ -14932,7 +14947,7 @@ class _PlayerPageState extends State<PlayerPage>
       });
       if (target <= 0) {
         try {
-          player.setVolume(volume);
+          _writeVolume(volume);
         } catch (_) {}
       }
       // P2：评论面板收起后重新开始沉浸计时。
@@ -15647,6 +15662,8 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   void toggleMute() {
+    _fadeTimer?.cancel();
+    _fadeGen++;
     _volHintTimer?.cancel();
     setState(() {
       muted = !muted;
@@ -15657,7 +15674,7 @@ class _PlayerPageState extends State<PlayerPage>
           nowMuted: muted, current: volume, last: lastVol);
       showVol = true; // 轻量反馈，不弹模块
     });
-    player.setVolume(volume);
+    _writeVolume(volume);
     _keepVolHint();
     _persistPlaybackPrefs();
   }
@@ -15669,7 +15686,7 @@ class _PlayerPageState extends State<PlayerPage>
     final steps = fadeInSteps(volume);
     if (steps.isEmpty) {
       try {
-        player.setVolume(volume);
+        _writeVolume(volume);
       } catch (_) {}
       return;
     }
@@ -15683,12 +15700,12 @@ class _PlayerPageState extends State<PlayerPage>
       if (i >= steps.length) {
         t.cancel();
         try {
-          player.setVolume(volume);
+          _writeVolume(volume);
         } catch (_) {}
         return;
       }
       try {
-        player.setVolume(steps[i]);
+        _writeVolume(steps[i]);
       } catch (_) {}
       i++;
     });
@@ -15705,7 +15722,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (nv > 0) lastVol = nv;
     });
     // P1b：评论面板打开期间保持静音，关闭时由面板逻辑恢复。
-    player.setVolume(_commentVisible ? 0 : nv);
+    _writeVolume(_commentVisible ? 0 : nv);
     _persistPlaybackPrefs();
   }
 
@@ -16188,10 +16205,7 @@ class _PlayerPageState extends State<PlayerPage>
     _unbindPlayer();
     for (final s in _slots) {
       // L13：dispose 只是释放原生资源，先显式 stop 确保退出播放页立刻静音。
-      try {
-        s.player.stop();
-      } catch (_) {}
-      s.player.dispose();
+      unawaited(s.audio.submit(s.player.dispose));
     }
     PerfDiagnostics.instance.slotsReleased(_slots.length);
     _preloadCache.clear();
