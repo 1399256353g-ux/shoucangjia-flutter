@@ -2320,6 +2320,8 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     // 这一整段会被当成正常退出，崩溃又静默了。写一行普通标记即可。
     if (state == AppLifecycleState.resumed) {
       Breadcrumb.mark('app:resumed');
+      unawaited(syncStarsFromServer());
+      unawaited(syncBadgeColorsFromServer());
     }
   }
 
@@ -6959,6 +6961,8 @@ class _LibraryPageState extends State<LibraryPage> {
     try {
       // 0.9.6：星标统一从 StarStore 读，保证各页面看到同一份数据。
       await StarStore.instance.load();
+      // 每次刷新/进首页先以服务端为准，避免本机旧列表盖掉其它设备的改动。
+      await syncStarsFromServer();
       final saved = StarStore.instance.ordered;
       // 每台服务器自己的库根名：媒体库卡片的名字必须来自它那台机器，
       // 不能让全局 `TopNodeName` 被最后一台覆盖（见 `LibMeta.topName`）。
@@ -7155,6 +7159,8 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 星标单元库。
   Future<void> _toggleUnitStar(UnitLibrary u) async {
+    // 先拉服务端最新列表再切换，避免拿本机旧快照覆盖别的设备的星标。
+    await syncStarsFromServer();
     // 0.9.6：写入 StarStore（唯一真相），已入栈的父页/子页会一起刷新。
     await StarStore.instance.toggle(u.id);
     unawaited(pushStarsToServer());
@@ -7163,6 +7169,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 星标基础库（键带 `basic:` 前缀，避免与单元库 id 冲突）。
   Future<void> _toggleBasicStar(BasicLib b) async {
+    await syncStarsFromServer();
     await StarStore.instance.toggle(
         basicStarKey(b.id, serverId: b.serverId));
     unawaited(pushStarsToServer());
