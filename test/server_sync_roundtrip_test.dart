@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoucangjia/library_badge.dart';
 import 'package:shoucangjia/star_store.dart';
+import 'package:shoucangjia/main.dart' show cfg, canonicalStarId, localStarId;
+import 'package:shoucangjia/multi_server.dart' show ServerConn;
 
 void main() {
   const orange = 0xfff59e0b;
@@ -36,5 +38,16 @@ void main() {
     expect(StarStore.instance.ordered, ['media:1', 'basic:lib-1']);
     final sp = await SharedPreferences.getInstance();
     expect(sp.getStringList(StarStore.prefKey), ['media:1', 'basic:lib-1']);
+  });
+
+  test('星标键跨设备归一：连接 id 换成连接地址', () async {
+    final base = 'http://192.168.2.4:8090';
+    cfg.configureServersForTest([ServerConn(id: 'srv-1', label: '', base: base, user: '', pass: '')]);
+    final basic = 'basic:b:srv-1\u0001lib-027';
+    expect(canonicalStarId(basic), 'basic:b:$base\u0001lib-027');
+    expect(localStarId('basic:b:$base\u0001lib-027'), basic);
+    expect(canonicalStarId('node:(1) A'), 'node:(1) A');
+    expect(canonicalStarId('media:srv-1'), 'media:$base');
+    expect(localStarId('media:$base'), 'media:srv-1');
   });
 }

@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
 import 'dart:math' show Random, max, min;
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
@@ -314,8 +314,13 @@ class Cfg {
 
   Map<String, String> _serverByBase = const {};
 
+  @visibleForTesting
+  void configureServersForTest(List<ServerConn> servers) {
+    _serverByBase = {for (final s in servers) normalizeBase(s.base): s.id};
+  }
+
   Future<void> configureServers(List<ServerConn> servers) async {
-    _serverByBase = {for (final s in servers) s.base: s.id};
+    _serverByBase = {for (final s in servers) normalizeBase(s.base): s.id};
     await LibraryBadge.migrateSingleRoot(
         servers.length == 1 ? servers.single.id : '');
   }
@@ -19909,6 +19914,80 @@ class AuthorEditResult {
 ///
 /// 成功时套用到 [AuthorGrade] 并写一份本机只读缓存供下次首帧使用；
 /// 失败不抛异常，保持上次值（绝不因服务端离线把等级改回默认）。
+/// 星标键里的连接作用域跨设备不一致（本机可能是 srv-1 / legacy / 地址）：
+/// 上传时统一换成连接地址（同一台服务器各设备一致），下载时再换回本机连接 id。
+String canonicalStarId(String id) {
+  final idToBase = <String, String>{
+    for (final e in cfg._serverByBase.entries) e.value: e.key,
+  };
+  final onlyBase =
+      idToBase.length == 1 ? normalizeBase(idToBase.values.first) : '';
+  String baseFor(String scope) {
+    final raw = scope.trim();
+    if (raw.isEmpty) return '';
+    if (isAbsoluteMediaUrl(raw)) return normalizeBase(raw);
+    final hit = idToBase[raw];
+    if (hit != null && hit.isNotEmpty) return normalizeBase(hit);
+    return onlyBase;
+  }
+
+  if (id.startsWith('basic:b:')) {
+    final rest = id.substring('basic:b:'.length);
+    final at = rest.indexOf(kNodeKeySep);
+    if (at > 0) {
+      final base = baseFor(rest.substring(0, at));
+      if (base.isNotEmpty) {
+        return 'basic:b:$base$kNodeKeySep${rest.substring(at + 1)}';
+      }
+    }
+    return id;
+  }
+  for (final p in const ['media:', 'top:']) {
+    if (id.startsWith(p)) {
+      final base = baseFor(id.substring(p.length));
+      if (base.isNotEmpty) return '$p$base';
+    }
+  }
+  return id;
+}
+
+String localStarId(String id) {
+  final baseToId = <String, String>{
+    for (final e in cfg._serverByBase.entries) normalizeBase(e.key): e.value,
+  };
+  final onlyId = baseToId.length == 1 ? baseToId.values.first : '';
+  String localFor(String scope) {
+    final raw = scope.trim();
+    if (raw.isEmpty) return '';
+    if (isAbsoluteMediaUrl(raw)) {
+      final hit = baseToId[normalizeBase(raw)];
+      if (hit != null && hit.isNotEmpty) return hit;
+      return onlyId;
+    }
+    if (baseToId.containsValue(raw)) return raw;
+    return onlyId;
+  }
+
+  if (id.startsWith('basic:b:')) {
+    final rest = id.substring('basic:b:'.length);
+    final at = rest.indexOf(kNodeKeySep);
+    if (at > 0) {
+      final local = localFor(rest.substring(0, at));
+      if (local.isNotEmpty) {
+        return 'basic:b:$local$kNodeKeySep${rest.substring(at + 1)}';
+      }
+    }
+    return id;
+  }
+  for (final p in const ['media:', 'top:']) {
+    if (id.startsWith(p)) {
+      final local = localFor(id.substring(p.length));
+      if (local.isNotEmpty) return '$p$local';
+    }
+  }
+  return id;
+}
+
 /// 星标从服务端拉取并覆盖本机（服务端未保存过时保留本机值）。
 Future<bool> syncStarsFromServer({String? lib}) async {
   if (cfg.base.isEmpty) return false;
@@ -19933,6 +20012,7 @@ Future<bool> syncStarsFromServer({String? lib}) async {
   if (raw is! List) return false;
   final ids = [for (final e in raw) '${e ?? ''}'.trim()]
       .where((e) => e.isNotEmpty)
+      .map(localStarId)
       .toList(growable: false);
   await StarStore.instance.applyRemote(ids);
   return true;
@@ -19949,7 +20029,9 @@ Future<bool> pushStarsToServer({String? lib}) async {
               ...cfg.headersFor(lib),
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'ids': StarStore.instance.ordered}))
+            body: jsonEncode({
+              'ids': [for (final id in StarStore.instance.ordered) canonicalStarId(id)],
+            }))
         .timeout(kTimeoutWrite);
   } catch (_) {
     return false;
