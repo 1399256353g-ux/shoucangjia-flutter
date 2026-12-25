@@ -19,14 +19,14 @@ List<double> fadeInSteps(double target, {int steps = 6}) {
   return List<double>.generate(steps, (i) => t * (i + 1) / steps);
 }
 
-/// 本次打开是否需要静音淡入：只有视频、用户没暂停、音量大于 0 才需要。
+/// 本次打开是否需要静音淡入：只有**视频**起播需要等解码器缓冲时用；
+/// 图文背景音直接从目标音量开始，淡入会让「开头小、随后突然变大」。
 bool shouldFadeIn({
   required bool isVideo,
-  bool hasSoundtrack = false,
   required bool paused,
   required double volume,
 }) =>
-    (isVideo || hasSoundtrack) && !paused && volume > 0;
+    isVideo && !paused && volume > 0;
 
 /// 首帧等待预算：每 [intervalMs] 检查一次，最多 [attempts] 次。
 /// 时长未知时按此上限等待，避免弱网下迟迟不起播。

@@ -14518,9 +14518,8 @@ class _PlayerPageState extends State<PlayerPage>
     }
     if (my != _openToken) return;
     // I3：视频起播先静音，首帧出来后再分步淡入，避免喇叭先爆一声。
-    final fadeIn =
-        shouldFadeIn(isVideo: w['t'] == 'v', paused: paused, volume: volume,
-            hasSoundtrack: _mediaToken == my);
+    final fadeIn = shouldFadeIn(
+        isVideo: w['t'] == 'v', paused: paused, volume: volume);
     _fadeTimer?.cancel();
     _fadeGen++;
     try {

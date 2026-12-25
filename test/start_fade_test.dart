@@ -19,11 +19,9 @@ void main() {
       expect(fadeInSteps(150, steps: 2), [50.0, 100.0]);
     });
 
-    test('只在视频、未暂停、有音量时淡入', () {
+    test('只在视频、未暂停、有音量时淡入（图文背景音不淡入）', () {
       expect(shouldFadeIn(isVideo: true, paused: false, volume: 80), isTrue);
       expect(shouldFadeIn(isVideo: false, paused: false, volume: 80), isFalse);
-      expect(shouldFadeIn(isVideo: false, hasSoundtrack: true,
-          paused: false, volume: 80), isTrue);
       expect(shouldFadeIn(isVideo: true, paused: true, volume: 80), isFalse);
       expect(shouldFadeIn(isVideo: true, paused: false, volume: 0), isFalse);
     });
