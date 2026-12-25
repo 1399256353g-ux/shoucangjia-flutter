@@ -2359,6 +2359,10 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     // P1：词条配色与三层级外观必须在首帧前就位，否则首屏卡片会先闪默认色。
     await LibraryBadge.load();
     await cfg.configureServers(servers);
+    // 词条配色由服务端统一保存：各终端以服务端为准（失败保留本机值）。
+    unawaited(syncBadgeColorsFromServer());
+    // 星标同样以服务端为准，保证多设备一致。
+    unawaited(syncStarsFromServer());
     // P6：等级配置以服务端为准；这里先用本机只读缓存，联网后再覆写一次。
     await AuthorGrade.load();
     unawaited(syncAuthorGradeFromServer());
@@ -3475,6 +3479,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
           await LibraryBadge.setColor(id, argb);
         }
         await LibraryBadge.setEmoji(id, chosen.reset ? null : chosen.emoji);
+        unawaited(pushBadgeColorsToServer());
         if (mounted) setState(() {});
       },
     );
@@ -3561,6 +3566,7 @@ class _LibraryBadgeColorsPageState extends State<LibraryBadgeColorsPage> {
         // 分发链），与单元库行的写法一致。`setEmoji` 按 id 写 `emoji` 表，
         // 基础库 id 与单元库 id 不会撞（前者是目标目录 rel）。
         await LibraryBadge.setEmoji(id, chosen.reset ? null : chosen.emoji);
+        unawaited(pushBadgeColorsToServer());
         if (mounted) setState(() {});
       },
     );
@@ -7151,6 +7157,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _toggleUnitStar(UnitLibrary u) async {
     // 0.9.6：写入 StarStore（唯一真相），已入栈的父页/子页会一起刷新。
     await StarStore.instance.toggle(u.id);
+    unawaited(pushStarsToServer());
     if (mounted) setState(() => stars = StarStore.instance.ordered);
   }
 
@@ -7158,6 +7165,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _toggleBasicStar(BasicLib b) async {
     await StarStore.instance.toggle(
         basicStarKey(b.id, serverId: b.serverId));
+    unawaited(pushStarsToServer());
     if (mounted) setState(() => stars = StarStore.instance.ordered);
   }
 
@@ -19894,6 +19902,102 @@ class AuthorEditResult {
 ///
 /// 成功时套用到 [AuthorGrade] 并写一份本机只读缓存供下次首帧使用；
 /// 失败不抛异常，保持上次值（绝不因服务端离线把等级改回默认）。
+/// 星标从服务端拉取并覆盖本机（服务端未保存过时保留本机值）。
+Future<bool> syncStarsFromServer({String? lib}) async {
+  if (cfg.base.isEmpty) return false;
+  http.Response r;
+  try {
+    r = await http
+        .get(cfg.u('/api/stars.json', lib: lib), headers: cfg.headersFor(lib))
+        .timeout(kTimeoutRead);
+  } catch (_) {
+    return false;
+  }
+  if (r.statusCode != 200) return false;
+  final j = jsonObjectOrEmpty(r);
+  if (j['exists'] != true) {
+    // 服务端还没有星标：把本机现有星标作为初始值种上去。
+    if (StarStore.instance.ordered.isNotEmpty) {
+      await pushStarsToServer(lib: lib);
+    }
+    return false;
+  }
+  final raw = j['ids'];
+  if (raw is! List) return false;
+  final ids = [for (final e in raw) '${e ?? ''}'.trim()]
+      .where((e) => e.isNotEmpty)
+      .toList(growable: false);
+  await StarStore.instance.applyRemote(ids);
+  return true;
+}
+
+/// 把本机星标推到服务端。
+Future<bool> pushStarsToServer({String? lib}) async {
+  if (cfg.base.isEmpty) return false;
+  http.Response r;
+  try {
+    r = await http
+        .put(cfg.u('/api/stars.json', lib: lib),
+            headers: {
+              ...cfg.headersFor(lib),
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'ids': StarStore.instance.ordered}))
+        .timeout(kTimeoutWrite);
+  } catch (_) {
+    return false;
+  }
+  return r.statusCode == 200;
+}
+
+/// 词条配色（颜色/来源/后缀六张表）从服务端拉取并覆盖本机设置。
+/// 服务端尚未保存过（exists:false）时返回 false，保留本机值。
+Future<bool> syncBadgeColorsFromServer({String? lib}) async {
+  if (cfg.base.isEmpty) return false;
+  http.Response r;
+  try {
+    r = await http
+        .get(cfg.u('/api/badge-colors.json', lib: lib),
+            headers: cfg.headersFor(lib))
+        .timeout(kTimeoutRead);
+  } catch (_) {
+    return false;
+  }
+  if (r.statusCode != 200) return false;
+  final j = jsonObjectOrEmpty(r);
+  if (j['exists'] != true) {
+    // 服务端还没有词条配色：把本机现有设置作为初始值种上去。
+    final local = LibraryBadge.exportPrefs();
+    if (local.values.any((v) => v != '{}' && v.isNotEmpty)) {
+      await pushBadgeColorsToServer(lib: lib);
+    }
+    return false;
+  }
+  final colors = j['colors'];
+  if (colors is! Map) return false;
+  await LibraryBadge.importPrefs(Map<String, dynamic>.from(colors));
+  return true;
+}
+
+/// 把本机词条配色推到服务端，其他终端下次启动/刷新时同步。
+Future<bool> pushBadgeColorsToServer({String? lib}) async {
+  if (cfg.base.isEmpty) return false;
+  http.Response r;
+  try {
+    r = await http
+        .put(cfg.u('/api/badge-colors.json', lib: lib),
+            headers: {
+              ...cfg.headersFor(lib),
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'colors': LibraryBadge.exportPrefs()}))
+        .timeout(kTimeoutWrite);
+  } catch (_) {
+    return false;
+  }
+  return r.statusCode == 200;
+}
+
 Future<bool> syncAuthorGradeFromServer({String? lib}) async {
   if (cfg.base.isEmpty) return false;
   http.Response r;

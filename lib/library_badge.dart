@@ -1099,6 +1099,33 @@ class LibraryBadge {
 
   static Future<void> save() => savePrefString(prefsKey, encode());
 
+  /// 词条配色全量状态（六张表）的导出/导入：服务端同步用，格式与本地偏好键一致。
+  static const List<String> syncPrefKeys = [
+    prefsKey, topPrefsKey, basicPrefsKey,
+    colorSourcePrefsKey, basicSourcePrefsKey, emojiPrefsKey,
+  ];
+
+  static Map<String, String> exportPrefs() => {
+        prefsKey: encode(),
+        topPrefsKey: encodeTop(),
+        basicPrefsKey: encodeBasic(),
+        colorSourcePrefsKey: encodeSources(),
+        basicSourcePrefsKey: encodeSources(basic: true),
+        emojiPrefsKey: encodeEmoji(),
+      };
+
+  /// 用服务端下发的六张表覆盖本机设置并立即生效；缺项保持本机值。
+  static Future<void> importPrefs(Map<String, dynamic> values) async {
+    var changed = false;
+    for (final key in syncPrefKeys) {
+      final v = values[key];
+      if (v is! String) continue;
+      await savePrefString(key, v);
+      changed = true;
+    }
+    if (changed) await load();
+  }
+
   /// 单元库自定义颜色的当前值（`rel` / `node:rel` 两种形式都认）。
   /// 设置页用它判断「自动 / 自定义」，避免只删一种 id 后仍显示自定义色。
   /// 单元库 / 媒体库根这一层**自己设过**的色（不含继承），没设过返回 null。

@@ -54,6 +54,14 @@ class StarStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 用服务端星标覆盖本机（保持顺序），并写回本机偏好。
+  Future<void> applyRemote(List<String> ids) async {
+    _ids = List<String>.from(ids);
+    _ready = true;
+    notifyListeners();
+    await savePrefStringList(prefKey, _ids);
+  }
+
   /// 切换某个单元库/基础库的星标；最大数量由 [toggleStar] 控制（20）。
   Future<void> toggle(String id) async {
     _ids = toggleStar(_ids, id);
