@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'app_update.dart';
 import 'windows_update.dart';
@@ -72,10 +74,34 @@ class _AppUpdatePageState extends State<AppUpdatePage> {
       await Clipboard.setData(ClipboardData(text: release.url.toString()));
       status = '已复制 IPA 下载链接，请在电脑上下载并签名后安装';
     } else {
-      final opened = await launchUrl(release.url,
-          mode: LaunchMode.externalApplication);
-      if (!opened) throw const UpdateFailure('无法打开浏览器，请重试');
-      status = '请在浏览器中完成下载并安装';
+      // Android：应用内下载完整 APK，再交给系统安装器，全自动。
+      final dir = await getExternalStorageDirectory() ??
+          await getTemporaryDirectory();
+      final safe = release.version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+      final file = File(p.join(dir.path, 'Dizi-$safe.apk'));
+      await downloadUpdate(release, file, (bytes, total) {
+        if (!mounted) return;
+        setState(() {
+          progress = total == null ? null : bytes / total;
+          status = '正在下载 ${_size(bytes)}';
+        });
+      });
+      if (!mounted) return;
+      setState(() {
+        progress = null;
+        status = '下载完成，正在打开系统安装器…';
+      });
+      final result = await OpenFilex.open(file.path,
+          type: 'application/vnd.android.package-archive');
+      if (result.type == ResultType.done) {
+        status = '已打开系统安装器，请按提示完成安装';
+      } else if (result.type == ResultType.permissionDenied) {
+        throw const UpdateFailure('请允许 Dizi 安装未知应用后重试');
+      } else if (result.type == ResultType.fileNotFound) {
+        throw const UpdateFailure('更新包不存在，请重试');
+      } else {
+        throw const UpdateFailure('无法打开系统安装器，请重试');
+      }
     }
   }
 
@@ -137,7 +163,7 @@ class _AppUpdatePageState extends State<AppUpdatePage> {
                   ? '下载完成后将自动安装并重启 Dizi。请确认当前服务器可信。'
                   : Platform.isIOS
                       ? '将复制 IPA 下载链接，需在电脑上签名后安装。'
-                      : '将在浏览器下载 APK，点击安装即可。'),
+                      : '下载完成后将自动打开系统安装器，按提示完成安装。'),
             ],
             const SizedBox(height: 20),
             if (busy) LinearProgressIndicator(value: progress),

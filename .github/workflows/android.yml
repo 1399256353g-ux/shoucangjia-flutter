@@ -39,6 +39,8 @@ jobs:
           s=open(p).read()
           if 'android.permission.INTERNET' not in s:
               s=s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          if 'android.permission.REQUEST_INSTALL_PACKAGES' not in s:
+              s=s.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application', 1)
           if 'usesCleartextTraffic' not in s:
               s=s.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
           s=s.replace('android:label="shoucangjia"','android:label="Dizi"')

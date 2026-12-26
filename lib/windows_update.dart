@@ -71,7 +71,11 @@ Future<void> installWindowsUpdate(AppRelease release, UpdateProgress progress,
         'DIZI_PID': pid.toString(),
       },
       workingDirectory: target.path,
-      mode: ProcessStartMode.detachedWithStdio,
+      // Windows 上 detachedWithStdio 会带上 DETACHED_PROCESS，PowerShell
+      // 在这种无控制台模式下会立刻退出、不执行脚本（助手从未就绪，更新总是失败）。
+      // 用 normal：Dart 内部走 CREATE_NO_WINDOW，仍可读取 READY，
+      // 且父进程 exit(0) 后子进程继续存活完成覆盖与重启。
+      mode: ProcessStartMode.normal,
     );
     helper.stderr.drain<void>().ignore();
     final ready = await helper.stdout.transform(utf8.decoder)
