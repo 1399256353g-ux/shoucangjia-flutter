@@ -827,6 +827,7 @@ const double kScrubBubbleGap = 12;
 /// 气泡预留高度：气泡本身 + 间距，热区总高度要把它算进去，否则会被裁掉。
 const double kScrubBubbleSpace = 34;
 const int kScrubFadeMs = 180;
+const int kScrubThinHoldMs = 3000;
 
 const Color kScrubTrackColor = Color(0x40FFFFFF);
 const Color kScrubPlayedColor = Color(0xFFFFFFFF);

@@ -120,8 +120,8 @@ void main() {
     final stage = source.substring(source.indexOf('Widget _stageGestures('),
         source.indexOf('Future<void> _finishSwipe('));
     expect(stage, isNot(contains('_scrubStart(')));
-    expect(source, contains('height: kScrubHitHeight'));
-    expect(source, isNot(contains('_scrubThin')));
+    expect(source, contains('height: active ? kScrubActiveHeight : kScrubThinHeight'));
+    expect(source, contains('if (persistent || _scrubThin || active)'));
     expect(source, contains('ignoring: fs && !ui'));
     expect(controls, contains('onPointerCancel: (_) {\n        finish(false)'));
     expect(controls, contains('onVerticalDragEnd: taskbar'));

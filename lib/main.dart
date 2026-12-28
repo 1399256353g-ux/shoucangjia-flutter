@@ -12744,6 +12744,9 @@ class _PlayerPageState extends State<PlayerPage>
   bool _scrubActive = false;
   // 桌面端鼠标悬停：细条放大成可拖状态（owner 2026-11-18）。
   bool _scrubHover = false;
+  // 呼出式：松手后先缩回细条停留一会儿，再整体隐藏（owner 2026-11-18）。
+  bool _scrubThin = false;
+  Timer? _scrubThinTimer;
   double? _scrubFrac;
 
   /// 拖动中的比例：只驱动进度条自身重绘，不触发整页 setState。
@@ -15018,6 +15021,8 @@ class _PlayerPageState extends State<PlayerPage>
   void _resetOverlaysOnSwitch() {
     // 预览只属于起手时的作品，切条后旧手势不能提交到新媒体。
     _scrubActive = false;
+    _scrubThin = false;
+    _scrubThinTimer?.cancel();
     _scrubFrac = null;
     _picDragVN.value = null;
     if (_commentVisible) {
@@ -15220,9 +15225,11 @@ class _PlayerPageState extends State<PlayerPage>
     // owner 2026-11-21：呼出的进度条要能被单击收回。
     // 进度条本身只认拖动（点按已不 seek），所以单击落到舞台时统一收起。
     if (_scrubActive || _scrubHover) {
+      _scrubThinTimer?.cancel();
       setState(() {
         _scrubActive = false;
         _scrubHover = false;
+        _scrubThin = false;
       });
     }
     // 2026-11-23：双击点赞已移除。舞台点击只有一条路径——
@@ -15311,6 +15318,8 @@ class _PlayerPageState extends State<PlayerPage>
     // 与进度条同步收起：清掉拖动/悬停状态，避免残留让进度条“粘”在屏幕上
     _scrubActive = false;
     _scrubHover = false;
+    _scrubThin = false;
+    _scrubThinTimer?.cancel();
     hideTimer?.cancel();
     hideTimer = null;
     _hideDeadline.clear();
@@ -16315,6 +16324,7 @@ class _PlayerPageState extends State<PlayerPage>
     _releasePlayerPool();
     pc.dispose();
     focus.dispose();
+    _scrubThinTimer?.cancel();
     _winResizeTimer?.cancel();
     _scrubFracVN.dispose();
     LibMeta.structure.removeListener(_refreshPlayerMeta);
@@ -17740,6 +17750,9 @@ class _PlayerPageState extends State<PlayerPage>
   Widget _scrubOverlay() {
     if (fs && !ui && !_scrubActive) return const SizedBox.shrink();
     final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    // 呼出式（owner 2026-11-18）：非全屏移动端常态隐藏，触底/松手才出现；
+    // 桌面端与全屏在功能区可见时保留细条。
+    final persistent = ui && (desktop || fs);
     final active = _scrubActive || (!_locked && _scrubHover && (!fs || ui));
     final source = _scrubActive && _openMediaUrl.isNotEmpty
         ? Media(_openMediaUrl, httpHeaders: cfg.headersFor(_curLib))
@@ -17771,7 +17784,7 @@ class _PlayerPageState extends State<PlayerPage>
                             target: previewPosition(dur, f),
                           ),
                   active: active,
-                  visible: true,
+                  visible: active || _scrubThin || persistent,
                   labelFor: (f) => dur.inMilliseconds > 0
                       ? '${fmt(dur * f)} / ${fmt(dur)}'
                       : '',
@@ -17779,13 +17792,14 @@ class _PlayerPageState extends State<PlayerPage>
               ),
             ),
           ),
-          // 命中带止于信息区下缘，预览和气泡的绘制空间始终留给舞台。
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: kScrubHitHeight,
-            child: MouseRegion(
+          // 只让可见轨道命中，预览和气泡的绘制空间始终留给舞台。
+          if (persistent || _scrubThin || active)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: active ? kScrubActiveHeight : kScrubThinHeight,
+              child: MouseRegion(
               // 桌面端：指针进入条带即放大成可拖状态，移出恢复细条。
               onEnter: (_) {
                 if (_scrubHover) return;
@@ -17803,9 +17817,9 @@ class _PlayerPageState extends State<PlayerPage>
                     ? (d) => _scrubTapSeek(d.localPosition, width)
                     : null,
               ),
+              ),
             ),
-          ),
-      ]);
+        ]);
       });
     return Positioned(
       left: 0,
@@ -17839,6 +17853,7 @@ class _PlayerPageState extends State<PlayerPage>
     final f = _scrubFractionOf(p, width);
     if (f == null) return;
     _holdControls();
+    _scrubThinTimer?.cancel();
     _scrubFrac = f;
     _scrubFracVN.value = f;
     setState(() => _scrubActive = true);
@@ -17890,11 +17905,17 @@ class _PlayerPageState extends State<PlayerPage>
     setState(() {
       _scrubActive = false;
       _scrubFrac = null;
+      _scrubThin = true;
     });
     _releaseControls();
     // 全屏松手后重新给功能区完整的一段停留时间，避免拖动前残留的
     // 隐藏截止时刻在松手瞬间就把 UI 收走。
     if (fs) showUi();
+    _scrubThinTimer?.cancel();
+    _scrubThinTimer = Timer(const Duration(milliseconds: kScrubThinHoldMs), () {
+      if (!mounted) return;
+      setState(() => _scrubThin = false);
+    });
   }
 
 
